@@ -56,22 +56,17 @@
 
 | 方法和路径 | 说明 |
 | --- | --- |
-| `GET /api/patient/safety` | 读取急症选项及平台说明 |
-| `GET /api/patient/rules` | 读取 `version` 与已发布规则 |
-| `POST /api/patient/intake` | 接受 `text`、`answers` 或 `flags`，创建会话后由在线 Agent 生成建议 |
 | `GET /api/patient/sessions` | 查询当前账号问询历史 |
-| `GET /api/patient/sessions/{id}` | 恢复会话、消息、附件和已有评估 |
-| `POST /api/patient/sessions/{id}/answers` | 提交答案，由在线 Agent 生成建议 |
-| `POST /api/patient/sessions/{id}/reassess` | 补充文字或答案，由在线 Agent 重新评估 |
+| `GET /api/patient/sessions/{id}` | 恢复会话、消息和附件 |
 | `POST /api/patient/sessions/{id}/reminders` | 保存提醒，接收 `due_text`、`note`、`source_kind`、`source_text` |
-| `POST /api/patient/sessions/{id}/summary?advice_message_id=...` | 保存该消息的建议摘要，同一消息重复请求复用快照。兼容 GET |
+| `POST /api/patient/sessions/{id}/summary?advice_message_id=...` | 把该建议的全文存为摘要，同一消息重复请求复用快照。兼容 GET |
 | `GET /api/patient/personal` | 读取当前账号保存的提醒和摘要 |
 | `DELETE /api/patient/sessions/{id}` | 删除会话、消息、附件和关联记录 |
 | `GET /api/patient/export` | 导出账号的会话记录 |
 
 ### 2.5 查看问询详情
 
-会话详情返回 `session`、`messages`、`attachments`、`reminders` 与已有评估、摘要。使用前端普通消息展示已保存的建议。
+会话详情返回 `session`、`messages`、`attachments`、`reminders` 与摘要。建议就是一条普通消息，`kind` 为 `advice`。
 
 ### 2.11 删除问询及资料
 
@@ -90,14 +85,21 @@
 | 字段 | 用途 |
 | --- | --- |
 | `client_message_id` | 必填，本轮幂等键。同一 ID 和内容复用已保存结果，内容变化返回 409 |
-| `text`、`answers`、`flags` | 普通消息、结构化回答或急症选项。文字最长 4,000 字 |
-| `finish_assessment` | 「给我建议」提交 `true`，可随文字发送 |
-| `reply_to`、`quote_message_id`、`corrects_message_id` | 可选会话内引用，三者至多一项 |
+| `text` | 患者这一轮说的话。最长 4,000 字 |
+| `want_advice` | 点了「给我建议」时为 `true`；追问之后的下一条消息会自动续接，不需要再传 |
+| `quote_message_id`、`corrects_message_id` | 可选会话内引用，两者至多一项 |
 | `attachment_ids` | 可选，本会话上传附件的 ID。Agent 也能从上下文选择本会话附件 |
 
-普通 JSON 响应包含 `session`、`user_message`、`assistant_message` 和当前消息等。建议在 `assistant_message.text` 中以普通文本呈现，结构化数据在 `assistant_message.meta.advice` 中，字段依次为 `urgency`、`next_steps`、`self_care`、`escalation`、`known_and_missing`。
+回复一律逐段流式返回（`Accept: application/x-ndjson`），不存在一次性 JSON 响应。
 
-携带 `Accept: application/x-ndjson` 时，成功流发出 `start`、可选 `progress`、一条正文 `delta` 和一次 `done`。模型失败时 JSON 返回 503，已开始的流以 `error` 结束。失败本轮没有保存助手回复。
+事件依次为 `start`、若干 `delta`、一次 `done`；本轮失败时以 `error` 结束（HTTP 仍是 200）。`delta` 按顺序拼接就是保存的正文，客户端不需要再用 `done` 覆盖文字。
+
+`done.data` 含 `session`、`user_message`、`assistant_message`、`messages`、`attachments`、`reminders`、`disclosure`。
+
+- `assistant_message.kind` 为 `advice` 时，正文是五段建议：紧急程度 / 现在做什么及最晚何时 / 可做的自护 / 何时升级 / 已知情况与缺项；前端据此显示「保存摘要」。
+- `assistant_message.kind` 为 `conversation` 且 `meta.advice_pending` 为 `true` 时，这条是追问；下一条消息自动按建议流程处理。
+
+同一 `client_message_id` 的重复请求会回放已保存的正文；内容不同时在流内返回 `error`（`status` 409）。正在生成中的同一 ID 同样以 `error` 返回 409。
 
 ### 3.3 恢复窗口消息
 
@@ -446,7 +448,6 @@ curl -X PUT "$S/tags" -H "$AUTH" -H 'Content-Type: application/json' -d '{"tags"
 | 响应字段 | 类型 | 说明 |
 | --- | --- | --- |
 | items | array | §3.3 消息对象，包含适用的 §7.4.1 轮次状态和下述消息标记 |
-| latest_card | object / null | 当前会话最新评估快照，独立于页边界 |
 | next_cursor | string / null | 仅分页模式返回；用于加载上一段 |
 
 ```bash
@@ -456,7 +457,6 @@ curl "$S/messages?limit=30" -H "$AUTH"
 ```json
 {
   "items": [],
-  "latest_card": null,
   "next_cursor": null
 }
 ```
@@ -498,7 +498,7 @@ curl "$S/messages" -H "$AUTH" -H 'Content-Type: application/json' -d '{"client_m
 }
 ```
 
-上例 JSON 是响应中的 `user_message` 字段节选；完整响应外层见 §3.2。引用、更正与追问答复 `reply_to` 三者至多使用一个。404 引用不存在或跨会话，422 多种引用并用、目标角色不符或缺文字，409 幂等键内容冲突或已归档。其余业务错误同 §3.2。幂等比较包含新增字段。引用文字不作为本轮新事实；更正保留原文、原决定及卡片，冲突眼别分别记录。
+上例 JSON 是响应中的 `user_message` 字段节选；完整响应外层见 §3.2。引用与更正至多使用一个。404 引用不存在或跨会话，422 多种引用并用、目标角色不符或缺文字，409 幂等键内容冲突或已归档。其余业务错误同 §3.2。幂等比较包含新增字段。引用文字不作为本轮新事实；更正保留原文、原决定及卡片，冲突眼别分别记录。
 
 #### 7.3.3 收藏关键消息
 
@@ -653,9 +653,8 @@ curl -X POST http://127.0.0.1:8000/api/patient/sessions/s1/messages/turn1/cancel
 | schema_version | integer | 当前版本为 1 |
 | exported_at | string | 导出时间 |
 | session | object | §2.5 的患者可见会话信息，含标签、置顶和归档时间 |
-| facts / events / decisions / cards | array | §2.5 的事实、输入事件、对应决定和全部卡片版本 |
 | messages | array | 按 sequence 升序的已保存消息，含引用、轮次状态、收藏与反馈 |
-| materials / reminders | array | 本会话资料原文、核对记录及提醒，按原有 ID 保留关联 |
+| reminders | array | 本会话提醒 |
 | summaries | array | 全部已保存摘要版本，每项含 summary_id、created_at、payload |
 | attachments | array | 本会话已保存文书的 attachment_id 及 §4.2 的 status、pages、issues。原始二进制不嵌入 JSON |
 | disclosure | string | AI 身份与用途说明 |
@@ -667,7 +666,7 @@ curl "$S/export" -H "$AUTH" -o session-s1.json
 空白问询示例：
 
 ```json
-{"schema_version":1,"exported_at":"2026-11-29T08:00:00Z","session":{"session_id":"s1","title":"新的眼部问询","tags":[],"pinned_at":null,"archived_at":null},"facts":[],"events":[],"decisions":[],"cards":[],"messages":[],"materials":[],"reminders":[],"summaries":[],"attachments":[],"disclosure":"AI 生成，仅供健康信息与就医准备。"}
+{"schema_version":1,"exported_at":"2026-11-29T08:00:00Z","session":{"session_id":"s1","title":"新的眼部问询","tags":[],"pinned_at":null,"archived_at":null},"messages":[],"reminders":[],"summaries":[],"attachments":[],"disclosure":"AI 生成，仅供健康信息与就医准备。"}
 ```
 
 仅输出患者可见字段。凭据及其散列、模型内部请求、未提交的回复片段均排除。账号全量导出继续使用 §2.12。

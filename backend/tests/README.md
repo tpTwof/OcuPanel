@@ -15,12 +15,11 @@
 | 测试文件 | 覆盖内容 |
 | --- | --- |
 | `test_chat_routes.py` | 平台登录、账号隔离、归档和已下线入口 |
-| `test_chat_dialogue.py` | 模拟提供方驱动真实 LangChain Agent，覆盖追问、工具、五段建议、JSON 与 NDJSON 错误、历史、PDF、图片和幂等 |
-| `test_chat_signals.py`、`test_chat_triage.py` | 固定规则、危险信号、自护条件、眼别和特殊人群 |
+| `test_chat_dialogue.py` | 模拟提供方驱动真实 LangChain Agent，覆盖逐字流式、五段建议、模板缺段落回追问、追问续接、工具调用、历史、PDF、图片和幂等 |
 | `test_chat_extensions_*.py` | 搜索、标签、引用、更正、分页、账号权限、导出和停止回复 |
 | `test_chat_flow.py` | 提醒、摘要、账号隔离和旧库增量迁移 |
 | `test_files.py` | 附件校验、原子上传、读取权限、确认、删除和保留 |
-| `test_platform_llm.py` | 通过模拟 HTTP 验证模型自检、流式进度、错误脱敏和超时 |
+| `test_platform_llm.py` | 通过模拟 HTTP 验证平台自检、逐字流式契约、错误脱敏和超时 |
 
 ## 知识与语料
 

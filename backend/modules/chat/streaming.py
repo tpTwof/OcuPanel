@@ -4,46 +4,43 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 from core.exceptions import ApplicationError
-from modules.chat.agent import ReplyPhase
 
 MEDIA_TYPE = "application/x-ndjson"
 HEADERS = {"Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"}
+Text = Callable[[str], None]
 
 
 def _event(kind: str, **fields: Any) -> str:
     return json.dumps({"type": kind, **fields}, ensure_ascii=False) + "\n"
 
 
-def _sections(kind: str, source: dict[str, Any], groups: tuple[tuple[str, ...], ...],
-              *, immediate: bool = False) -> Iterator[str]:
-    for group in groups:
-        yield _event(kind, data={key: source[key] for key in group if key in source}, immediate=immediate)
+async def message_events(submit: Callable[[Text], Awaitable[dict[str, Any]]]) -> AsyncIterator[str]:
+    """一轮生成的 NDJSON：`start`、若干 `delta`、`done`。
 
-
-async def message_events(
-    submit: Callable[[Callable[[ReplyPhase], None]], Awaitable[dict[str, Any]]],
-) -> AsyncIterator[str]:
+    `delta` 就是模型正在写的正文，按顺序拼接后与 `done` 里保存的 `text` 一致；客户端
+    不需要"预览替换正式"，也不该再补发整段。
+    """
     yield _event("start")
     loop = asyncio.get_running_loop()
-    events: asyncio.Queue[ReplyPhase | None] = asyncio.Queue()
+    queue: asyncio.Queue[str | None] = asyncio.Queue()
 
-    def progress(phase: ReplyPhase) -> None:
-        # The synchronous turn runs in a thread. Disconnects may outlive that thread.
+    def push(text: str) -> None:
+        # 这一轮在同步线程里跑。客户端断开后线程可能还在，所以事件循环关闭时安静退出。
         try:
-            loop.call_soon_threadsafe(events.put_nowait, phase)
+            loop.call_soon_threadsafe(queue.put_nowait, text)
         except RuntimeError:
             if not loop.is_closed():
                 raise
 
-    task = asyncio.ensure_future(submit(progress))
-    task.add_done_callback(lambda _: events.put_nowait(None))
+    task = asyncio.ensure_future(submit(push))
+    task.add_done_callback(lambda _: queue.put_nowait(None))
     try:
-        while (phase := await events.get()) is not None:
-            yield _event("progress", phase=phase)
+        while (text := await queue.get()) is not None:
+            yield _event("delta", text=text)
         result = await task
     except ApplicationError as error:
         yield _event("error", status=error.status_code, detail=error.detail)
@@ -52,18 +49,10 @@ async def message_events(
         if not task.done():
             task.cancel()
         await asyncio.gather(task, return_exceptions=True)
-    reply = result["assistant_message"]
-    text = reply["text"]
-    if text:
-        yield _event("delta", text=text)
     yield _event("done", data=result)
 
 
 async def summary_events(result: dict[str, Any]) -> AsyncIterator[str]:
     yield _event("start")
-    for line in _sections("summary", result["summary"], (
-        ("generated_at", "complaint", "onset", "laterality"), ("advice", "advice_text", "card"), ("reminders",),
-        ("materials",), ("material_checks", "material_comparisons"), ("disclosure", "limits"),
-    )):
-        yield line
+    yield _event("summary", data=result["summary"])
     yield _event("done", data={"summary_id": result["summary_id"]})

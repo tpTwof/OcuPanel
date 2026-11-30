@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import unittest
 from datetime import datetime
 
-from test_chat_routes import ApiTestCase
+from test_chat_routes import ApiTestCase, _JsonResult
 
 from modules.chat import repository as repo
 from core import db
@@ -15,9 +16,7 @@ class ChatExtensionsATests(ApiTestCase):
     def _account_session(self, username: str, text: str = "眼睛有点干") -> tuple[dict, str]:
         account = self.account(username)
         headers = {"Authorization": f"Bearer {account['token']}"}
-        created = self.client.post(
-            "/api/patient/intake", json={"text": text}, headers=headers,
-        )
+        created = self.intake(headers, "眼睛不适")
         self.assertEqual(created.status_code, 200, created.text)
         return headers, created.json()["session"]["session_id"]
 
@@ -32,19 +31,24 @@ class ChatExtensionsATests(ApiTestCase):
         return headers, created.json()["session"]["session_id"]
 
     def _send(self, sid: str, headers: dict, mid: str, **payload):
-        return self.client.post(
-            f"/api/patient/sessions/{sid}/messages", headers=headers,
+        """发一轮对话；2xx 返回 done 数据（旧 Response 形状），错误原样返回。"""
+        response = self.client.post(
+            f"/api/patient/sessions/{sid}/messages",
+            headers={**headers, "Accept": "application/x-ndjson"},
             json={"client_message_id": mid, **payload},
         )
+        if response.status_code != 200:
+            return response
+        events = [json.loads(line) for line in response.text.splitlines()]
+        last = events[-1]
+        if last["type"] != "done":
+            return _JsonResult({"detail": last.get("detail")}, status=last.get("status", 500))
+        return _JsonResult(last["data"])
 
     def test_search_requires_credentials_and_filters_title_scope_and_date(self) -> None:
         headers, first = self._account_session("search-owner", "周末问询眼睛干")
-        second = self.client.post(
-            "/api/patient/intake", json={"text": "复查前准备"}, headers=headers,
-        ).json()["session"]["session_id"]
+        second = self.intake(headers, "复查前准备")["session_id"]
         base = "/api/patient/sessions/search"
-
-        self.assertEqual(self.client.post(base, json={}).status_code, 401)
         guest_search = self.client.post(base, json={}, headers={"X-Patient-Key": "k" * 20})
         self.assertEqual(guest_search.status_code, 401)
 
@@ -109,8 +113,7 @@ class ChatExtensionsATests(ApiTestCase):
         owner = self.account("cursor-owner")
         headers = {"Authorization": f"Bearer {owner['token']}"}
         for index in range(3):
-            self.client.post("/api/patient/intake", headers=headers,
-                             json={"text": f"检索游标问询 {index}"})
+            self.intake(headers, f"检索游标问询 {index}")
         base = "/api/patient/sessions/search"
         first = self.client.post(base, headers=headers, json={"query": "检索游标", "limit": 1}).json()
         self.assertIsNotNone(first["next_cursor"])

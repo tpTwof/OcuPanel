@@ -19,12 +19,9 @@ from starlette.concurrency import run_in_threadpool
 from core import db
 from core.exceptions import ApplicationError
 from modules.chat import agent, repository
-from modules.chat.chat_rules import repository as assessment_records
-from modules.chat.chat_rules import service as rules
-from modules.chat.chat_rules.safety_rules import RULE_VERSION as RULE_VERSION
 from modules.chat.llm import LLMUnavailable, platform_client
 from modules.chat.models import AI_DISCLOSURE as AI_DISCLOSURE, PLATFORM_LIMITS as PLATFORM_LIMITS
-from modules.chat.schemas import AdviceReply, ChatReply, MessageRequest, SessionRequest
+from modules.chat.schemas import MessageRequest, SessionRequest
 from modules.chat.tools import TurnTools
 from modules.chat.utils import repository as personal_records
 from modules.conversation import service as conversations
@@ -95,19 +92,15 @@ def _validate_input(session_id: str, payload: MessageRequest, user: User) -> dic
         files.chat_attachment(user["id"], session_id, attachment_id)
     reference = None
     for message_id, expected_role in (
-        (payload.quote_message_id, None), (payload.corrects_message_id, "user"), (payload.reply_to, "assistant"),
+        (payload.quote_message_id, None), (payload.corrects_message_id, "user"),
     ):
         if message_id:
             reference = repository.get_message(session_id, message_id)
-            if not reference or (expected_role == "assistant" and reference["role"] != expected_role):
+            if not reference:
                 raise ApplicationError(404, "记录不存在")
-            if expected_role == "user" and (reference["role"] != "user" or not payload.text):
+            if expected_role and (reference["role"] != expected_role or not payload.text):
                 raise ApplicationError(422, "只能更正自己的原始描述，且须填写更正内容")
-    if payload.reply_to and payload.answers:
-        questions = reference["meta"].get("questions", [])
-        if not payload.answers.keys() <= {question["key"] for question in questions}:
-            raise ApplicationError(400, "回答与所引用的追问不一致")
-    if not any((payload.text, payload.answers, payload.flags, payload.finish_assessment, payload.attachment_ids)):
+    if not any((payload.text, payload.attachment_ids)):
         raise ApplicationError(400, "请输入问题或上传文件")
     return reference
 
@@ -117,12 +110,20 @@ async def check_message_access(session_id: str, payload: MessageRequest, user: U
 
 
 async def submit_message(session_id: str, payload: MessageRequest, user: User, *,
-                         on_progress: Callable[[agent.ReplyPhase], None] | None = None) -> dict[str, Any]:
-    return await run_in_threadpool(submit, session_id, payload, user, on_progress=on_progress)
+                         on_text: Callable[[str], None] | None = None) -> dict[str, Any]:
+    return await run_in_threadpool(submit, session_id, payload, user, on_text=on_text)
+
+
+def _advice_turn(payload: MessageRequest, messages: list[dict]) -> bool:
+    """这一轮是不是「给出建议」流程：点了按钮，或上一条回复是追问。"""
+    if payload.want_advice:
+        return True
+    last = next((item for item in reversed(messages) if item["role"] == "assistant"), None)
+    return bool(last and last["meta"].get("advice_pending"))
 
 
 def submit(session_id: str, payload: MessageRequest, user: User, *,
-           on_progress: Callable[[agent.ReplyPhase], None] | None = None) -> dict[str, Any]:
+           on_text: Callable[[str], None] | None = None) -> dict[str, Any]:
     client_id = payload.client_message_id
     digest = _fingerprint(payload)
     with db.transaction():
@@ -132,28 +133,34 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
             if previous["request_hash"] != digest:
                 raise ApplicationError(409, "同一消息 ID 不能用于不同内容")
             if previous["status"] == "completed":
-                return json.loads(previous["response"])
+                replayed = json.loads(previous["response"])
+                # 重试也要把正文交出去一次，客户端的"delta 拼接 == 正文"在任何一轮都成立。
+                if on_text and replayed["assistant_message"]["text"]:
+                    on_text(replayed["assistant_message"]["text"])
+                return replayed
         state = repository.get_turn(session_id, client_id)
         if state and state["status"] in {"generating", "cancelling"}:
             raise ApplicationError(409, "该消息正在生成")
         messages = repository.list_messages(session_id)
         attachments = list_session_attachments(session_id)
-        version = assessment_records.input_version(session_id)
         repository.start_turn(session_id, client_id)
 
+    advice = _advice_turn(payload, messages)
     try:
         client = platform_client()
         if client is None:
             raise LLMUnavailable("平台模型不可用")
-        raw_inputs = (payload.text, *(entry["text"] for entry in messages if entry["role"] == "user"))
-        tools = TurnTools(user["id"], session_id, payload, raw_inputs, client)
-        response = agent.decide_turn(tools, messages, attachments, reference, on_progress)
+        tools = TurnTools(user["id"], session_id, client)
+        text = client.stream_reply(
+            agent.build_messages(messages, payload, attachments, reference),
+            system=agent.system_prompt(advice),
+            tools=tools.bind(),
+            on_text=on_text,
+        )
         with db.transaction():
             session = _ensure_writable(_authorize(session_id, user))
             if not repository.complete_turn(session_id, client_id):
-                if assessment_records.input_version(session_id) != version:
-                    raise ApplicationError(409, "对话已有新信息，请重试")
-                return _save_reply(session, payload, digest, tools, response, attachments)
+                return _save_reply(session, payload, digest, text, attachments, advice)
         raise ApplicationError(409, "回复已取消")
     except ApplicationError:
         repository.fail_turn(session_id, client_id)
@@ -164,41 +171,36 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
         raise ApplicationError(503, "在线助手暂时无法生成回复，请重试") from None
 
 
-def _save_reply(session: dict, payload: MessageRequest, digest: str, tools: TurnTools,
-                response: ChatReply | AdviceReply, attachments: list[dict]) -> dict[str, Any]:
+def _save_reply(session: dict, payload: MessageRequest, digest: str, text: str,
+                attachments: list[dict], advice: bool) -> dict[str, Any]:
     session_id = session["session_id"]
-    advice = isinstance(response, AdviceReply)
-    symptoms = tools.symptoms if tools.assessment else response.symptoms
-    if symptoms or payload.answers or payload.flags:
-        assessment_records.append_input(session_id, text=symptoms, answers=payload.answers, flags=payload.flags)
-    assessment = rules.save_evaluation(session_id) if tools.assessment else {}
-    card = assessment.get("card")
+    delivered = advice and agent.is_advice(text)
     repository.remove_failed_attempt(session_id, payload.client_message_id)
     submitted = repository.add_message(
         session_id, role="user", kind="input",
-        text=payload.text or ("给我建议" if advice else "发送了一份资料"),
+        text=payload.text or ("给我建议" if payload.want_advice else "发送了一份资料"),
         meta={"input": payload.model_dump(exclude_defaults=True), "attachment_ids": payload.attachment_ids},
-        reply_to=payload.reply_to, client_message_id=payload.client_message_id,
+        client_message_id=payload.client_message_id,
         request_hash=digest, quote_message_id=payload.quote_message_id,
         corrects_message_id=payload.corrects_message_id,
     )
-    meta: dict[str, Any] = {"source": "model_chat", "disclosure": AI_DISCLOSURE}
-    if advice:
-        meta.update(advice=response.model_dump(), card_delivery="final")
-    elif response.question:
-        meta["chat_question"] = {"question": response.question}
-        meta["questions"] = assessment.get("questions", [])
+    meta: dict[str, Any] = {"source": "model_advice" if delivered else "model_chat",
+                            "disclosure": AI_DISCLOSURE}
+    if delivered:
+        meta["template"] = "advice_v1"
+    elif advice:
+        # 模型判断信息还不够：下一条用户消息自动续接建议流程。
+        meta["advice_pending"] = True
     assistant = repository.add_message(
-        session_id, role="assistant", kind="advice" if advice else "conversation",
-        text=response.as_text() if advice else response.text,
-        reply_to=submitted["id"], card_id=card["card_id"] if card else None, meta=meta,
+        session_id, role="assistant", kind="advice" if delivered else "conversation",
+        text=text, reply_to=submitted["id"], meta=meta,
     )
     if session.get("conversation_id"):
         for message in (submitted, assistant):
             conversations.append_message(session["user_id"], session["conversation_id"],
                                          message["role"], message["text"])
     result = {
-        **assessment, "session": repository.get_session(session_id), "session_id": session_id,
+        "session": repository.get_session(session_id), "session_id": session_id,
         "user_message": submitted, "assistant_message": assistant,
         "messages": repository.list_messages(session_id), "attachments": attachments,
         "reminders": personal_records.list_reminders(session_id), "disclosure": AI_DISCLOSURE,

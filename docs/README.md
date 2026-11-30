@@ -10,7 +10,6 @@
 | [项目 README](../README.md) | 项目用途、技术栈、目录和声明 |
 | [架构说明](ARCHITECTURE.md) | 模块边界、请求流程和设计取舍 |
 | [数据对象](DATA_MODELS.md) | `PatientFact` / `CareDecision` / `PatientAction` 与存储表 |
-| [患者行动卡规则](患者行动卡规则.md) | 规则 ID、版本、来源、分级顺序与发布检查清单 |
 | [患者端回归测试](../backend/tests/README.md) | 患者流程、数据与安全验收 |
 | [语料覆盖矩阵](语料覆盖矩阵.md) | 可检索条款的覆盖与缺口，由脚本生成 |
 | [后端 README](../backend/README.md) | 后端分层、本地启动、配置与模块索引 |

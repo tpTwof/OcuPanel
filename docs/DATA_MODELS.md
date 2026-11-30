@@ -1,106 +1,50 @@
 # 数据对象
 
-患者问询使用三个核心领域对象和对应的存储表。类型定义在 [`backend/modules/chat/chat_rules/models.py`](../backend/modules/chat/chat_rules/models.py)。
+患者问询现在的数据对象只有四类，全部在 `backend/modules/chat/`：
 
-## PatientFact（患者事实）
+## Session（会话）
 
-一条影响行动的信息：患者说过什么、从哪一句读出来的、哪只眼、什么时候、确认到什么程度。
+`care_sessions`：账号、标题、状态、置顶与归档时间、创建与更新时间。一个会话就是一次眼部问询。
 
-| 字段 | 说明 |
-| --- | --- |
-| `fact_id` | 稳定 ID（入库时生成） |
-| `key` | 事实类型，如 `vision_loss`、`curtain`、`onset`、`laterality` |
-| `value` | 读到的内容（症状词、否认、选项文字） |
-| `source_type` | `patient_report`（患者自述）、`document_quote`（原报告所载内容）、`rule`（平台规则）、`ai_inference`（AI 推断） |
-| `source_ref` | 原文位置，例如「第2句「去年左眼突然模糊过」（原文第 8–17 字）」 |
-| `laterality` | `right` / `left` / `both` / `unknown`，未知显式写 `unknown` |
-| `event_time` | 原文时间表达（「去年」「刚才」）；未知写 `unknown` |
-| `confirm_status` | `clear` / `needs_confirmation` / `missing` / `conflict` |
-| `subject` | `self` / `family` / `unknown`，检查资料的主体需核对 |
-| `recorded_at` | 记录时间 |
+## Message（消息）
 
-几条约定：
+`care_messages`：角色（user / assistant）、`kind`、正文、`client_message_id`（幂等键）、
+`reply_to`（助手消息指回它回答的那条）、引用与更正目标、`meta`。
 
-- 追问中的更正是**新增一条**事实，旧记录保留，不做覆盖式改写；
-- 眼别或时间不清时 `confirm_status` 记为 `needs_confirmation`，并用一句话确认；
-- 既往描述照常入库，但 `event_time` 标明是过去，不参与本次分级；
-- 同一 `(会话, key, source_ref)` 只入库一次：复评会把整段描述重新解析，没有这条约束就会产生重复事实。
+- `kind=input`：患者输入。
+- `kind=conversation`：普通回复或追问；追问带 `meta.advice_pending=true`。
+- `kind=advice`：五段建议，`meta` 里记 `template=advice_v1`。
 
-## CareDecision（分级结论）
+`meta` 同时记录 `disclosure`（AI 生成声明）与请求摘要。
 
-由代码计算，模型无权修改。
+## Attachment（附件）
 
-| 字段 | 说明 |
-| --- | --- |
-| `level` | `emergency` / `urgent` / `routine` / `self_care` / `undetermined` |
-| `fact_ids` | 本次引用的持久化事实 ID |
-| `decision_id` / `event_id` | 分级决定 ID 和对应输入事件 ID |
-| `rule_version` | 评估时的规则集版本 |
-| `retained_from_decision_id` | 沿用的较高就医级别所对应的原决定，可为空 |
-| `rules` | 命中的规则 `rule_id + version + title` |
-| `advisories` | 额外命中的咨询类规则（停药、结果解读等） |
-| `missing` | 缺失且会改变行动的信息（一轮不超过三条） |
-| `allowed_actions` | 这一类级别允许的动作类型 |
-| `rationale` | 固定模板解释，模型不可用时直接交付 |
-| `generated_at` / `input_version` | 生成时间与输入版本 |
-| `degraded` | 是否处于降级（检索或模型不可用） |
+`files` 模块的附件表：文件名、页数、是否可读、所属账号与会话。附件内容通过 `read` 工具读取。
 
-级别只升不降：`triage.py` 里没有任何路径能让模型、资料上传或旧报告把 `emergency` 改成观察。
+## Reminder / Summary（提醒与摘要）
 
-## PatientAction / ActionCard（患者行动）
-
-患者实际看到的一张卡。顺序固定，不允许前端或模型重排：
-
-1. 紧急程度；
-2. 现在做什么及最晚何时（`timeframe` + `timeframe_source` + `destination`）；
-3. 我自己能做什么（最多五项，自护规则最多三项）；
-4. 什么情况需要升级；
-5. 依据与缺项（`basis`、`missing`、`sources`、`rules`）。
-
-`PatientAction` 描述单个动作：内容、时限及其来源、去向、自护条件、升级条件、规则 ID。`ActionCard` 是这些动作的汇总，额外带 `narrative`（解释）、`narrative_source`（`model` / `template`）、`degraded`、`version` 与 `ai_generated`。
-
-时限只有两种合法来源：原医嘱写明的日期，或已发布规则里的说明；规则没有核定具体时段时写「尽快」并注明按接诊机构安排，不生成看起来精确但没有来源的数字。
+`care_reminders` 存提醒（时间、来源类型、原文）。`care_summaries` 存摘要快照，payload 含
+`advice_text`（建议全文）、标题与生成时间。
 
 ## 存储表
 
-| 表 | 内容 |
+| 表 | 用途 |
 | --- | --- |
-| `users` / `sessions` | 账号与登录态 |
-| `eye_children` / `eye_exams` | 监护人账号下的儿童昵称、同意版本与时间，以及按孩子保存的检查摘录和逐眼手填值。以账号或孩子为范围使用请求 ID 去重。 |
-| `eye_archive_self_members` / `eye_archive_records` | 本人称呼与同意版本，以及本人检查与儿童眼压、其他项目的检查内容、来源和当前修订。儿童视力、屈光和眼轴沿用 `eye_exams`。 |
-| `eye_archive_exam_details` / `eye_archive_revisions` | 共享儿童检查的录入方式、原文行、测量条件，以及档案与成长册每次修改前的版本。删除检查时级联删除。 |
-| `eye_archive_requests` / `eye_archive_cursor_key` | 幂等请求状态、删除标记和时间线游标签名密钥。删除后请求标记移除内容指纹和记录 ID。 |
-| `vision_plans` / `vision_plan_milestones` | 随访计划头部（孩子归属、依据记录、状态、同意版本、规则版本）与 1–6 个节点（复查窗口、去向类别、携带与观察项、完成或跳过原因）。只存 `exam_id` 引用，不复制检查数值。 |
-| `vision_plan_requests` / `vision_plan_events` | 创建与重新规划的幂等记录，以及只记动作类型、对象 ID、规则版本和状态迁移的事件表，不含昵称、原文与数值。 |
-| `visit_prep_sheets` | 账号准备单内容、递增版本、创建及更新时间、首次写入时的授权角色和告知确认。 |
-| `visit_prep_creations` / `visit_prep_cursor_key` | 账号范围的 24 小时创建幂等记录，以及分页游标签名密钥。删除准备单时清空幂等记录的内容摘要和记录 ID。 |
-| `conversations` / `messages` | 会话与消息，用于患者问询的请求与结论摘要 |
-| `care_sessions` | 一次患者问询：归属（`user_id`；`guest_key_hash` 留作旧库兼容）、标题、累积的原始输入（`complaint` / `answers` / `flags`）与最近一次评估 |
-| `care_events` | 会话内的输入事件及递增版本 |
-| `care_messages` | 有序用户消息、AI 回复、追问引用、结果状态、卡片关系及幂等键 |
-| `care_facts` | 上面定义的 `PatientFact`，按会话累积 |
-| `care_decisions` | 每次分级的 `CareDecision` 快照（JSON） |
-| `care_cards` | 评估版本快照（JSON），`version` 递增 |
-| `care_materials` | 历史粘贴资料表，供存量兼容 |
-| `care_reminders` | 提醒：时间文字、来源类型、原文以及可选的资料行和卡片 ID |
-| `care_summaries` | 生成过的就医摘要快照 |
+| `care_sessions` | 会话与状态 |
+| `care_messages` | 消息、幂等键与 `meta` |
+| `care_turns` | 本轮生成状态（生成中 / 完成 / 取消） |
+| `care_reminders` | 提醒 |
+| `care_summaries` | 摘要快照 |
+| `care_session_tags` | 会话标签 |
+| `care_cards` | 历史表，只为 `care_messages.card_id` 的外键保留定义 |
 
-新会话使用已登录账号。聊天建议在 `care_messages` 保存普通回复正文及 `meta.advice` 五段结构。附件单独保存在文件模块，由会话内工具读取。历史转录继续保存在 `messages`。
+收藏与反馈不是独立表，而是 `care_messages` 上的 `bookmarked` 与 `feedback_category` 列。
 
-级联删除：删除 `care_sessions` 会连带删掉它的全部记录；删除登录问询时同时删除对应的 `conversations` 行。
-
-已知的展示限制：事实是**追加**记录，同一句原文后补上的眼别不会改写先前那条事实的 `confirm_status`。评估与摘要使用当前合并输入，历史事实保留生成时的确认状态。资料更正追加到核对记录，原文始终可回看。
+`care_facts`、`care_decisions`、`care_events`、`care_materials` 属于规则表时代：新库不再创建，
+旧库里仍有数据，但代码不再读写。
 
 ## 领域类型的归属
 
-统一放在业务模块内的 `models.py`，不使用 `backend/models/` 集中存放，也不同时使用 `types.py`、`schemas/` 等同义结构。
-
-| 位置 | 职责 |
-| --- | --- |
-| `modules/*/models.py` | 领域类型：`User`、`PatientFact`、`CareDecision`、`ActionCard` |
-| `modules/*/schemas.py` | 请求/响应契约：Pydantic 模型 |
-| `modules/chat/chat_rules/safety_rules.py` | 规则定义、版本与来源 |
-
-## 旧数据
-
-`llm_configs`、`reports`、`report_jobs`、`agent_traces`、`screening_*` 等表随旧功能下线，本版本不再读写，也不在新建库里创建。存量数据的盘点与清理见 [开发工具说明](../tools/README.md) 与 [`tools/legacy_cleanup.py`](../tools/legacy_cleanup.py)。
+会话与消息在 `modules/chat/models.py` 与 `repository.py`；历史会话转录在
+`modules/conversation/models.py`；提醒与摘要在 `modules/chat/utils/`。跨模块使用直接导入
+拥有方的定义，不复制。

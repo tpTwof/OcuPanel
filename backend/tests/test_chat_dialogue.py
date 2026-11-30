@@ -1,4 +1,4 @@
-"""End-to-end regressions for authenticated online LangChain conversations."""
+"""End-to-end regressions for the online conversation flow."""
 
 import io
 import json
@@ -14,17 +14,24 @@ from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from test_chat_routes import ApiTestCase
 
-from modules.chat import agent, llm, repository, service
-from modules.chat.chat_rules import repository as rules
-from modules.chat.chat_rules import service as evaluation
-from modules.chat.schemas import AdviceReply
+from modules.chat import llm, repository, service
+
+ADVICE = (
+    "紧急程度\n尽快就医\n\n"
+    "现在做什么及最晚何时\n今天到眼科门诊\n\n"
+    "可做的自护\n暂无适用的自护建议\n\n"
+    "何时升级\n视力突然下降\n\n"
+    "已知情况与缺项\n已知：眼睛干。缺项：是否戴隐形眼镜。"
+)
+QUESTION = "具体是什么感觉？痛吗？多久了？"
+
 
 def call(name, **arguments):
     return AIMessage(content="", tool_calls=[{"name": name, "args": arguments, "id": name + "-call"}])
 
 
 class ScriptedModel(BaseChatModel):
-    """Inject provider messages and run the real Agent and ToolStrategy."""
+    """Inject provider messages and run the real Agent loop."""
 
     scripted: object
     bindings: list[str] = Field(default_factory=list)
@@ -52,10 +59,23 @@ class DialogueTests(ApiTestCase):
         self.assertEqual(response.status_code, 201, response.text)
         return response.json()["session"]["session_id"]
 
-    def send(self, client_id, *, stream=False, **payload):
-        headers = {**self.headers, **({"Accept": "application/x-ndjson"} if stream else {})}
-        return self.client.post(f"/api/patient/sessions/{self.session_id}/messages", headers=headers,
-                                json={"client_message_id": client_id, **payload})
+    def turn(self, client_id, *, expect=200, session_id=None, **payload):
+        """发一轮消息，返回解析后的事件列表。"""
+        response = self.client.post(
+            f"/api/patient/sessions/{session_id or self.session_id}/messages",
+            headers={**self.headers, "Accept": "application/x-ndjson"},
+            json={"client_message_id": client_id, **payload},
+        )
+        self.assertEqual(response.status_code, expect, response.text)
+        return [json.loads(line) for line in response.text.splitlines()]
+
+    def reply(self, client_id, *, session_id=None, **payload):
+        """发一轮消息，返回 (完整正文, done 数据)。"""
+        events = self.turn(client_id, session_id=session_id, **payload)
+        self.assertEqual(events[0]["type"], "start")
+        self.assertEqual(events[-1]["type"], "done", events)
+        text = "".join(event["text"] for event in events if event["type"] == "delta")
+        return text, events[-1]["data"]
 
     def model(self, callback):
         model = ScriptedModel(scripted=callback)
@@ -63,121 +83,103 @@ class DialogueTests(ApiTestCase):
         self.stack.enter_context(patch.object(llm.LLMClient, "_build_client", return_value=model))
         return model
 
-    def advice_model(self, *, omit=None, replace_value=None, symptoms=""):
-        def callback(messages):
-            if not isinstance(messages[-1], ToolMessage):
-                return call("evaluate", symptoms=symptoms)
-            values = json.loads(messages[-1].content)
-            result = {key: values[key] for key in agent.ADVICE_FIELDS}
-            result["known_and_missing"] = "当前情况已整理。"
-            if values["missing"]:
-                result["known_and_missing"] += values["missing"][0]["question"]
-            if omit:
-                result.pop(omit)
-            if replace_value:
-                result.update(replace_value)
-            return call("AdviceReply", **result)
-
-        return self.model(callback)
-
     def upload(self, name, content, *, sid=None):
         path = f"/api/patient/sessions/{sid or self.session_id}/attachments"
         response = self.client.post(path, headers=self.headers, files={"files": (name, content)})
         self.assertEqual(response.status_code, 201, response.text)
         return response.json()["attachments"][-1]["attachment_id"]
 
-    def test_model_failure_ends_json_and_ndjson_without_assistant(self):
+    # ------------------------------------------------------------------
+    # 流式与保存
+    # ------------------------------------------------------------------
+    def test_chat_streams_text_and_saves_the_same_body(self):
+        self.model(lambda messages: AIMessage(content="先休息十分钟，再看是否缓解。"))
+        text, data = self.reply("chat-1", text="眼睛有点干")
+        self.assertEqual(text, "先休息十分钟，再看是否缓解。")
+        self.assertEqual(data["assistant_message"]["text"], text)
+        self.assertEqual(data["assistant_message"]["kind"], "conversation")
+        self.assertNotIn("advice_pending", data["assistant_message"]["meta"])
+        self.assertIsNone(data["assistant_message"]["card_id"])
+        self.assertEqual(len(data["messages"]), 2)
+
+    def test_model_failure_ends_stream_without_assistant(self):
         for number, failure in enumerate((None, TimeoutError(), RuntimeError("private provider detail"))):
-            for advice in (False, True):
-                for stream in (False, True):
-                    with self.subTest(failure=type(failure).__name__, advice=advice, stream=stream):
-                        with patch.object(service, "platform_client", return_value=None, side_effect=failure):
-                            reply = self.send(f"failed-{number}-{advice}-{stream}", stream=stream,
-                                              text="我的问题", finish_assessment=advice)
-                        if stream:
-                            events = [json.loads(line) for line in reply.text.splitlines()]
-                            self.assertEqual([event["type"] for event in events], ["start", "error"])
-                        else:
-                            self.assertEqual(reply.status_code, 503)
-                        self.assertNotIn("private provider detail", reply.text)
+            with self.subTest(failure=type(failure).__name__):
+                with patch.object(service, "platform_client", return_value=None, side_effect=failure):
+                    events = self.turn(f"failed-{number}", text="我的问题", expect=200)
+                self.assertEqual([event["type"] for event in events], ["start", "error"])
+                self.assertNotIn("private provider detail", json.dumps(events, ensure_ascii=False))
         self.assertEqual(repository.list_messages(self.session_id), [])
-        self.assertEqual(rules.list_decisions(self.session_id), [])
 
-    def test_emergency_replies_via_online_agent(self):
-        with patch.object(service, "platform_client", return_value=None):
-            self.assertEqual(self.send("offline", flags=["curtain"]).status_code, 503)
-        self.advice_model()
-        result = self.send("online", flags=["curtain"])
-        self.assertEqual(result.status_code, 200, result.text)
-        self.assertEqual(result.json()["decision"]["level"], "emergency")
-        self.assertEqual(result.json()["assistant_message"]["kind"], "advice")
+    # ------------------------------------------------------------------
+    # 建议模板与追问
+    # ------------------------------------------------------------------
+    def test_advice_template_is_marked_as_advice(self):
+        self.model(lambda messages: AIMessage(content=ADVICE))
+        text, data = self.reply("advice-1", text="眼睛有点干", want_advice=True)
+        message = data["assistant_message"]
+        self.assertEqual(message["kind"], "advice")
+        self.assertEqual(message["meta"]["template"], "advice_v1")
+        self.assertNotIn("advice_pending", message["meta"])
+        self.assertEqual(text, ADVICE)
+        self.assertEqual(len(message["text"].split("\n\n")), 5)
 
-    def test_agent_can_use_history_short_answers_and_search(self):
+    def test_sparse_information_asks_then_continues_without_button(self):
+        def callback(messages):
+            turn = json.loads(messages[-1].content)
+            return AIMessage(content=ADVICE if "有点痛" in turn["message"] else QUESTION)
+
+        self.model(callback)
+        text, data = self.reply("ask-1", text="眼睛不舒服", want_advice=True)
+        self.assertEqual(text, QUESTION)
+        self.assertEqual(data["assistant_message"]["kind"], "conversation")
+        self.assertTrue(data["assistant_message"]["meta"]["advice_pending"])
+
+        text, data = self.reply("ask-2", text="有点痛，两天了，右眼")
+        self.assertEqual(data["assistant_message"]["kind"], "advice")
+        self.assertEqual(text, ADVICE)
+        self.assertEqual(len(data["messages"]), 4)
+
+    def test_incomplete_template_is_treated_as_a_question(self):
+        self.model(lambda messages: AIMessage(content="紧急程度\n尽快就医"))
+        text, data = self.reply("partial-1", text="眼睛不舒服", want_advice=True)
+        self.assertEqual(text, "紧急程度\n尽快就医")
+        self.assertEqual(data["assistant_message"]["kind"], "conversation")
+        self.assertTrue(data["assistant_message"]["meta"]["advice_pending"])
+
+    def test_plain_chat_never_creates_advice(self):
+        self.model(lambda messages: AIMessage(content="可以先观察，注意休息。"))
+        _, data = self.reply("plain-1", text="眼睛有点干")
+        self.assertEqual(data["assistant_message"]["kind"], "conversation")
+        self.assertFalse(data["assistant_message"]["meta"].get("advice_pending"))
+
+    # ------------------------------------------------------------------
+    # 历史与工具
+    # ------------------------------------------------------------------
+    def test_history_carries_previous_turns(self):
+        def callback(messages):
+            self.assertIn("眼睛有点干", " ".join(str(message.content) for message in messages[:-1]))
+            return AIMessage(content="那先注意休息。")
+
+        self.model(lambda messages: AIMessage(content="先说结论。"))
+        self.reply("history-1", text="眼睛有点干")
+        self.model(callback)
+        _, data = self.reply("history-2", text="那怎么办")
+        self.assertEqual(data["assistant_message"]["text"], "那先注意休息。")
+
+    def test_agent_can_search_education(self):
         def callback(messages):
             if isinstance(messages[-1], ToolMessage):
                 self.assertIn("fixture", messages[-1].content)
-                return call("ChatReply", text="这是检索后的科普回答。")
-            turn = json.loads(messages[-1].content)
-            question = "什么时候开始的？"
-            if turn["message"] == "昨天":
-                self.assertIn(question, turn["referenced_message"])
-                self.assertTrue(any(question in str(message.content) for message in messages[:-1]))
-                return call("ChatReply", text="我明白了。")
-            if turn["message"] == "请解释一个术语":
-                return call("search_education", query="检查")
-            return call("ChatReply", text=question, question=question, symptoms=turn["message"])
+                return AIMessage(content="这是检索后的科普回答。")
+            return call("search_education", query="检查")
 
         self.model(callback)
-        first = self.send("first", text="眼睛不舒服").json()["assistant_message"]
-        self.assertEqual(first["meta"]["chat_question"]["question"], "什么时候开始的？")
-        self.assertEqual(self.send("short", text="昨天", reply_to=first["id"]).status_code, 200)
         with patch("modules.chat.tools.retrieve_patient_education", return_value=[{"id": "fixture"}]) as search:
-            education = self.send("search", text="请解释一个术语")
-        self.assertEqual(education.status_code, 200, education.text)
+            text, data = self.reply("search-1", text="请解释一个术语")
+        self.assertEqual(text, "这是检索后的科普回答。")
+        self.assertEqual(data["assistant_message"]["kind"], "conversation")
         search.assert_called_once_with("检查")
-        self.assertEqual(education.json()["assistant_message"]["kind"], "conversation")
-        self.assertIsNone(rules.latest_card(self.session_id))
-
-    def test_advice_is_one_five_section_stream_and_idempotent(self):
-        self.advice_model(symptoms="眼睛有点干")
-        reply = self.send("advice", stream=True, text="眼睛有点干", finish_assessment=True)
-        events = [json.loads(line) for line in reply.text.splitlines()]
-        self.assertEqual([item["type"] for item in events if item["type"] != "progress"],
-                         ["start", "delta", "done"])
-        result = events[-1]["data"]
-        message = result["assistant_message"]
-        self.assertEqual(list(message["meta"]["advice"]), list(AdviceReply.model_fields))
-        self.assertEqual(len(message["text"].split("\n\n")), 5)
-        self.assertIn("已知情况与缺项", message["text"])
-        self.assertTrue(result["questions"])
-        self.assertEqual(message["meta"]["advice"]["self_care"], [])
-        self.assertEqual(self.send("advice", text="眼睛有点干", finish_assessment=True).json(), result)
-        self.assertEqual(self.send("advice", text="其他内容", finish_assessment=True).status_code, 409)
-        self.assertEqual(len(repository.list_messages(self.session_id)), 2)
-        self.assertEqual(len(rules.list_decisions(self.session_id)), 1)
-
-    def test_invalid_or_changed_advice_never_saved(self):
-        self.advice_model(omit="escalation")
-        self.assertEqual(self.send("missing", finish_assessment=True).status_code, 503)
-        self.advice_model(replace_value={"next_steps": "模型自拟时限"})
-        self.assertEqual(self.send("changed", finish_assessment=True).status_code, 503)
-        self.assertEqual(repository.list_messages(self.session_id), [])
-        self.assertEqual(rules.list_decisions(self.session_id), [])
-
-    def test_history_and_summary_use_saved_advice(self):
-        self.advice_model()
-        saved = self.send("saved", finish_assessment=True).json()["assistant_message"]
-        url = f"/api/patient/sessions/{self.session_id}"
-        with patch.object(service, "platform_client", side_effect=AssertionError("读取不可重新生成")):
-            restored = self.client.get(url, headers=self.headers).json()["messages"][-1]
-            snapshot = self.client.post(f"{url}/summary?advice_message_id={saved['id']}",
-                                        headers=self.headers)
-            repeated = self.client.post(f"{url}/summary?advice_message_id={saved['id']}",
-                                        headers=self.headers)
-        self.assertEqual(restored, saved)
-        self.assertEqual(snapshot.status_code, 200, snapshot.text)
-        self.assertEqual(snapshot.json(), repeated.json())
-        self.assertEqual(snapshot.json()["summary"]["advice_text"], saved["text"])
 
     def test_read_pdf_and_image_via_the_same_tool(self):
         writer = PdfWriter()
@@ -202,58 +204,43 @@ class DialogueTests(ApiTestCase):
             if isinstance(messages[-1], ToolMessage):
                 data = json.loads(messages[-1].content)
                 self.assertTrue(data["readable"])
-                return call("ChatReply", text=data["content"])
+                return AIMessage(content=data["content"])
             turn = json.loads(messages[-1].content)
             return call("read", attachment_id=turn["selected_attachments"][0])
 
         self.model(callback)
         with patch.object(llm.LLMClient, "read_image", return_value="合成图片值") as vision:
-            pdf = self.send("pdf", text="整理", attachment_ids=[pdf_id])
-            photo = self.send("picture", text="整理", attachment_ids=[image_id])
-        self.assertEqual(pdf.status_code, 200, pdf.text)
-        self.assertEqual(photo.status_code, 200, photo.text)
-        self.assertEqual(pdf.json()["assistant_message"]["text"], "Synthetic PDF value")
-        self.assertEqual(photo.json()["assistant_message"]["text"], "合成图片值")
+            _, pdf = self.reply("pdf", text="整理", attachment_ids=[pdf_id])
+            _, photo = self.reply("picture", text="整理", attachment_ids=[image_id])
+        self.assertEqual(pdf["assistant_message"]["text"], "Synthetic PDF value")
+        self.assertEqual(photo["assistant_message"]["text"], "合成图片值")
         self.assertTrue(vision.call_args.args[0].startswith("data:image/png;base64,"))
 
     def test_read_tool_cannot_access_another_session_or_account(self):
         other = self.create(self.headers)
         attachment = self.upload("private.txt", b"foreign-session", sid=other)
-        denied = self.send("foreign-id", text="读取", attachment_ids=[attachment])
+        denied = self.client.post(
+            f"/api/patient/sessions/{self.session_id}/messages",
+            headers={**self.headers, "Accept": "application/x-ndjson"},
+            json={"client_message_id": "foreign-id", "text": "读取", "attachment_ids": [attachment]},
+        )
         self.assertEqual(denied.status_code, 404)
 
         def callback(messages):
             if isinstance(messages[-1], ToolMessage):
                 self.assertEqual(json.loads(messages[-1].content), {"error": "附件不存在"})
-                return call("ChatReply", text="附件不存在")
+                return AIMessage(content="附件不存在")
             return call("read", attachment_id=attachment)
 
         self.model(callback)
-        reply = self.send("foreign-tool", text="读取另一个附件")
-        self.assertEqual(reply.status_code, 200, reply.text)
-        self.assertNotIn("foreign-session", reply.text)
+        text, data = self.reply("foreign-tool", text="读取另一个附件")
+        self.assertEqual(text, "附件不存在")
+        self.assertNotIn("foreign-session", json.dumps(data, ensure_ascii=False))
         other_headers = self.login_headers("other-reader")
         self.assertEqual(self.client.get(f"/api/files/attachments/{attachment}",
                                          headers=other_headers).status_code, 404)
 
-    def test_unreadable_image_requests_clarification_and_incompatible_readings_fail(self):
-        image = io.BytesIO()
-        Image.new("RGB", (20, 20)).save(image, format="PNG")
-        attachment = self.upload("blank.png", image.getvalue())
-
-        def callback(messages):
-            if not isinstance(messages[-1], ToolMessage):
-                return call("read", attachment_id=attachment)
-            data = json.loads(messages[-1].content)
-            self.assertFalse(data["readable"])
-            return call("ChatReply", text="图片里的项目看不清，请重新上传。")
-
-        self.model(callback)
-        with patch.object(llm.LLMClient, "read_image", return_value=""):
-            reply = self.send("unreadable", text="整理图片", attachment_ids=[attachment])
-        self.assertEqual(reply.status_code, 200, reply.text)
-        self.assertIn("看不清", reply.json()["assistant_message"]["text"])
-
+    def test_compare_readings_rejects_incompatible_rows(self):
         from modules.chat.tools import compare_readings
 
         first = {"eye": "left", "unit": "mmHg", "method": "fixture", "date": "2026-01-01", "value": "12"}
@@ -263,17 +250,63 @@ class DialogueTests(ApiTestCase):
             "first": first, "second": {**second, "eye": "right"},
         })["comparable"])
 
-    def test_input_is_limited_and_pasted_reports_are_rejected(self):
+    # ------------------------------------------------------------------
+    # 输入与幂等
+    # ------------------------------------------------------------------
+    def test_input_is_limited_and_unknown_fields_are_rejected(self):
         sensitive = "合成待保护文本" * 800
-        failed = self.send("oversize", text=sensitive)
-        self.assertEqual(failed.status_code, 422)
-        self.assertNotIn(sensitive[:40], failed.text)
-        rejected = self.send("paste", material_text="合成读数")
-        self.assertEqual(rejected.status_code, 422)
+        response = self.client.post(
+            f"/api/patient/sessions/{self.session_id}/messages",
+            headers={**self.headers, "Accept": "application/x-ndjson"},
+            json={"client_message_id": "oversize", "text": sensitive},
+        )
+        self.assertEqual(response.status_code, 422)
+        self.assertNotIn(sensitive[:40], response.text)
+        for extra in ({"material_text": "合成读数"}, {"answers": {"pain": "no"}}, {"flags": ["curtain"]}):
+            with self.subTest(field=list(extra)):
+                rejected = self.client.post(
+                    f"/api/patient/sessions/{self.session_id}/messages",
+                    headers={**self.headers, "Accept": "application/x-ndjson"},
+                    json={"client_message_id": f"extra-{list(extra)[0]}", "text": "x", **extra},
+                )
+                self.assertEqual(rejected.status_code, 422)
         self.assertEqual(repository.list_messages(self.session_id), [])
 
-    def test_evaluation_keeps_highest_level(self):
-        self.advice_model()
-        first = self.send("emergency", flags=["curtain"]).json()["decision"]
-        current = evaluation.evaluate(self.session_id, "眼不痛", {"pain": "no"}, [])
-        self.assertEqual((first["level"], current["level"]), ("emergency", "emergency"))
+    def test_same_client_message_id_reuses_saved_result(self):
+        self.model(lambda messages: AIMessage(content="第一次的回复。"))
+        first, data = self.reply("idem-1", text="眼睛干")
+        second, repeated = self.reply("idem-1", text="眼睛干")
+        self.assertEqual(second, first)
+        self.assertEqual(repeated["assistant_message"], data["assistant_message"])
+        conflict = self.turn("idem-1", text="换了内容")
+        self.assertEqual([event["type"] for event in conflict], ["start", "error"])
+        self.assertEqual(conflict[-1]["status"], 409)
+        self.assertEqual(len(repository.list_messages(self.session_id)), 2)
+
+    # ------------------------------------------------------------------
+    # 摘要
+    # ------------------------------------------------------------------
+    def test_summary_copies_the_whole_advice_text(self):
+        self.model(lambda messages: AIMessage(content=ADVICE))
+        text, data = self.reply("saved", text="眼睛有点干", want_advice=True)
+        advice_id = data["assistant_message"]["id"]
+        url = f"/api/patient/sessions/{self.session_id}/summary?advice_message_id={advice_id}"
+        response = self.client.post(url, headers={**self.headers, "Accept": "application/x-ndjson"})
+        self.assertEqual(response.status_code, 200, response.text)
+        events = [json.loads(line) for line in response.text.splitlines()]
+        self.assertEqual([event["type"] for event in events], ["start", "summary", "done"])
+        self.assertEqual(events[1]["data"]["advice_text"], text)
+        repeated = self.client.post(url, headers={**self.headers, "Accept": "application/x-ndjson"})
+        repeated_events = [json.loads(line) for line in repeated.text.splitlines()]
+        self.assertEqual(repeated_events[-1]["data"]["summary_id"], events[-1]["data"]["summary_id"])
+        self.assertEqual(events[1]["data"]["ai_generated"], True)
+
+    def test_summary_rejects_plain_messages(self):
+        self.model(lambda messages: AIMessage(content="普通回复。"))
+        _, data = self.reply("plain", text="眼睛干")
+        message_id = data["assistant_message"]["id"]
+        response = self.client.post(
+            f"/api/patient/sessions/{self.session_id}/summary?advice_message_id={message_id}",
+            headers={**self.headers, "Accept": "application/x-ndjson"},
+        )
+        self.assertEqual(response.status_code, 404)

@@ -14,7 +14,6 @@ from fastapi.testclient import TestClient
 import main
 from modules.conversation import repository as conversation_repository
 from modules.chat import service as chat_service
-from modules.chat.schemas import AdviceReply, ChatReply
 
 ALL_NO = {
     "sudden": "no", "vision_loss": "no", "curtain": "no",
@@ -44,16 +43,73 @@ class ApiTestCase(unittest.TestCase):
     def login_headers(self, username: str = "api-user") -> dict[str, str]:
         return {"Authorization": f"Bearer {self.account(username)['token']}"}
 
+    def chat(self, headers, session_id, client_id, **payload):
+        """发一轮对话，返回 done 里的数据。"""
+        response = self.client.post(
+            f"/api/patient/sessions/{session_id}/messages",
+            headers={**headers, "Accept": "application/x-ndjson"},
+            json={"client_message_id": client_id, **payload},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        events = [json.loads(line) for line in response.text.splitlines()]
+        self.assertEqual(events[-1]["type"], "done", response.text)
+        return events[-1]["data"]
+
+    def intake(self, headers, text="眼睛干", **payload):
+        """建会话并发第一条消息，返回与旧 JSON 响应同形的结果。"""
+        created = self.client.post("/api/patient/sessions", headers=headers,
+                                   json={"title": text[:60]})
+        self.assertEqual(created.status_code, 201, created.text)
+        session_id = created.json()["session"]["session_id"]
+        data = self.chat(headers, session_id, "intake-1", text=text, **payload)
+        return _JsonResult({**data, "session_id": session_id})
+
+    def summary(self, headers, session_id, advice_message_id=None):
+        query = f"?advice_message_id={advice_message_id}" if advice_message_id else ""
+        response = self.client.post(
+            f"/api/patient/sessions/{session_id}/summary{query}",
+            headers={**headers, "Accept": "application/x-ndjson"},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        events = [json.loads(line) for line in response.text.splitlines()]
+        self.assertEqual([event["type"] for event in events], ["start", "summary", "done"])
+        return _JsonResult({"summary": events[1]["data"],
+                            "summary_id": events[-1]["data"]["summary_id"]})
+
+
+ADVICE_TEXT = (
+    "紧急程度\n尽快就医\n\n"
+    "现在做什么及最晚何时\n今天到眼科门诊\n\n"
+    "可做的自护\n暂无适用的自护建议\n\n"
+    "何时升级\n视力突然下降\n\n"
+    "已知情况与缺项\n已知：眼睛不适。缺项：是否戴隐形眼镜。"
+)
+
 
 class TestChatModel:
-    def agent_action(self, messages, *, schema, tools, **kwargs):
-        turn = json.loads(messages[-1]["content"])
-        text = turn["message"]
-        if schema is AdviceReply or text:
-            assessment = tools[0].invoke({"symptoms": text})
-            if schema is AdviceReply or assessment["level"] in {"emergency", "urgent"}:
-                return AdviceReply.model_validate({**assessment, "known_and_missing": "测试评估结果"})
-        return ChatReply(text="测试回复", symptoms=text)
+    """测试替身：不联网。系统提示词里带建议模板时按五段输出，否则回普通聊天。"""
+
+    def stream_reply(self, messages, *, system, tools=(), on_text=None):
+        text = ADVICE_TEXT if "给出建议" in system else "测试回复"
+        if on_text:
+            for start in range(0, len(text), 8):
+                on_text(text[start:start + 8])
+        return text
+
+
+class _JsonResult:
+    """把一次流式请求的结果包装成旧的 Response 形状，供断言沿用。"""
+
+    def __init__(self, data, status=200):
+        self.status_code = status
+        self.text = json.dumps(data, ensure_ascii=False)
+        self._data = data
+
+    def json(self):
+        return self._data
+
+    def __getitem__(self, key):
+        return self._data[key]
 
 
 class LoginBoundaryTests(ApiTestCase):
@@ -65,7 +121,6 @@ class LoginBoundaryTests(ApiTestCase):
             ("post", "/api/patient/sessions/missing/attachments"),
             ("post", "/api/patient/sessions/missing/reminders"),
             ("post", "/api/patient/sessions/missing/summary"),
-            ("get", "/api/patient/rules"),
             ("get", "/api/patient/personal"),
             ("get", "/api/care-nav/cities"),
         )
@@ -74,7 +129,6 @@ class LoginBoundaryTests(ApiTestCase):
                 with self.subTest(method=method, path=path, headers=list(headers)):
                     self.assertEqual(self.client.request(method, path, headers=headers).status_code, 401)
         headers = self.login_headers()
-        self.assertEqual(self.client.get("/api/patient/rules", headers=headers).status_code, 200)
         self.assertEqual(self.client.get("/api/patient/sessions", headers=headers).json()["items"], [])
         self.assertEqual(self.client.post("/api/patient/sessions", headers=headers, json={}).status_code, 201)
 
@@ -87,9 +141,7 @@ class AccountEndpointTests(ApiTestCase):
     def test_logged_in_intake_appears_in_history(self) -> None:
         account = self.account()
         headers = {"Authorization": f"Bearer {account['token']}"}
-        created = self.client.post(
-            "/api/patient/intake", json={"text": "眼睛有点痒"}, headers=headers,
-        )
+        created = self.intake(headers, "眼睛有点痒")
         self.assertEqual(created.status_code, 200, created.text)
         history = self.client.get("/api/patient/sessions", headers=headers)
         self.assertEqual(len(history.json()["items"]), 1)
@@ -97,10 +149,8 @@ class AccountEndpointTests(ApiTestCase):
     def test_cross_account_read_is_404(self) -> None:
         owner = self.account("api-owner")
         other = self.account("api-other")
-        created = self.client.post(
-            "/api/patient/intake", json={"text": "眼睛干"},
-            headers={"Authorization": f"Bearer {owner['token']}"},
-        ).json()
+        headers = {"Authorization": f"Bearer {owner['token']}"}
+        created = self.intake(headers, "眼睛干")
         response = self.client.get(
             f"/api/patient/sessions/{created['session']['session_id']}",
             headers={"Authorization": f"Bearer {other['token']}"},
@@ -110,9 +160,7 @@ class AccountEndpointTests(ApiTestCase):
     def test_delete_removes_session(self) -> None:
         account = self.account("api-delete")
         headers = {"Authorization": f"Bearer {account['token']}"}
-        created = self.client.post(
-            "/api/patient/intake", json={"text": "眼睛干"}, headers=headers,
-        ).json()
+        created = self.intake(headers, "眼睛干")
         session_id = created["session"]["session_id"]
         deleted = self.client.delete(
             f"/api/patient/sessions/{session_id}", headers=headers,
@@ -129,11 +177,11 @@ class SessionManagementTests(ApiTestCase):
         owner = self.account("rename-owner")
         other = self.account("rename-other")
         headers = {"Authorization": f"Bearer {owner['token']}"}
-        created = self.client.post("/api/patient/intake", headers=headers, json={"flags": ["curtain"]})
+        created = self.intake(headers, "眼睛不适")
         self.assertEqual(created.status_code, 200, created.text)
         session_id = created.json()["session"]["session_id"]
         path = f"/api/patient/sessions/{session_id}"
-        saved = self.client.post(f"{path}/summary", headers=headers)
+        saved = self.summary(headers, session_id)
         self.assertEqual(saved.status_code, 200, saved.text)
         before = self.client.get(path, headers=headers).json()
 
@@ -221,7 +269,7 @@ class AccountSurfaceTests(ApiTestCase):
     def test_usage_counts_care_sessions(self) -> None:
         account = self.account("api-usage")
         headers = {"Authorization": f"Bearer {account['token']}"}
-        self.client.post("/api/patient/intake", json={"text": "眼睛干"}, headers=headers)
+        self.intake(headers, "眼睛干")
         response = self.client.get("/api/account/usage", headers=headers)
         self.assertEqual(response.json()["care_sessions"], 1)
 
@@ -232,17 +280,13 @@ class PinAndArchiveTests(ApiTestCase):
     def _account_session(self, username: str, text: str = "眼睛有点干") -> tuple[dict, str]:
         account = self.account(username)
         headers = {"Authorization": f"Bearer {account['token']}"}
-        created = self.client.post(
-            "/api/patient/intake", json={"text": text}, headers=headers,
-        )
+        created = self.intake(headers, "眼睛不适")
         self.assertEqual(created.status_code, 200, created.text)
         return headers, created.json()["session"]["session_id"]
 
     def test_pin_orders_history_and_repeat_keeps_timestamp(self) -> None:
         headers, first = self._account_session("pin-owner", "第一位问询")
-        created = self.client.post(
-            "/api/patient/intake", json={"text": "第二位问询"}, headers=headers,
-        )
+        created = self.intake(headers, "第二位问询")
         second = created.json()["session"]["session_id"]
         base = self.client.get("/api/patient/sessions", headers=headers).json()
         self.assertEqual(set(item["session_id"] for item in base["items"]), {first, second})
@@ -276,9 +320,7 @@ class PinAndArchiveTests(ApiTestCase):
 
     def test_archive_moves_lists_and_restore_keeps_updated_at(self) -> None:
         headers, first = self._account_session("archive-owner", "要归档的问询")
-        self.client.post(
-            "/api/patient/intake", json={"text": "留在架上的问询"}, headers=headers,
-        )
+        self.intake(headers, "留在架上的问询")
         before = self.client.get(f"/api/patient/sessions/{first}", headers=headers).json()["session"]
         original_updated = before["updated_at"]
 
@@ -352,8 +394,6 @@ class PinAndArchiveTests(ApiTestCase):
         )
         path = f"/api/patient/sessions/{session_id}"
         for method, suffix, body in (
-            ("post", "/answers", {"text": "又痛了"}),
-            ("post", "/reassess", {"text": "症状变化"}),
             ("post", "/reminders", {"due_text": "一周后复查"}),
             ("post", "/messages", {"client_message_id": "abc123", "text": "还能问吗"}),
         ):

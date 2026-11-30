@@ -1,14 +1,13 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 
 import { newMessageId } from '../../api.js'
-import { formatSummary, formatSavedAdvice } from '../../patient/summary.js'
+import { formatSummary } from '../../patient/summary.js'
 import { useScrollIndicator } from '../../useScrollIndicator.js'
 import AttachmentPicker from '../chat/AttachmentPicker.jsx'
 import PatientHome from './PatientHome.jsx'
 import SessionPanel, { ReminderDialog } from './SessionPanel.jsx'
 
 const ADVICE_TEXT = '给我建议'
-const EMERGENCY_TEXT = '我有急症'
 
 export default function ConversationView({
   current, onMessage, onUpload, error, busy, hidden, onReminder, onSummary, onDelete, onPersonal
@@ -26,14 +25,7 @@ export default function ConversationView({
   const summaryPanel = useRef(null)
   const messages = current?.messages || []
   const files = current?.attachments || []
-  const latestReply = messages.findLast((message) => message.role === 'assistant')
-  const question = latestReply?.meta?.chat_question
-  const cards = new Map((current?.cards || []).map((item) => [item.card_id, item]))
-  if (current?.card) cards.set(current.card.card_id, current.card)
-  const cardId = current?.card?.card_id
-  const savedCard = messages.length === 0 ? current?.card || null : null
-  const restored = Boolean(savedCard)
-  const showWelcome = !messages.length && !files.length && !restored && !started
+  const showWelcome = !messages.length && !files.length && !started
 
   useLayoutEffect(() => {
     if (!hidden && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight
@@ -47,10 +39,9 @@ export default function ConversationView({
     if (busy || sending.current) return false
     sending.current = true
     setStarted(true)
-    setPending({ label, text: '', phase: null })
+    setPending({ label, text: '' })
     try {
       return await onMessage({ ...payload, client_message_id: payload.client_message_id || newMessageId() }, (event) => {
-        if (event.type === 'progress') setPending((reply) => ({ ...reply, phase: event.phase }))
         if (event.type === 'delta') setPending((reply) => ({ ...reply, text: reply.text + event.text }))
       })
     } finally {
@@ -59,12 +50,10 @@ export default function ConversationView({
     }
   }
 
-  const submit = async (requestAdvice = false) => {
+  const submit = async (wantAdvice = false) => {
     const message = text.trim()
-    if (!requestAdvice && !message) return
-    const ok = await send({
-      text: message, finish_assessment: requestAdvice, reply_to: question ? latestReply.id : undefined,
-    }, message || ADVICE_TEXT)
+    if (!wantAdvice && !message) return
+    const ok = await send({ text: message, want_advice: wantAdvice }, message || ADVICE_TEXT)
     if (ok) setText('')
   }
 
@@ -92,7 +81,7 @@ export default function ConversationView({
       <div className="chat-input-box">
         <textarea className="chat-message-input" aria-label="消息" rows={1} maxLength={4000} value={text} disabled={busy}
           onChange={(event) => setText(event.target.value)}
-          placeholder={question ? '输入回答或补充情况…' : '输入消息…'}
+          placeholder="输入消息…"
           onKeyDown={(event) => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing
                 && event.nativeEvent.keyCode !== 229) {
@@ -104,8 +93,6 @@ export default function ConversationView({
           <div className="chat-shortcuts">
             <button type="button" className="chat-chip" disabled={busy}
               onClick={() => submit(true)}><span>{ADVICE_TEXT}</span></button>
-            <button type="button" className="chat-chip" disabled={busy}
-              onClick={() => send({ text: EMERGENCY_TEXT }, EMERGENCY_TEXT)}><span>{EMERGENCY_TEXT}</span></button>
           </div>
           <div className="chat-input-actions">
             <AttachmentPicker busy={busy} onUpload={onUpload} />
@@ -139,29 +126,21 @@ export default function ConversationView({
         <div className="chat-scroll" ref={scroll} tabIndex={0} role="region" aria-label="本次对话">
           <div className="chat-scroll-content" ref={scrollContent}>
             <ol className="message-list" role="log" aria-label="对话消息" aria-live="polite" aria-relevant="additions">
-              {savedCard ? <li className="message message-assistant"><div className="chat-bubble">
-                <p className="message-text">{formatSavedAdvice(savedCard)}</p>
-              </div></li> : null}
               {showWelcome ? <PatientHome /> : null}
               {messages.map((message) => {
                 const assistant = message.role === 'assistant'
-                const legacy = cards.get(message.card_id)
-                // 与后端 is_advice_message 同口径：只认当前卡片下、已定级的建议。
-                const advice = assistant && Boolean(cardId) && message.card_id === cardId
-                  && (message.meta?.advice || message.meta?.card_delivery === 'final'
-                    || (message.meta?.card_delivery === undefined && message.kind === 'action_card'
-                      && (current.card.level !== 'undetermined' || !message.meta?.questions?.length)))
-                const shown = advice && legacy && !message.meta?.advice ? formatSavedAdvice(legacy) : message.text
+                // 建议由后端按模板段名判定，前端只看 kind。
+                const advice = assistant && message.kind === 'advice'
                 return <li className={`message message-${message.role}`} key={message.id}>
                   <span className="visually-hidden">{assistant ? 'AI 眼科助手' : '患者'}</span>
                   <div className="chat-bubble">
-                    {shown ? <p className="message-text">{shown}</p> : null}
+                    {message.text ? <p className="message-text">{message.text}</p> : null}
                     {message.status === 'failed' ? <p className="error">本条消息处理失败。</p> : null}
                     {advice ? <button type="button" className="link-button" disabled={busy}
                       onClick={() => saveSummary(message.id)}>保存摘要</button> : null}
                     {summaryPreview?.messageId === message.id ? <div className="chat-summary" ref={summaryPanel}>
                       {summaryPreview.data ? <pre className="message-text" aria-live="off">
-                        {formatSummary(summaryPreview.data, { partial: true })}
+                        {formatSummary(summaryPreview.data)}
                       </pre> : <p role="status">正在生成摘要…</p>}
                     </div> : null}
                   </div>
@@ -172,10 +151,12 @@ export default function ConversationView({
                   <p className="message-text">{pending.label}</p>
                 </div></li>
                 <li className="message message-assistant" aria-live="off"><div className="chat-bubble">
-                  {pending.text ? <p className="message-text">{pending.text}</p>
+                  {pending.text ? <p className="message-text">{pending.text}
+                    <span className="chat-caret" aria-hidden="true" />
+                  </p>
                     : <span className="chat-pending" role="status">
                       <span className="spinner" aria-hidden="true" />
-                      {pending.phase === 'reviewing' ? '正在校验回复…' : '正在生成回复…'}
+                      正在生成回复…
                     </span>}
                 </div></li>
               </> : null}

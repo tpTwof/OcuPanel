@@ -41,11 +41,7 @@ function describeError(error) {
 function fromDetail(detail) {
   return {
     session: detail.session,
-    card: detail.latest_card,
-    cards: detail.cards || [],
-    facts: detail.facts || [],
     attachments: detail.attachments || [],
-    materials: detail.materials || [],
     reminders: detail.reminders || [],
     transcript: detail.transcript || [],
     messages: detail.messages || []
@@ -55,16 +51,10 @@ function fromDetail(detail) {
 function mergeResult(previous, data) {
   const same = previous?.session?.session_id === data.session.session_id
   const state = same ? previous : null
-  if (state?.card?.version > data.card?.version) return state
-  const cards = state?.cards || []
   return {
     ...state,
     session: data.session,
-    card: data.card ?? state?.card,
-    cards: data.card && !cards.some((card) => card.card_id === data.card.card_id) ? [...cards, data.card] : cards,
     attachments: data.attachments || state?.attachments || [],
-    facts: data.facts || state?.facts || [],
-    materials: data.materials || (data.material ? [...(state?.materials || []), data.material] : state?.materials || []),
     reminders: data.reminders || state?.reminders || [],
     messages: data.messages || state?.messages || []
   }
@@ -464,7 +454,6 @@ function DoctorWorkspace({ page, authenticatedUser, onLogin, onNavigate, onLeave
     if (detail) {
       setConversation((previous) => {
         const sameSession = previous.current?.session?.session_id === sessionId
-        if (sameSession && previous.current.card?.version > detail.latest_card?.version) return previous
         return {
           current: fromDetail(detail),
           chatKey: sameSession ? previous.chatKey : previous.chatKey + 1,

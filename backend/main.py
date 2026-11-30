@@ -172,7 +172,7 @@ async def retired_api(rest: str) -> JSONResponse:
     raise HTTPException(
         status_code=410,
         detail=(
-            f"/api/{rest} 已下线。患者问询请使用 /api/patient/intake，"
+            f"/api/{rest} 已下线。患者在 /api/patient/sessions/{id}/messages 继续对话，"
             "历史记录见 /api/patient/sessions。"
         ),
     )

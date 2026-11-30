@@ -42,19 +42,13 @@ LLM_MAX_RETRIES = int(os.getenv("LLM_MAX_RETRIES", "1"))
 LLM_DISABLE_THINKING = (os.getenv("LLM_DISABLE_THINKING", "1") != "0")
 
 # 患者问询
-# 一轮最多追问几个问题。超过三个时患者往往只回答其中一条，分级仍然不确定。
-PATIENT_MAX_QUESTIONS = int(os.getenv("PATIENT_MAX_QUESTIONS", "3"))
 # 旧版本访客会话保留天数，供启动时清理存量。
 PATIENT_GUEST_RETENTION_DAYS = int(os.getenv("PATIENT_GUEST_RETENTION_DAYS", "30"))
-# 自护规则是否只对成人生效。儿童/孕产期/近期眼部手术一律走保守就医指引。
-PATIENT_ADULT_ONLY_SELF_CARE = (os.getenv("PATIENT_ADULT_ONLY_SELF_CARE", "1") != "0")
 # 儿童资料收集由部署方在完成试点准备后开启。关闭时仍能读取、导出和删除既有资料。
 EYE_RECORDS_COLLECTION_ENABLED = os.getenv("EYE_RECORDS_COLLECTION_ENABLED", "0") == "1"
 EYE_HEALTH_ARCHIVE_COLLECTION_ENABLED = os.getenv("EYE_HEALTH_ARCHIVE_COLLECTION_ENABLED", "0") == "1"
 CHILD_VISION_PLAN_COLLECTION_ENABLED = os.getenv("CHILD_VISION_PLAN_COLLECTION_ENABLED", "0") == "1"
 VISIT_PREP_COLLECTION_ENABLED = os.getenv("VISIT_PREP_COLLECTION_ENABLED", "0") == "1"
-if PATIENT_MAX_QUESTIONS <= 0:
-    raise ValueError("PATIENT_MAX_QUESTIONS must be positive")
 if PATIENT_GUEST_RETENTION_DAYS < 0:
     raise ValueError("PATIENT_GUEST_RETENTION_DAYS must not be negative")
 

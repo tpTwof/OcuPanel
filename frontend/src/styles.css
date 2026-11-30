@@ -920,6 +920,25 @@ summary:active {
   font-size: var(--text-small);
 }
 
+/* 逐字输出时的光标：只提示还在写，不改变正文的字重和行距 */
+.chat-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-inline-start: 2px;
+  vertical-align: -0.15em;
+  background: currentColor;
+  animation: caret-blink 1.1s steps(2, start) infinite;
+}
+
+@keyframes caret-blink {
+  50% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-caret { animation: none; opacity: 0.55; }
+}
+
 .chat-summary {
   margin-block-start: 20px;
 }

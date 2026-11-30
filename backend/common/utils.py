@@ -15,7 +15,7 @@ def mask(key: str | None) -> str:
 
 
 def check_platform_llm(out: TextIO | None = None) -> int:
-    """用合成输入检查文本回复与结构化问询动作，返回命令退出码。"""
+    """用合成输入检查文本回复与工具调用，返回命令退出码。"""
     from core import config
 
     out = out or sys.stdout
@@ -35,7 +35,8 @@ def check_platform_llm(out: TextIO | None = None) -> int:
         return 1
 
     try:
-        from modules.chat.agent import Ask
+        from langchain_core.tools import tool
+
         from modules.chat.llm import LLMUnavailable, platform_client
     except ModuleNotFoundError as exc:
         print(f"\n[FAIL] 当前 Python 缺少依赖 {exc.name}，请用项目虚拟环境运行。", file=out)
@@ -67,19 +68,27 @@ def check_platform_llm(out: TextIO | None = None) -> int:
             print("  用量     = 未提供", file=out)
 
     started = perf_counter()
+    called = {"echo": False}
+
+    @tool
+    def smoke_echo(text: str) -> str:
+        """原样返回传入的文本。"""
+        called["echo"] = True
+        return f"smoke_test:{text}"
+
     try:
-        action = client.agent_action(
-            [{"role": "user", "content": "This is a synthetic check. Ask the candidate question smoke_test."}],
-            system="Return the Ask action with question_key smoke_test.",
-            schema=Ask,
+        reply = client.stream_reply(
+            [{"role": "user", "content": "Synthetic check: call smoke_echo with text ok, then reply with its result."}],
+            system="This is a capability check. Always call the smoke_echo tool before answering.",
+            tools=[smoke_echo],
         )
-        if not isinstance(action, Ask) or action.question_key != "smoke_test":
-            raise LLMUnavailable("返回的动作或候选题键不符合自检要求。")
+        if not called["echo"] or "smoke_test" not in reply:
+            raise LLMUnavailable("模型没有按自检要求调用工具。")
     except LLMUnavailable as exc:
-        print("\n[FAIL] 结构化动作", str(exc).replace(api_key, "***"), file=out)
+        print("\n[FAIL] 工具调用", str(exc).replace(api_key, "***"), file=out)
         failed = True
     else:
-        print(f"\n[OK] 结构化动作 ({perf_counter() - started:.2f}s)", file=out)
+        print(f"\n[OK] 工具调用 ({perf_counter() - started:.2f}s)", file=out)
     return int(failed)
 
 

@@ -1,12 +1,11 @@
 # OcuPanel 项目说明
 
-OcuPanel 是面向普通人的在线 AI 眼科自助指引。登录后可描述症状、上传附件并请求建议。运行方式见 [README.md](README.md)，代码分层见 [架构说明](docs/ARCHITECTURE.md)，分级规则见 [患者建议规则](docs/患者行动卡规则.md)。
+OcuPanel 是面向普通人的在线 AI 眼科自助指引。登录后可描述症状、上传附件并请求建议。运行方式见 [README.md](README.md)，代码分层见 [架构说明](docs/ARCHITECTURE.md)。
 
 - 修改前先确认工作区已有改动，保留与本任务无关的内容。
 - 始终保持代码可读：用清楚的命名和直接的控制流表达意图，将不同职责放在各自模块；复杂判断只在需要时加简短说明。
 - 按改动范围阅读对应模块的 README；接口或行为变化时同步更新其说明。
-- 分级、时限、去向与自护条件只能由 `backend/modules/chat/chat_rules/safety_rules.py` 的规则给出。改动这些内容时同时更新 `RULE_VERSION`、[规则清单](docs/患者行动卡规则.md) 与固定回归用例。
+- 建议正文由模型按提示词里的五段模板生成；模板、免责声明与平台边界由代码控制。改模板要同步 `backend/modules/chat/agent.py` 与 [项目接口](docs/API.md)。
 - 平台业务必须登录。所有聊天回复走在线 Agent，模型不可用时结束本轮并显示错误。已登录账号访问他人记录或跨会话附件返回 404。
-- 级别只升不降，自护须逐项明确否认危险信号，眼别冲突分开处理，儿童、孕产期和术后遵循各自规则。
 - 建议、摘要与会话都标明 AI 生成。产品内不提供确诊、处方、剂量调整、停换药与正式医学报告签发。
 - 后端和前端的具体约定分别见 [backend/AGENT.md](backend/AGENT.md) 与 [frontend/AGENT.md](frontend/AGENT.md)。

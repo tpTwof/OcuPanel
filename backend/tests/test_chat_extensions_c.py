@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import unittest
 from unittest.mock import patch
 
@@ -12,8 +13,7 @@ from test_chat_routes import ApiTestCase
 
 from core import config, db
 from modules.chat import repository as repo
-from modules.chat import agent as chat
-from modules.chat.schemas import ChatReply
+from modules.chat import service as chat
 
 
 def png_bytes() -> bytes:
@@ -34,7 +34,7 @@ class ChatExtensionsCTests(ApiTestCase):
     def _account_session(self, username: str, text: str = "右眼有点干") -> tuple[dict, str]:
         account = self.account(username)
         headers = {"Authorization": f"Bearer {account['token']}"}
-        created = self.client.post("/api/patient/intake", json={"text": text}, headers=headers)
+        created = self.intake(headers, text)
         self.assertEqual(created.status_code, 200, created.text)
         return headers, created.json()["session"]["session_id"]
 
@@ -49,10 +49,19 @@ class ChatExtensionsCTests(ApiTestCase):
         return headers, created.json()["session"]["session_id"]
 
     def _send(self, sid: str, headers: dict, mid: str, **payload) -> object:
-        return self.client.post(
-            f"/api/patient/sessions/{sid}/messages", headers=headers,
+        """发一轮对话；2xx 返回 done 数据（旧 Response 形状），错误原样返回。"""
+        response = self.client.post(
+            f"/api/patient/sessions/{sid}/messages",
+            headers={**headers, "Accept": "application/x-ndjson"},
             json={"client_message_id": mid, **payload},
         )
+        if response.status_code != 200:
+            return response
+        events = [json.loads(line) for line in response.text.splitlines()]
+        last = events[-1]
+        if last["type"] != "done":
+            return _JsonResult({"detail": last.get("detail")}, status=last.get("status", 500))
+        return _JsonResult(last["data"])
 
     def _upload(self, sid: str, headers: dict) -> str:
         response = self.client.post(
@@ -199,26 +208,25 @@ class ChatExtensionsCTests(ApiTestCase):
         headers, sid = self._owned_session()
         cid = "turn-late-1"
 
-        def fake_decide(*args, **kwargs):
-            # 模拟模型在途时用户点了停止：先落取消标志，再返回迟到的模型结果。
-            repo.request_cancel(sid, cid)
-            return ChatReply(text="迟到的模型回复")
+        class LateModel:
+            def stream_reply(self, messages, *, system, tools=(), on_text=None):
+                # 模拟模型在途时用户点了停止：先落取消标志，再返回迟到的模型结果。
+                repo.request_cancel(sid, cid)
+                return "迟到的模型回复"
 
-        with patch.object(config, "PLATFORM_LLM_API_KEY", "test-key"), \
-                patch.object(chat, "decide_turn", side_effect=fake_decide):
+        with patch.object(chat, "platform_client", return_value=LateModel()):
             response = self._send(sid, headers, cid, text="右眼干涩")
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(repo.list_messages(sid), [])
         self.assertEqual(repo.get_turn(sid, cid)["status"], "cancelled")
 
-    def test_emergency_is_not_affected_by_cancel(self) -> None:
+    def test_finished_turn_cannot_be_cancelled(self) -> None:
         headers, sid = self._owned_session()
-        response = self._send(sid, headers, "emergency-1", flags=["curtain"])
+        response = self._send(sid, headers, "finished-1", text="右眼干涩")
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json()["card"]["level"], "emergency")
-        self.assertEqual(repo.get_turn(sid, "emergency-1")["status"], "completed")
+        self.assertEqual(repo.get_turn(sid, "finished-1")["status"], "completed")
         cancel = self.client.post(
-            f"/api/patient/sessions/{sid}/messages/emergency-1/cancel", headers=headers,
+            f"/api/patient/sessions/{sid}/messages/finished-1/cancel", headers=headers,
         )
         self.assertEqual(cancel.status_code, 200, cancel.text)
         self.assertEqual(cancel.json()["status"], "completed")
@@ -267,3 +275,18 @@ class ChatExtensionsCTests(ApiTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _JsonResult:
+    """把一次流式请求的结果包装成旧的 Response 形状，供断言沿用。"""
+
+    def __init__(self, data, status=200):
+        self.status_code = status
+        self.text = json.dumps(data, ensure_ascii=False)
+        self._data = data
+
+    def json(self):
+        return self._data
+
+    def __getitem__(self, key):
+        return self._data[key]

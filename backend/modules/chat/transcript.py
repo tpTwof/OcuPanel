@@ -1,9 +1,7 @@
 """在字符预算内选择同会话的历史原话和摘录。"""
 
-import json
 import re
 from dataclasses import dataclass
-
 
 HISTORY_CHARS = 12_000
 RECENT_TURNS = 2
@@ -42,50 +40,43 @@ def _excerpt(text: str, query: set[str], limit: int) -> str:
 class HistoryTurn:
     user: str
     assistant: str
-    referenced_question: str
-
-    def user_content(self) -> str:
-        if self.referenced_question:
-            return json.dumps({"message": self.user, "referenced_question": self.referenced_question}, ensure_ascii=False)
-        return self.user
 
 
 def history(messages: list[dict], current_text: str = "") -> list[dict[str, str]]:
-    by_id = {m["id"]: m for m in messages}
-    turns = []
+    """把已保存的问答整理成模型可直接读的多轮消息。
+
+    只取成功的对话轮；早期资料类消息（已下线的粘贴入口）不进历史。
+    """
+    by_id = {message["id"]: message for message in messages}
+    turns: list[HistoryTurn] = []
     for reply in messages:
-        if reply["role"] != "assistant" or (reply["meta"].get("source") != "model_chat"
-                                             and reply["kind"] not in {"explanation", "question"}):
+        if reply["role"] != "assistant":
             continue
         user = by_id.get(reply["reply_to"])
         if not user or user["role"] != "user":
             continue
-        payload = user["meta"].get("input", {})
-        if any(payload.get(field) for field in ("material_text", "material_checks", "material_comparison")):
+        if user["meta"].get("input", {}).get("material_text"):
             continue
-        reference = by_id.get(user.get("reply_to"))
-        question = reference["meta"].get("chat_question") if reference else None
-        turns.append(HistoryTurn(user["text"], reply["text"], (question or {}).get("question", "")))
+        turns.append(HistoryTurn(user["text"], reply["text"]))
 
-    full_pairs = [(turn.user_content(), turn.assistant) for turn in turns]
-    if sum(len(user) + len(reply) for user, reply in full_pairs) <= HISTORY_CHARS:
-        return _messages(full_pairs)
+    if sum(len(turn.user) + len(turn.assistant) for turn in turns) <= HISTORY_CHARS:
+        return _messages([(turn.user, turn.assistant) for turn in turns])
 
     query = _terms(current_text)
     recent_start = max(0, len(turns) - RECENT_TURNS)
     older = sorted(range(recent_start), key=lambda i: (
         bool(CORRECTION.search(turns[i].user)),
-        len(query & _terms(turns[i].user + " " + turns[i].assistant + " " + turns[i].referenced_question)), i,
+        len(query & _terms(turns[i].user + " " + turns[i].assistant)), i,
     ), reverse=True)
     remaining = HISTORY_CHARS
-    selected = {}
+    selected: dict[int, tuple[str, str]] = {}
     seen = set()
     for i in [*range(len(turns) - 1, recent_start - 1, -1), *older]:
         turn = turns[i]
         if turn in seen and i < recent_start:
             continue
-        user, reply = full_pairs[i]
-        pair = (user, _excerpt(reply, query, 320)) if i < recent_start else (user, reply)
+        pair = (turn.user, _excerpt(turn.assistant, query, 320)) if i < recent_start else (
+            turn.user, turn.assistant)
         size = sum(map(len, pair))
         if size <= remaining:
             selected[i] = pair
@@ -94,6 +85,6 @@ def history(messages: list[dict], current_text: str = "") -> list[dict[str, str]
     return _messages([selected[i] for i in sorted(selected)])
 
 
-def _messages(pairs: list[tuple[str, str]]) -> list[dict[str, str]]:
-    return [{"role": role, "content": content} for user, reply in pairs
-            for role, content in (("user", user), ("assistant", reply))]
+def _messages(pairs) -> list[dict[str, str]]:
+    return [{"role": role, "content": content} for user, assistant in pairs
+            for role, content in (("user", user), ("assistant", assistant))]

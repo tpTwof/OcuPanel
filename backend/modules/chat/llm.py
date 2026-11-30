@@ -1,14 +1,15 @@
 """平台模型接入：构造 LangChain 模型、发起调用、把故障翻成可读文案。
 
+回复是纯文本：`stream_reply` 边写边把片段交给调用方，拼接结果就是保存的正文。
+
 边界：
 
 - **凭据只在服务端**：平台密钥由 `core/config.py` 从环境变量读取，患者不需要、也不
   能自带 API Key；
-- **模型只负责措辞与选择**：把规则已定的结论写成患者读得懂的话，或在给定的几个动作
-  里选一个。分级、时限、去向与自护条件在 `chat_rules/safety_rules.py`，这里没有降低级别
-  的入口；
-- **未配置即降级**：`platform_client()` 在没配模型时返回 `None`，调用方必须回退固定
-  模板——不允许把"模型没配好"伪装成"没有问题的结论"。
+- **模型自己决定怎么说**：要不要追问、信息够不够、建议怎么写，都由模型按提示词判断；
+  工具只返回数据，代码不解析回复内容；
+- **未配置即不可用**：`platform_client()` 在没配模型时返回 `None`，调用方必须报错，
+  不允许把"模型没配好"伪装成"没有问题的结论"。
 
 错误语义：模型不可用一律抛 `LLMUnavailable`（消息已由 `describe_llm_error` 转成可读
 文案）。调用方要么把它翻成 HTTP 502 交给用户，要么显式降级到模板。
@@ -120,6 +121,23 @@ def _normalize_text(message: Any) -> str:
     return (content or "").strip()
 
 
+def _chunk_text(message: Any) -> str:
+    """取出一个流式分片里的正文。
+
+    与 `_normalize_text` 的区别：不 strip，逐 token 拼接时空格和换行要原样保留；
+    工具调用分片的 content 是空串，自然被丢掉。
+    """
+    content = getattr(message, "content", "")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(
+            part.get("text", "") if isinstance(part, dict) else str(part)
+            for part in content
+        )
+    return ""
+
+
 def _to_messages(messages: Sequence[dict]) -> list[Any]:
     """把 `{"role", "content"}` 字典映射成 LangChain 消息对象。
 
@@ -201,41 +219,39 @@ class LLMClient:
             max_tokens=max_tokens,
         )
 
-    def agent_action(self, messages: list[dict], *, system: str, schema, tools=(),
-                     on_model_chunk: Callable[[], None] | None = None):
-        """运行一次带结构化输出的 LangChain Agent。工具只返回数据。"""
+    def stream_reply(self, messages: list[dict], *, system: str, tools=(),
+                     on_text: Callable[[str], None] | None = None) -> str:
+        """跑一轮 Agent，边写边把文字交给 `on_text`，返回完整正文。
+
+        回复是纯文本，没有结构化动作；工具调用只用于取数据。`on_text` 收到的片段按
+        顺序拼接就是返回值，也是保存下来的正文。
+        """
         try:
             from langchain.agents import create_agent
-            from langchain.agents.structured_output import ToolStrategy
 
             model = self._build_client().model_copy(update={
-                "temperature": 0, "max_tokens": 1024,
+                "temperature": 0.3, "max_tokens": 1536,
                 "extra_body": _thinking_options(self.base_url),
             })
-            agent = create_agent(model, tools=list(tools), system_prompt=system,
-                                 response_format=ToolStrategy(schema, handle_errors=False))
-            inputs = {"messages": messages}
-            run_config = {"recursion_limit": 12}
-            if on_model_chunk is None:
-                result = agent.invoke(inputs, config=run_config)
-            else:
-                result = {}
-                notified = False
-                for event in agent.stream(inputs, config=run_config,
-                                          stream_mode=["messages", "values"], version="v2"):
-                    if event["type"] == "values":
-                        result = event["data"]
-                    elif not notified:
-                        message, _ = event["data"]
-                        if isinstance(message, AIMessageChunk) and (message.content or message.tool_call_chunks):
-                            on_model_chunk()
-                            notified = True
+            agent = create_agent(model, tools=list(tools), system_prompt=system)
+            pieces: list[str] = []
+            for event in agent.stream({"messages": messages}, config={"recursion_limit": 12},
+                                      stream_mode=["messages"], version="v2"):
+                message = event["data"][0]
+                # 只取模型自己写的文字：工具返回的内容也会出现在这条流里。
+                if not isinstance(message, (AIMessage, AIMessageChunk)):
+                    continue
+                text = _chunk_text(message)
+                if text:
+                    pieces.append(text)
+                    if on_text:
+                        on_text(text)
         except Exception as exc:
             raise LLMUnavailable(describe_llm_error(exc, self.base_url)) from exc
-        action = result.get("structured_response")
-        if action is None:
-            raise LLMUnavailable("模型未返回结构化问询动作。")
-        return action
+        reply = "".join(pieces).strip()
+        if not reply:
+            raise LLMUnavailable("模型未返回可用文本。")
+        return reply
 
     def read_image(self, data_url: str) -> str:
         """读取已授权的图片，保留模型无法看清的字段。"""

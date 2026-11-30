@@ -45,7 +45,6 @@ function SummaryRecord({ item }) {
       </div>
       <p className="personal-record-meta">
         保存于 <time dateTime={item.created_at}>{formatDateTime(item.created_at)}</time>
-        {item.payload.card?.level_label ? ` · ${item.payload.card.level_label}` : ''}
       </p>
       <details className="personal-preview">
         <summary>查看摘要</summary>

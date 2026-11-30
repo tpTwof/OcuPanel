@@ -39,7 +39,6 @@ def offline_services() -> Iterator[None]:
     with ExitStack() as stack:
         stack.enter_context(patch.object(config, "RAG_ENABLED", False))
         stack.enter_context(patch.object(config, "PLATFORM_LLM_API_KEY", None))
-        stack.enter_context(patch.object(config, "PATIENT_MAX_QUESTIONS", 3))
         yield
 
 

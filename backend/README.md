@@ -69,4 +69,4 @@ Linux 和 macOS 可用 `python3.13 -m venv .venv` 创建环境，再以 `./.venv
 
 配置平台模型后，在 `backend/` 运行 `..\.venv\Scripts\python.exe -m common.utils`。自检向配置的端点发送合成请求，验证文本补全与结构化工具调用。
 
-[后端约定](AGENT.md) · [架构说明](../docs/ARCHITECTURE.md) · [项目接口](../docs/API.md) · [数据对象](../docs/DATA_MODELS.md) · [患者行动卡规则](../docs/患者行动卡规则.md)
+[后端约定](AGENT.md) · [架构说明](../docs/ARCHITECTURE.md) · [项目接口](../docs/API.md) · [数据对象](../docs/DATA_MODELS.md)

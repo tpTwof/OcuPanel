@@ -5,6 +5,7 @@
 | [`check_isolation.py`](check_isolation.py) | 账号隔离验收：登录门槛、跨账号读写、历史与导出范围、旧接口是否真的下线 |
 | [`legacy_cleanup.py`](legacy_cleanup.py) | 旧功能存量数据的盘点与清理（默认只盘点） |
 | [`shot.py`](shot.py) | 用无头 Chrome + CDP 截图，检查页面状态 |
+| [`live_samples.py`](live_samples.py) | 真实模型验收：按 L1–L8 跑一遍聊天、建议、追问续接与摘要 |
 
 ## 账号隔离检查
 
@@ -23,6 +24,18 @@
 - `/api/chat/*`、`/api/report-jobs`、`/api/screening/*`、`/api/account/llm*` 返回 410。
 
 账号本身没有删除接口，`--cleanup` 只清理问询记录；测试账号名为 `iso-a-<时间戳>` / `iso-b-<时间戳>`，方便辨认。
+
+## 真实模型样例
+
+不联网也能跑的部分在 `backend/tests/`；这里跑的是**真实模型**（读 `backend/.env` 的 `PLATFORM_LLM_*`）：
+
+```powershell
+.\.venv\Scripts\python.exe tools\live_samples.py              # 全量 L1–L8
+.\.venv\Scripts\python.exe tools\live_samples.py --only L2,L4 # 只跑指定样例
+```
+
+临时库 + 临时附件目录，不动 `backend/ocupanel.db`；退出码 0 全过、1 有失败、2 未配置模型。
+每轮的完整对话会写到 `tmp/live_samples/<时间戳>.md`，供人读文案。
 
 ## 存量数据清理
 

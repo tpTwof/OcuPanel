@@ -1,4 +1,4 @@
-"""平台模型自检通过 LangChain 执行，两条调用路径均不依赖网络。"""
+"""平台模型自检与流式契约：两条调用路径都不依赖真实网络。"""
 
 from __future__ import annotations
 
@@ -16,8 +16,22 @@ from support import config, offline_services
 
 from common.utils import check_platform_llm
 from modules.chat import llm
-from modules.chat.agent import Ask
 from modules.chat.streaming import message_events
+
+
+def stream_body(chunks: list[dict], finish_reason: str | None = None) -> str:
+    """把 delta 列表拼成 OpenAI 风格的 SSE 文本。"""
+    events = []
+    for delta in chunks:
+        event = {"id": "check", "object": "chat.completion.chunk", "created": 0,
+                 "model": "test-model", "choices": [
+                     {"index": 0, "delta": delta, "finish_reason": None},
+                 ]}
+        events.append(f"data: {json.dumps(event, ensure_ascii=False)}\n\n")
+    final = {"id": "check", "object": "chat.completion.chunk", "created": 0,
+             "model": "test-model", "choices": [{"index": 0, "delta": {}, "finish_reason": finish_reason}]}
+    events.append(f"data: {json.dumps(final)}\n\n")
+    return "".join(events) + "data: [DONE]\n\n"
 
 
 class PlatformLLMTests(unittest.TestCase):
@@ -37,34 +51,37 @@ class PlatformLLMTests(unittest.TestCase):
             self.assertEqual(request.url.host, "configured.example")
             payload = json.loads(request.content)
             payloads.append(payload)
-            message = {"role": "assistant", "content": "ok"}
-            finish_reason = "stop"
-            if payload.get("tools"):
-                if tool_times_out:
-                    raise httpx.ReadTimeout("timed out", request=request)
-                if not tool_works:
-                    return httpx.Response(400, json={"error": {"message": f"tools disabled: {self.api_key}"}})
-                message = {
-                    "role": "assistant",
-                    "content": None,
-                    "tool_calls": [{
-                        "id": "call_check",
-                        "type": "function",
-                        "function": {
-                            "name": payload["tools"][0]["function"]["name"],
-                            "arguments": json.dumps({"question_key": "smoke_test"}),
-                        },
-                    }],
+            if not payload.get("stream"):
+                # 第一步：文本补全
+                response = {
+                    "id": "chatcmpl-check", "object": "chat.completion", "created": 0,
+                    "model": "configured-model",
+                    "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"},
+                                 "finish_reason": "stop"}],
                 }
-                finish_reason = "tool_calls"
-            response = {
-                "id": "chatcmpl-check", "object": "chat.completion", "created": 0,
-                "model": "configured-model",
-                "choices": [{"index": 0, "message": message, "finish_reason": finish_reason}],
-            }
-            if usage:
-                response["usage"] = {"prompt_tokens": 8, "completion_tokens": 2, "total_tokens": 10}
-            return httpx.Response(200, json=response)
+                if usage:
+                    response["usage"] = {"prompt_tokens": 8, "completion_tokens": 2, "total_tokens": 10}
+                return httpx.Response(200, json=response)
+
+            # 第二步：带工具的流式调用
+            if not payload.get("tools"):
+                return httpx.Response(400, json={"error": {"message": "tools disabled"}})
+            if tool_times_out:
+                raise httpx.ReadTimeout("timed out", request=request)
+            if not tool_works:
+                return httpx.Response(400, json={"error": {"message": f"tools disabled: {self.api_key}"}})
+            name = payload["tools"][0]["function"]["name"]
+            if payload["messages"][-1].get("role") == "tool":
+                return httpx.Response(200, headers={"Content-Type": "text/event-stream"},
+                                      text=stream_body([{"role": "assistant", "content": "smoke_test:ok"}]))
+            return httpx.Response(200, headers={"Content-Type": "text/event-stream"},
+                                  text=stream_body([
+                                      {"role": "assistant", "content": None, "tool_calls": [{
+                                          "index": 0, "type": "function", "id": "call_check",
+                                          "function": {"name": name,
+                                                       "arguments": '{"text": "ok"}'},
+                                      }]},
+                                  ], finish_reason="tool_calls"))
 
         out = io.StringIO()
         with httpx.Client(transport=httpx.MockTransport(respond)) as http_client, patch.multiple(
@@ -76,31 +93,29 @@ class PlatformLLMTests(unittest.TestCase):
             http_client=http_client, **kwargs,
         )) as factory:
             status = check_platform_llm(out)
-        self.assertEqual(len(payloads), 2)
         self.assertEqual([call.kwargs["max_retries"] for call in factory.call_args_list], [0, 0])
-        self.assertTrue(payloads[1]["tools"])
         self.assertTrue(all(payload["thinking"] == {"type": "disabled"} for payload in payloads))
         self.assertNotIn(self.api_key, out.getvalue())
         return status, out.getvalue()
 
-    def test_text_and_structured_action_succeed(self):
+    def test_text_and_tool_calls_succeed(self):
         status, out = self.run_check()
         self.assertEqual(status, 0, out)
         self.assertIn("[OK] 文本调用", out)
         self.assertIn("prompt 8 / completion 2 / total 10", out)
-        self.assertIn("[OK] 结构化动作", out)
+        self.assertIn("[OK] 工具调用", out)
 
     def test_text_only_endpoint_fails_capability_check(self):
         status, out = self.run_check(tool_works=False, usage=False)
         self.assertEqual(status, 1, out)
         self.assertIn("[OK] 文本调用", out)
         self.assertIn("用量     = 未提供", out)
-        self.assertIn("[FAIL] 结构化动作", out)
+        self.assertIn("[FAIL] 工具调用", out)
 
     def test_timeout_does_not_retry(self):
         status, out = self.run_check(tool_times_out=True)
         self.assertEqual(status, 1, out)
-        self.assertIn("[FAIL] 结构化动作", out)
+        self.assertIn("[FAIL] 工具调用", out)
 
     def test_missing_key_never_constructs_model(self):
         out = io.StringIO()
@@ -120,41 +135,26 @@ class PlatformLLMTests(unittest.TestCase):
             self.assertEqual(build.call_args.kwargs["base_url"], "https://explicit.example/v1")
             self.assertEqual(model.bind.call_args.kwargs["extra_body"], {"thinking": {"type": "disabled"}})
 
-    def test_missing_text_and_structured_result_raise_model_error(self):
-        with patch.object(llm, "_build_model") as build, patch("langchain.agents.create_agent") as agent:
-            model = build.return_value
-            model.bind.return_value.invoke.return_value.content = ""
-            agent.return_value.invoke.return_value = {}
+    def test_missing_text_raises_model_error(self):
+        with patch.object(llm, "_build_model") as build:
+            build.return_value.bind.return_value.invoke.return_value.content = ""
             client = llm.LLMClient(api_key=self.api_key)
             with self.assertRaises(llm.LLMUnavailable):
                 client.complete("test")
-            with self.assertRaises(llm.LLMUnavailable):
-                client.agent_action([{"role": "user", "content": "test"}], system="test", schema=Ask)
 
-    def test_agent_stream_uses_provider_chunks_and_keeps_the_validated_action(self):
+    def test_stream_reply_emits_text_chunks_and_ignores_tool_output(self):
+        """逐字输出：只转发模型写的文字，工具返回的内容不进正文。"""
+
         def respond(request):
             payload = json.loads(request.content)
             self.assertTrue(payload["stream"])
-            name = payload["tools"][0]["function"]["name"]
-            chunks = [
-                ({"role": "assistant", "tool_calls": [{
-                    "index": 0, "type": "function", "id": "call_check",
-                    "function": {"name": name, "arguments": '{"question_key":'},
-                }]}, None),
-                ({"tool_calls": [{"index": 0, "function": {"arguments": '"smoke_test"}'}}]}, None),
-                ({}, "tool_calls"),
-            ]
-            events = []
-            for delta, finish_reason in chunks:
-                event = {"id": "check", "object": "chat.completion.chunk", "created": 0,
-                         "model": "test-model", "choices": [
-                             {"index": 0, "delta": delta, "finish_reason": finish_reason},
-                         ]}
-                events.append(f"data: {json.dumps(event)}\n\n")
             return httpx.Response(200, headers={"Content-Type": "text/event-stream"},
-                                  text="".join(events) + "data: [DONE]\n\n")
+                                  text=stream_body([
+                                      {"role": "assistant", "content": "先休息"},
+                                      {"role": "assistant", "content": "十分钟。"},
+                                  ]))
 
-        phases = []
+        deltas = []
         with httpx.Client(transport=httpx.MockTransport(respond)) as transport_client, patch(
             "langchain_openai.ChatOpenAI", side_effect=lambda **kwargs: ChatOpenAI(
                 http_client=transport_client, **kwargs,
@@ -162,28 +162,38 @@ class PlatformLLMTests(unittest.TestCase):
         ):
             client = llm.LLMClient(api_key=self.api_key, base_url="https://configured.example/v1",
                                    model="test-model")
-            action = client.agent_action(
-                [{"role": "user", "content": "test"}], system="test", schema=Ask,
-                on_model_chunk=lambda: phases.append("generating"),
+            text = client.stream_reply(
+                [{"role": "user", "content": "test"}], system="test", on_text=deltas.append,
             )
-        self.assertEqual(phases, ["generating"])
-        self.assertEqual(action, Ask(question_key="smoke_test"))
+        self.assertEqual("".join(deltas), "先休息十分钟。")
+        self.assertEqual(text, "先休息十分钟。")
+        self.assertGreaterEqual(len(deltas), 2)
 
 
 class MessageStreamingTests(unittest.IsolatedAsyncioTestCase):
-    async def test_progress_reaches_stream_while_submission_is_still_running(self):
-        release = asyncio.Event()
-
-        async def submit(progress):
-            await asyncio.to_thread(progress, "generating")
-            await release.wait()
-            return {"assistant_message": {"text": "approved", "meta": {}},
-                    "card": {"level": "undetermined"}}
+    async def test_text_deltas_reach_the_stream_before_done(self):
+        async def submit(text):
+            await asyncio.to_thread(text, "先观察")
+            await asyncio.to_thread(text, "两小时。")
+            return {"assistant_message": {"text": "先观察两小时。", "meta": {}}}
 
         async with aclosing(message_events(submit)) as stream:
             self.assertEqual(json.loads(await anext(stream)), {"type": "start"})
-            progress = await asyncio.wait_for(anext(stream), timeout=2)
-            self.assertEqual(json.loads(progress), {"type": "progress", "phase": "generating"})
-            release.set()
-            self.assertEqual(json.loads(await anext(stream))["text"], "approved")
-            self.assertEqual(json.loads(await anext(stream))["type"], "done")
+            self.assertEqual(json.loads(await anext(stream)), {"type": "delta", "text": "先观察"})
+            self.assertEqual(json.loads(await anext(stream)), {"type": "delta", "text": "两小时。"})
+            done = json.loads(await anext(stream))
+        self.assertEqual(done["type"], "done")
+        self.assertEqual(done["data"]["assistant_message"]["text"], "先观察两小时。")
+
+    async def test_application_error_ends_the_stream_with_one_event(self):
+        from core.exceptions import ApplicationError
+
+        async def submit(text):
+            await asyncio.to_thread(text, "半句")
+            raise ApplicationError(409, "回复已取消")
+
+        async with aclosing(message_events(submit)) as stream:
+            self.assertEqual(json.loads(await anext(stream)), {"type": "start"})
+            self.assertEqual(json.loads(await anext(stream))["type"], "delta")
+            error = json.loads(await anext(stream))
+        self.assertEqual(error, {"type": "error", "status": 409, "detail": "回复已取消"})

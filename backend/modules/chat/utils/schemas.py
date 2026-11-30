@@ -1,6 +1,6 @@
 """Reminder HTTP input."""
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, field_validator
 
 
 class ReminderRequest(BaseModel):
@@ -10,15 +10,6 @@ class ReminderRequest(BaseModel):
     note: str = ""
     source_kind: str = "original_order"
     source_text: str = ""
-    material_id: str | None = Field(default=None, min_length=1, max_length=128)
-    material_line: int | None = Field(default=None, ge=1, le=4000)
-
-    @model_validator(mode="after")
-    def _linked_source(self) -> "ReminderRequest":
-        if self.material_id is not None or self.material_line is not None:
-            if not self.material_id or not self.material_line or self.source_kind != "original_order":
-                raise ValueError("请同时填写原医嘱的资料 ID 和行号")
-        return self
 
     @field_validator("due_text")
     @classmethod

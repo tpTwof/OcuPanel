@@ -15,10 +15,9 @@
 | `frontend/src/components/eyeRecords/`（档案部分） | 首轮试点功能 | 本人和儿童档案，负责录入与原文定位、检查时间线与对照、修订和打印 |
 | `frontend/src/api.js` | 已实现 | 封装消息、资料、身份凭据、错误处理和逐行 JSON 流 |
 | `backend/modules/chat/router.py`、`schemas.py`、`service.py` | 已实现 | 绑定并校验消息请求，核验会话及引用归属，协调追问、资料解释和规则评估 |
-| `backend/modules/chat/agent.py`、`tools.py`、`streaming.py` | 已实现 | 在线 Agent、工具绑定、流式进度和普通消息输出 |
-| `backend/modules/chat/chat_rules/` | 已实现 | 评估服务、规则定义和评估存储 |
-| `backend/modules/chat/utils/` | 已实现 | 提醒来源核验、就医摘要快照和个人记录 |
-| `backend/modules/chat/repository.py`、`chat_rules/repository.py`、`utils/repository.py` | 已实现 | 会话与消息、规则评估、个人记录分别由所属模块存储 |
+| `backend/modules/chat/agent.py`、`tools.py`、`streaming.py` | 已实现 | 在线 Agent、提示词与建议模板、工具绑定、逐字流式输出 |
+| `backend/modules/chat/utils/` | 已实现 | 提醒来源核验、摘要（建议全文快照）和个人记录 |
+| `backend/modules/chat/repository.py`、`utils/repository.py` | 已实现 | 会话与消息、提醒与摘要分别由所属模块存储 |
 | `backend/modules/conversation/router.py`、`service.py` | 已实现 | 历史会话管理：列表、搜索、标签、置顶、归档、改名、删除、导出与消息分页。归属校验复用 `chat.service`，路径仍是 `/api/patient/*` |
 | `backend/modules/eye_records/growth_book/` | 首轮试点功能 | 管理孩子与检查摘录，提供总览、复诊摘要与打印选取 |
 | `backend/modules/eye_records/archive/` | 首轮试点功能 | 管理本人和儿童检查时间线、附加修订、同眼同项目对照与打印选取，按账号和成员隔离 |
@@ -43,7 +42,6 @@ backend/
   modules/
     chat/                 基础会话、消息契约、模型接入和流式响应
       router.py service.py repository.py agent.py tools.py
-      chat_rules/         评估规则、服务和存储
       utils/              提醒、就医摘要和个人记录
     conversation/         历史会话（患者记录与旧会话）的存储与读取
     knowledge/            语料读取、检索、向量存储与 graphrag/
@@ -71,17 +69,15 @@ flowchart TD
   Router --> Service[chat/service.py]
   Service --> Agent[chat/agent.py]
   Agent --> Tools[chat/tools.py]
-  Tools --> Rules[chat_rules/service.py]
   Tools --> Files[files/service.py]
   Tools --> Knowledge[knowledge/service.py]
-  Rules --> Storage[chat_rules/repository.py]
   Service --> Messages[chat/repository.py]
   Router --> Personal[utils/router.py]
 ```
 
-服务加载同一会话的消息与附件。LangChain Agent 自主选择评估、附件读取和科普检索。点击「给我建议」使用五段结构化输出，前端按普通消息呈现。模型失败时给出生成错误。服务在写事务外调用 Agent，保存前复核输入版本和取消状态。
+服务加载同一会话的消息与附件。LangChain Agent 自主决定要不要读附件、查科普。点击「给我建议」时提示词里带上五段模板，前端按普通消息呈现。模型失败时给出生成错误。服务在写事务外调用 Agent，保存前复核取消状态。
 
-`chat_rules/safety_rules.py` 提供分级、时限、去向及自护约束。`evaluate` 计算规则结果，服务校验已生成建议的处置字段。会话内风险只升不降，危险信号须逐项明确否认后才可自护。眼别冲突分开处理，儿童、孕产期和术后使用各自规则。
+`agent.py` 里的提示词决定措辞与追问，五段模板决定建议版式。回复一律逐段流式返回，代码只在流结束后按段名判断这条是建议还是追问；分级、时限与去向由模型按模板给出，平台只保证模板、免责声明与账号隔离。
 
 ## 上传与资料
 
@@ -100,7 +96,9 @@ flowchart TD
 
 ## 会话与历史
 
-患者记录以 `care_sessions` 和 `care_messages` 为主。评估决定和版本快照保留在既有 `care_decisions`、`care_cards` 表。新建议以普通助手消息保存，摘要可引用该消息。读取旧记录时将已有评估字段整理为消息正文。
+患者记录以 `care_sessions` 和 `care_messages` 为主。建议就是一条助手消息（`kind=advice`），摘要是该消息正文的快照。
+
+规则表下线后，`care_facts`、`care_decisions`、`care_cards`、`care_events`、`care_materials` 成为历史表：代码不再读写，数据留在库里；`care_cards` 保留表定义，因为 `care_messages.card_id` 的外键仍指向它。
 
 ## 隐私与日志
 

@@ -3,6 +3,7 @@
 from pathlib import Path
 import sqlite3
 import tempfile
+import json
 import unittest
 from unittest.mock import patch
 
@@ -41,8 +42,10 @@ class PersonalRecordsTests(ApiTestCase):
     def test_summary_identity_and_cascade(self):
         result = self.client.post(f"{self.path}/summary", headers=self.owner)
         self.assertEqual(result.status_code, 200, result.text)
-        self.assertTrue(result.json()["summary"]["ai_generated"])
-        self.assertTrue(result.json()["summary"]["limits"])
+        events = [json.loads(line) for line in result.text.splitlines()]
+        self.assertEqual([event["type"] for event in events], ["start", "summary", "done"])
+        self.assertTrue(events[1]["data"]["ai_generated"])
+        self.assertTrue(events[1]["data"]["limits"])
         self.assertEqual(self.client.post(f"{self.path}/summary", headers=self.other).status_code, 404)
         self.assertEqual(self.client.delete(self.path, headers=self.owner).status_code, 200)
         self.assertEqual(records.list_summaries(self.sid), [])

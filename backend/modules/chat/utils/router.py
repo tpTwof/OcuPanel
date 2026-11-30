@@ -1,8 +1,6 @@
 """Authenticated reminder, summary, and personal record routes."""
 
-from typing import Annotated
-
-from fastapi import APIRouter, Header, Response
+from fastapi import APIRouter, Response
 from fastapi.responses import StreamingResponse
 
 from common.deps import CurrentUser
@@ -11,7 +9,6 @@ from modules.chat.utils import service
 from modules.chat.utils.schemas import ReminderRequest
 
 router = APIRouter()
-Accept = Annotated[str, Header()]
 
 
 @router.get("/patient/personal")
@@ -27,10 +24,8 @@ async def reminder(session_id: str, body: ReminderRequest, user: CurrentUser):
 
 @router.get("/patient/sessions/{session_id}/summary", response_model=None)
 @router.post("/patient/sessions/{session_id}/summary", response_model=None)
-async def summary(session_id: str, user: CurrentUser, advice_message_id: str | None = None,
-                  accept: Accept = ""):
+async def summary(session_id: str, user: CurrentUser, advice_message_id: str | None = None):
+    """生成摘要。与对话一样逐段流式返回。"""
     result = await service.summary(session_id, user, advice_message_id)
-    if streaming.MEDIA_TYPE in accept:
-        return StreamingResponse(streaming.summary_events(result), media_type=streaming.MEDIA_TYPE,
-                                 headers=streaming.HEADERS)
-    return result
+    return StreamingResponse(streaming.summary_events(result), media_type=streaming.MEDIA_TYPE,
+                             headers=streaming.HEADERS)

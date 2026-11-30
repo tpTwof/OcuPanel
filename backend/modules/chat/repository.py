@@ -552,6 +552,17 @@ CREATE TABLE IF NOT EXISTS care_session_tags (
 );
 CREATE INDEX IF NOT EXISTS idx_care_session_tag_tag ON care_session_tags(tag, session_id);
 
+-- 规则表下线后这张表只保留定义：care_messages.card_id 的外键仍然指向它，
+-- 重建 care_messages 会改写外键，所以不删表、也不再写入。
+CREATE TABLE IF NOT EXISTS care_cards (
+    id          TEXT PRIMARY KEY,
+    session_id  TEXT NOT NULL REFERENCES care_sessions(id) ON DELETE CASCADE,
+    decision_id TEXT NOT NULL,
+    version     INTEGER NOT NULL,
+    payload     TEXT NOT NULL,
+    created_at  REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS care_messages (
     id TEXT PRIMARY KEY,
     session_id TEXT NOT NULL REFERENCES care_sessions(id) ON DELETE CASCADE,
@@ -588,10 +599,9 @@ CREATE INDEX IF NOT EXISTS idx_care_turn_session ON care_turns(session_id, updat
 
 
 def init_schema(conn: sqlite3.Connection) -> None:
-    from modules.chat.chat_rules import repository as rules
     from modules.chat.utils import repository as records
 
-    for statement in "\n".join((SCHEMA, rules.SCHEMA, records.SCHEMA)).split(";"):
+    for statement in "\n".join((SCHEMA, records.SCHEMA)).split(";"):
         if statement.strip():
             conn.execute(statement)
     records.migrate_schema(conn)
@@ -616,8 +626,10 @@ def init_schema(conn: sqlite3.Connection) -> None:
 
 
 def export_session(session_id: str) -> dict[str, Any] | None:
-    """导出单个会话的全部记录（隐私条款里的"导出"入口）。"""
-    from modules.chat.chat_rules import repository as rules
+    """导出单个会话的全部记录（隐私条款里的"导出"入口）。
+
+    规则表下线后不再导出事实、评估与卡片：那些数据留在库里，但不再是本产品的产出。
+    """
     from modules.chat.utils import repository as records
 
     session = get_session(session_id)
@@ -625,12 +637,7 @@ def export_session(session_id: str) -> dict[str, Any] | None:
         return None
     return {
         "session": session,
-        "facts": rules.list_facts(session_id),
         "messages": list_messages(session_id),
-        "events": rules.list_events(session_id),
-        "decisions": rules.list_decisions(session_id),
-        "cards": rules.list_cards(session_id),
-        "materials": rules.list_materials(session_id),
         "reminders": records.list_reminders(session_id),
         "summary": records.latest_summary(session_id),
         "summaries": records.list_summaries(session_id),

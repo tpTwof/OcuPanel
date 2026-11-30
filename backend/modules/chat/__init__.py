@@ -1,9 +1,5 @@
-"""患者自助问询：症状事实、危险信号分流、行动卡、复评与摘要。
+"""患者自助问询：在线聊天、建议模板、追问与摘要。
 
-这是患者主线上唯一的业务入口。旧聊天、报告与人工工作台的接口都已下线，
-不存在绕过本模块安全规则的旁路。
+这是患者主线上唯一的业务入口。回复全部由在线 Agent 生成，代码不解析、不比对内容，
+只按模板段名区分"这条是建议还是追问"。
 """
-
-from modules.chat.chat_rules.models import ActionCard, CareDecision, PatientAction, PatientFact
-
-__all__ = ["ActionCard", "CareDecision", "PatientAction", "PatientFact"]

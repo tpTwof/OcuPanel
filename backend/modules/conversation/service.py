@@ -20,7 +20,6 @@ from core import db
 from core.exceptions import ApplicationError
 from modules.chat import repository as chat_repository
 from modules.chat.utils import repository as record_repository
-from modules.chat.chat_rules import repository as rule_repository
 from modules.conversation.schemas import BookmarkRequest, FeedbackRequest, SearchRequest, TagsRequest
 from modules.conversation import repository as repo
 from modules.files.repository import list_session_attachments
@@ -101,9 +100,8 @@ def _message_list(session_id: str, user: User,
                   limit: int | None, cursor: str | None) -> dict[str, Any]:
     with db.transaction(write=False):
         _chat()._authorize(session_id, user)
-        card = rule_repository.latest_card(session_id)
         if limit is None and not cursor:
-            return {"items": chat_repository.list_messages(session_id), "latest_card": card,
+            return {"items": chat_repository.list_messages(session_id),
                     "disclosure": _chat().AI_DISCLOSURE}
         effective = limit if limit is not None else 30
         identity = _chat()._identity_key(user)
@@ -122,7 +120,7 @@ def _message_list(session_id: str, user: User,
             next_cursor = cursor_codec.encode(
                 "messages", identity, conditions, items[0]["sequence"],
             )
-        return {"items": items, "latest_card": card, "next_cursor": next_cursor,
+        return {"items": items, "next_cursor": next_cursor,
                 "disclosure": _chat().AI_DISCLOSURE}
 
 
@@ -256,17 +254,12 @@ async def detail(session_id: str, user: User) -> dict[str, Any]:
 def _detail(session_id: str, user: User) -> dict[str, Any]:
     with db.transaction(write=False):
         session = _chat()._authorize(session_id, user)
-        cards = rule_repository.list_cards(session_id)
         transcript = []
         if user and session.get("conversation_id"):
             transcript = repo.list_messages(user["id"], session["conversation_id"])
         return {
             "session": session,
-            "facts": rule_repository.list_facts(session_id),
-            "cards": cards,
-            "latest_card": cards[-1] if cards else None,
             "attachments": list_session_attachments(session_id),
-            "materials": rule_repository.list_materials(session_id),
             "reminders": record_repository.list_reminders(session_id),
             "summary": record_repository.latest_summary(session_id),
             "transcript": transcript,
@@ -281,7 +274,7 @@ async def history(user: User,
                   archived: bool = False) -> dict[str, Any]:
     """问询历史。归档列表只含已归档会话；集合级无凭据才是 401。"""
     items = await run_in_threadpool(chat_repository.list_sessions, user["id"], -1, archived)
-    return {"items": items, "rules_version": _chat().RULE_VERSION}
+    return {"items": items}
 
 
 

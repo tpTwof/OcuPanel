@@ -1,4 +1,7 @@
-"""Tools exposed to the authenticated conversation agent."""
+"""Agent 可用的工具：读取附件、检索科普、比较眼压读数。
+
+工具只返回数据，不判断处置；回复怎么写由模型决定。
+"""
 
 from base64 import b64encode
 from dataclasses import dataclass
@@ -10,9 +13,7 @@ from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
 from core.exceptions import ApplicationError
-from modules.chat.chat_rules import service as rules
 from modules.chat.llm import LLMClient
-from modules.chat.schemas import MessageRequest
 from modules.files import service as files
 from modules.knowledge.service import retrieve_patient_education
 
@@ -42,30 +43,9 @@ def compare_readings(first: PressureReading, second: PressureReading) -> dict:
 class TurnTools:
     user_id: str
     session_id: str
-    request: MessageRequest
-    user_texts: tuple[str, ...]
     client: LLMClient
-    assessment: dict | None = None
-    symptoms: str = ""
-
-    def accepts_symptoms(self, text: str) -> bool:
-        return all(
-            any(part in original for original in self.user_texts)
-            for part in text.splitlines() if part.strip()
-        )
 
     def bind(self):
-        @tool
-        def evaluate(symptoms: str = "") -> dict:
-            """评估当前会话。symptoms 填用户明确陈述的症状原话，可按行列出，或留空。"""
-            if not self.accepts_symptoms(symptoms):
-                return {"error": "请使用用户明确陈述的症状原话，或留空"}
-            self.symptoms = symptoms
-            self.assessment = rules.evaluate(
-                self.session_id, symptoms, self.request.answers, self.request.flags,
-            )
-            return self.assessment
-
         @tool
         def read(attachment_id: str) -> dict:
             """读取当前会话已上传的文件或图片。使用上下文中给出的附件 ID。"""
@@ -84,4 +64,4 @@ class TurnTools:
             """检索眼健康科普，用于解释概念、检查和可能的原因。"""
             return retrieve_patient_education(query)
 
-        return [evaluate, read, search_education, compare_readings]
+        return [read, search_education, compare_readings]
