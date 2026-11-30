@@ -4,6 +4,6 @@
 不存在绕过本模块安全规则的旁路。
 """
 
-from modules.chat.models import ActionCard, CareDecision, PatientAction, PatientFact
+from modules.chat.chat_rules.models import ActionCard, CareDecision, PatientAction, PatientFact
 
 __all__ = ["ActionCard", "CareDecision", "PatientAction", "PatientFact"]

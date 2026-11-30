@@ -17,9 +17,9 @@ from __future__ import annotations
 
 from typing import Iterable, Sequence
 
-from modules.chat.utils import safety_rules as rules
-from modules.chat.models import CareDecision, CareLevel, MissingFact, RuleRef
-from modules.chat.utils.signals import Extracted, pending_questions
+from modules.chat.chat_rules import safety_rules as rules
+from modules.chat.chat_rules.models import CareDecision, CareLevel, MissingFact, RuleRef
+from modules.chat.chat_rules.signals import Extracted, pending_questions
 
 # 眼别冲突时固定追问项。不核对清楚就不把两边的数值归到同一只眼。
 LATERALITY_CONFLICT = MissingFact(

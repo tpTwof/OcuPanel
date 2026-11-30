@@ -8,7 +8,65 @@ from typing import Any, Iterable
 
 from core import db
 
-from modules.chat.repositories.sessions import iso
+from modules.chat.repository import iso
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS care_facts (
+    id             TEXT PRIMARY KEY,
+    session_id     TEXT NOT NULL REFERENCES care_sessions(id) ON DELETE CASCADE,
+    fact_key       TEXT NOT NULL,
+    value          TEXT NOT NULL,
+    source_type    TEXT NOT NULL,
+    source_ref     TEXT NOT NULL DEFAULT '',
+    laterality     TEXT NOT NULL DEFAULT 'unknown',
+    event_time     TEXT NOT NULL DEFAULT 'unknown',
+    confirm_status TEXT NOT NULL DEFAULT 'clear',
+    subject        TEXT NOT NULL DEFAULT 'self',
+    recorded_at    REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_care_fact_session ON care_facts(session_id, recorded_at);
+-- 同一句读出来的同一项事实只存一次：复评时重算是常态，重复入库会让审计变糊。
+CREATE UNIQUE INDEX IF NOT EXISTS idx_care_fact_unique
+    ON care_facts(session_id, fact_key, source_ref);
+
+CREATE TABLE IF NOT EXISTS care_decisions (
+    id            TEXT PRIMARY KEY,
+    session_id    TEXT NOT NULL REFERENCES care_sessions(id) ON DELETE CASCADE,
+    level         TEXT NOT NULL,
+    payload       TEXT NOT NULL,
+    input_version INTEGER NOT NULL DEFAULT 0,
+    created_at    REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_care_decision_session ON care_decisions(session_id, created_at);
+
+CREATE TABLE IF NOT EXISTS care_cards (
+    id          TEXT PRIMARY KEY,
+    session_id  TEXT NOT NULL REFERENCES care_sessions(id) ON DELETE CASCADE,
+    decision_id TEXT NOT NULL,
+    version     INTEGER NOT NULL,
+    payload     TEXT NOT NULL,
+    created_at  REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_care_card_session ON care_cards(session_id, version DESC);
+
+CREATE TABLE IF NOT EXISTS care_materials (
+    id         TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES care_sessions(id) ON DELETE CASCADE,
+    kind       TEXT NOT NULL DEFAULT 'report_text',
+    text       TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS care_events (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES care_sessions(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL,
+    payload TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    UNIQUE(session_id, version)
+);
+"""
 
 
 def add_facts(session_id: str, facts: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -273,3 +331,35 @@ def list_decisions(session_id: str) -> list[dict[str, Any]]:
             (session_id,),
         ).fetchall()
     return [{"decision_id": row["id"], **json.loads(row["payload"])} for row in rows]
+
+
+def add_material(session_id: str, text: str, kind: str = "report_text") -> dict[str, Any]:
+    material_id = db.new_id()
+    ts = db.now()
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT INTO care_materials (id, session_id, kind, text, created_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (material_id, session_id, kind, text, ts),
+        )
+        conn.execute(
+            "UPDATE care_sessions SET updated_at = ? WHERE id = ?", (ts, session_id)
+        )
+    return {"material_id": material_id, "kind": kind, "text": text, "created_at": iso(ts)}
+
+
+def list_materials(session_id: str) -> list[dict[str, Any]]:
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM care_materials WHERE session_id = ? ORDER BY created_at, rowid",
+            (session_id,),
+        ).fetchall()
+    return [
+        {
+            "material_id": row["id"],
+            "kind": row["kind"],
+            "text": row["text"],
+            "created_at": iso(row["created_at"]),
+        }
+        for row in rows
+    ]

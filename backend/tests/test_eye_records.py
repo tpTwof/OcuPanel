@@ -79,21 +79,21 @@ class EyeRecordsTests(unittest.TestCase):
         payload["record_ids"].append(other_exam["id"])
         self.assertEqual(self.client.post(url, headers=self.first, json=payload).status_code, 404)
 
-    def test_cross_account_and_anonymous_object_operations_return_404(self) -> None:
+    def test_object_operations_enforce_login_and_ownership(self) -> None:
         child = self.child(self.first)
         exam = self.exam(child)
         self.assertEqual(self.client.get(ROOT, headers=self.second).json(), [])
         path = f"{ROOT}/{child}"
         for headers in (self.second, {"X-Patient-Key": "some-guest-key"}):
             with self.subTest(headers=list(headers)):
-                self.assertEqual(self.client.get(path, headers=headers).status_code, 404)
-                self.assertEqual(self.client.post(f"{path}/exams", headers=headers, json=EXAM).status_code, 404)
+                self.assertEqual(self.client.get(path, headers=headers).status_code, 404 if headers == self.second else 401)
+                self.assertEqual(self.client.post(f"{path}/exams", headers=headers, json=EXAM).status_code, 404 if headers == self.second else 401)
                 print_request = self.client.post(
                     f"{path}/print", headers=headers, json={"record_ids": [exam["id"]]},
                 )
-                self.assertEqual(print_request.status_code, 404)
-                self.assertEqual(self.client.delete(f"{path}/exams/{exam['id']}", headers=headers).status_code, 404)
-                self.assertEqual(self.client.delete(path, headers=headers).status_code, 404)
+                self.assertEqual(print_request.status_code, 404 if headers == self.second else 401)
+                self.assertEqual(self.client.delete(f"{path}/exams/{exam['id']}", headers=headers).status_code, 404 if headers == self.second else 401)
+                self.assertEqual(self.client.delete(path, headers=headers).status_code, 404 if headers == self.second else 401)
 
     def test_collection_switch_consent_and_laterality_validation(self) -> None:
         payload = {"request_id": "a" * 32, "nickname": "小禾", "guardian_consent": True}
@@ -112,7 +112,7 @@ class EyeRecordsTests(unittest.TestCase):
         self.assertEqual(exam["source_text"], original)
         self.assertIsNone(exam["exam_date"])
         with patch.object(config, "EYE_RECORDS_COLLECTION_ENABLED", False):
-            self.assertEqual(self.client.get("/api/eye-records/availability").json(), {"collection_enabled": False})
+            self.assertEqual(self.client.get("/api/eye-records/availability", headers=self.first).json(), {"collection_enabled": False})
             self.assertEqual(self.client.post(ROOT, headers=self.first, json=payload).status_code, 503)
             self.assertEqual(self.client.post(f"{path}/exams", headers=self.first, json=EXAM).status_code, 503)
             self.assertEqual(self.client.get(path, headers=self.first).status_code, 200)
@@ -380,8 +380,8 @@ class ExamPatchTests(IncrementTestCase):
         for headers in (self.second, {"X-Patient-Key": "some-guest-key"}):
             with self.subTest(headers=list(headers)):
                 denied = self.patch_exam(child, record["id"], {"expected_revision": 1, "unit": "D"}, headers=headers)
-                self.assertEqual(denied.status_code, 404, denied.text)
-                self.assertEqual(denied.json()["detail"], "成长册不存在")
+                self.assertEqual(denied.status_code, 404 if headers == self.second else 401, denied.text)
+                self.assertEqual(denied.json()["detail"], "成长册不存在" if headers == self.second else "未登录")
 
         with patch.object(config, "EYE_RECORDS_COLLECTION_ENABLED", False):
             closed = self.patch_exam(child, record["id"], {"expected_revision": 1, "unit": "D"})
@@ -556,8 +556,8 @@ class OverviewTests(IncrementTestCase):
         self.assertEqual([row["id"] for row in self.overview()], [child])
         # 匿名密钥一律 404，不泄露对象是否存在。
         anonymous = self.client.get(f"{ROOT}/overview", headers={"X-Patient-Key": "some-guest-key"})
-        self.assertEqual(anonymous.status_code, 404, anonymous.text)
-        self.assertEqual(anonymous.json()["detail"], "成长册不存在")
+        self.assertEqual(anonymous.status_code, 401, anonymous.text)
+        self.assertEqual(anonymous.json()["detail"], "未登录")
         # 没有孩子时返回空数组而不是 404。
         self.assertEqual(self.client.get(ROOT, headers=self.second).json(), [])
 

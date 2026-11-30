@@ -9,7 +9,7 @@ import ClinicGuidePage from './clinicGuide/ClinicGuidePage.jsx'
 import FilesPage from './files/FilesPage.jsx'
 import LoginView from './login/LoginView.jsx'
 import VisitPrep from './VisitPrep.jsx'
-import { getToken, subscribeToToken } from '../api.js'
+import { fetchMe, getToken, subscribeToToken } from '../api.js'
 import {
   ARCHIVE_PATH, CARE_NAV_PATH, CLINIC_GUIDE_PATH, DOCTOR_PATH, EDIT_PATH, FILES_PATH, GROWTH_PATH,
   HOME_PATH, LIST_PATH, LOGIN_PATH, PAGE_TITLES, PLAN_PATH, isVisitPath, isCampusDetailPath,
@@ -18,7 +18,6 @@ import {
 
 // 壳层只负责三件事：路径 → 页面、标题、导航。
 // `/` 是对话。DoctorWorkspace 根据路径显示会话侧栏或就医工具分栏。
-// 任何页面都不设登录门槛，壳层里没有任何 `if (!token) return <Redirect>`。
 
 const currentPath = () => window.location.pathname.replace(/\/$/, '') || HOME_PATH
 
@@ -33,8 +32,9 @@ export default function ProjectShell({ DoctorWorkspace }) {
   const [page, setPage] = useState(getPage)
   // 完整地址（含查询串）：`/login?next=…` 换目标时路径不变，靠它触发重渲染。
   const [href, setHref] = useState(() => `${window.location.pathname}${window.location.search}`)
-  // 只用于工具页里「登录查看我的档案」这类入口：不重挂工作区，否则登录会丢掉正在进行的匿名会话。
   const token = useSyncExternalStore(subscribeToToken, getToken)
+  const [verification, setVerification] = useState(null)
+  const [attempt, setAttempt] = useState(0)
   const visitGuard = useRef(null)
   const position = useRef({ page, index: 0 })
   const restoring = useRef(false)
@@ -79,6 +79,21 @@ export default function ProjectShell({ DoctorWorkspace }) {
     document.title = PAGE_TITLES[page] ?? fallback
   }, [page])
 
+  useEffect(() => {
+    if (token || page === LOGIN_PATH) return
+    window.history.replaceState(window.history.state, '', loginHref(href))
+    syncPage()
+  }, [token, page, href])
+
+  useEffect(() => {
+    if (!token) return undefined
+    let active = true
+    fetchMe()
+      .then(({ user }) => { if (active) setVerification({ token, attempt, user }) })
+      .catch(() => { if (active) setVerification({ token, attempt, user: null }) })
+    return () => { active = false }
+  }, [token, attempt])
+
   /** 新增一条历史记录（保留前进/后退）。`pathname` 可以带查询串，如 `/login?next=…`。 */
   const open = (pathname) => {
     const target = pathname === DOCTOR_PATH ? HOME_PATH : pathname
@@ -120,10 +135,22 @@ export default function ProjectShell({ DoctorWorkspace }) {
     return true
   }
 
+  if (page === LOGIN_PATH) {
+    return <div className="app-main login-host"><LoginView key={href} onDone={replace} /></div>
+  }
+  if (!token) return null
+  if (verification?.token !== token || verification.attempt !== attempt) {
+    return <p className="boot" role="status">正在核验登录…</p>
+  }
+  if (!verification.user) {
+    return <div className="boot" role="alert">
+      <p>暂时无法核验登录状态。</p>
+      <button type="button" className="button" onClick={() => setAttempt((value) => value + 1)}>重试</button>
+    </div>
+  }
+
   const toolPages = (
     <>
-      {page === LOGIN_PATH ? <LoginView key={href} onDone={replace} /> : null}
-
       {page === ARCHIVE_PATH ? (
         <EyeHealthArchive key={token} token={token} onLogin={() => open(loginHref(ARCHIVE_PATH))}
           onNavigate={navigate} />
@@ -151,7 +178,7 @@ export default function ProjectShell({ DoctorWorkspace }) {
   )
 
   return (
-    <DoctorWorkspace page={page} onNavigate={navigate} onLeaveTool={leaveTool}
+    <DoctorWorkspace page={page} authenticatedUser={verification.user} onNavigate={navigate} onLeaveTool={leaveTool}
       onLogin={() => open(loginHref(page))}>
       {toolPages}
     </DoctorWorkspace>

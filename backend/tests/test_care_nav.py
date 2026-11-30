@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from core import db
 from main import app
 from modules.care_nav import repository, service
-from support import temp_database
+from support import make_user, temp_database
 
 PREFIX = "/api/care-nav"
 FORBIDDEN_KEYS = {
@@ -38,11 +38,12 @@ class CareNavTests(TestCase):
         with db.connect() as conn:
             repository.init_schema(conn)
         service._submissions.clear()
-        self.client = TestClient(app)
+        self.client = TestClient(app, headers={"Authorization": "Bearer " + make_user("care-nav-user")["token"]})
         self.addCleanup(self.client.close)
 
-    def test_anonymous_cities_and_search(self):
-        cities = self.client.get(f"{PREFIX}/cities", headers={"Authorization": "Bearer invalid"})
+    def test_authenticated_cities_and_search(self):
+        self.assertEqual(self.client.get(f"{PREFIX}/cities", headers={"Authorization": "Bearer invalid"}).status_code, 401)
+        cities = self.client.get(f"{PREFIX}/cities")
         self.assertEqual(cities.status_code, 200)
         self.assertIn("杭州", [item["city"] for item in cities.json()["cities"]])
         self.assertEqual(

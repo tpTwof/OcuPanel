@@ -2,12 +2,12 @@ import { useState } from 'react'
 
 import { getToken, login, register, setToken } from '../api.js'
 
-// 登录/注册。刻意做成可选步骤：急症问询与首次问诊都不需要登录。
+// 平台登录和注册表单。
 
 export default function LoginPage({
   onAuthed, onClose,
-  description = '登录后可在不同设备查看问诊记录、眼健康档案、成长册与账号准备单。不登录也能问诊、查看急症指引、使用就诊准备单与虚构样例。',
-  closeLabel = '先不登录，返回',
+  description = '登录后使用在线问询、眼健康档案、成长册和就诊准备单。',
+  closeLabel = '返回',
 }) {
   const [mode, setMode] = useState('login')
   const [form, setForm] = useState({ username: '', password: '', confirmPassword: '', displayName: '' })
@@ -118,9 +118,9 @@ export default function LoginPage({
           >
             {mode === 'login' ? '没有账号？注册' : '已有账号？登录'}
           </button>
-          <button type="button" className="link-button" disabled={busy} onClick={onClose}>
+          {onClose ? <button type="button" className="link-button" disabled={busy} onClick={onClose}>
             {closeLabel}
-          </button>
+          </button> : null}
         </div>
       </div>
     </div>

@@ -1,17 +1,13 @@
-# files（文件与附件）
+# 文件与附件
 
-患者主动上传资料的文字抽取与逐项确认；**不诊断、不填检查值、不改分级**。
+管理患者主动上传至会话的资料、识别状态、逐项核对与删除。上传和读取均核对会话所属账号。聊天批量上传和独立附件页面共用同一存储和保留机制。
 
-- 契约：[文件与附件接口](../../../docs/业务拓展/文件与附件接口.md) / [OpenAPI](../../../docs/业务拓展/文件与附件.openapi.yaml)
-- 路由前缀：`/api/files`（5 个端点；不复用草案 `/api/patient/sessions/{id}/attachments`）
-  - `POST /attachments`（202，Bearer 或 X-Patient-Key）
-  - `GET /attachments/{attachment_id}`
-  - `POST /attachments/{attachment_id}/retry`（202）
-  - `POST /attachments/{attachment_id}/confirm`（200）
-  - `DELETE /attachments/{attachment_id}`（204）
-- 归属：Bearer（账号会话）与 X-Patient-Key（匿名会话）二选一，同时出现 422、都缺失 401，Bearer 失效/过期 401 `登录已过期，请重新登录`（前端清 token 后改用 X-Patient-Key 重发即按匿名口径认领）；上传绑定既有 `care_sessions`，按 `user_id` 或 `guest_key_hash` 校验。对象级越权、不存在、只持匿名 key 访问账号附件一律 404 `附件不存在`，不回显归属信息。
-- 开关：文件功能无独立开关；急症入口始终独立可用，仍走 `GET /api/patient/safety`。
-- 清理策略：匿名附件 30 天、账号附件最长 365 天，`service.purge_expired()` 在启动时调用（无需后台定时任务）；`DELETE` 立即删除原始文件字节、识别结果与确认记录，均不可恢复。到期与主动删除不写文件名/文字。
-- 安全边界：10 MiB / PDF 30 页 / 仅 PDF、JPEG、PNG（按魔数校验，超限 413、类型 415、损坏或加密 422）；原文（`original_pages`）、机器识别结果（`recognized_pages`）、确认文字（`file_confirmations`）分字段保存，固定标注「机器识别，需人工核对」。`model_input_lines()` 是下游模型/规则的唯一入口，只返回逐项确认过的文字，未确认行永不进入模型或分级流程。响应不含 `level`/`decision`/`card`/`window`；日志与错误体只记 ID、状态码、字节数与耗时，不回显文件内容。
-- 表：`file_attachments`（关联 `care_sessions` / `users`，均 `ON DELETE CASCADE`）、`file_confirmations`（关联附件级联）。
-- 占位实现：识别器为纯函数 `placeholder_recognize()`，不解析 PDF/图片内容、不做真 OCR，返回每页空行与 `pending_review`（库中映射为 `needs_confirmation`）。**OCR 供应商待接入**；接入时必须保持原文/识别结果分存、未确认不入模型的约束。会话归档端点、机构账号开通与真实 OCR 均不在本轮范围。
+- 校验文件类型、体积和页数，保存原始文件与识别状态。目前识别器是占位实现，PDF 和图片的真实 OCR 待接入。
+- 原文、机器识别结果和用户确认文字分开保存。识别结果标记为需人工核对，下游模型与规则只可取用逐项确认后的文字。上传本身不会填入检查值，也不改变分级。
+- 主动删除会清除原文件、识别结果和确认记录。启动时清理过期附件，旧访客附件按原周期清理，账号附件最长保留 365 天。
+
+`service.py` 管理上传、重试、核对与清理，`repository.py` 保存附件及确认记录。
+
+聊天的 `read` 工具按登录账号与当前会话授权。支持文本型 PDF、DOCX、UTF-8 文本和图片，图片使用在线模型读取。
+
+[文件与附件接口](../../../docs/业务拓展/文件与附件接口.md) · [OpenAPI](../../../docs/业务拓展/文件与附件.openapi.yaml)

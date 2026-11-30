@@ -11,7 +11,9 @@ from PIL import Image
 from test_chat_routes import ApiTestCase
 
 from core import config, db
-from modules.chat import agent as chat, repository as repo
+from modules.chat import repository as repo
+from modules.chat import agent as chat
+from modules.chat.schemas import ChatReply
 
 
 def png_bytes() -> bytes:
@@ -36,11 +38,15 @@ class ChatExtensionsCTests(ApiTestCase):
         self.assertEqual(created.status_code, 200, created.text)
         return headers, created.json()["session"]["session_id"]
 
-    def _guest_session(self, key: str | None = None) -> tuple[dict, str]:
-        created = self.client.post("/api/patient/sessions", json={"guest_key": key})
+    def _owned_session(self, key: str = "message-owner") -> tuple[dict, str]:
+        if not hasattr(self, "_owners"):
+            self._owners = {}
+        if key not in self._owners:
+            self._owners[key] = self.login_headers(key)
+        headers = self._owners[key]
+        created = self.client.post("/api/patient/sessions", json={}, headers=headers)
         self.assertEqual(created.status_code, 201, created.text)
-        data = created.json()
-        return {"X-Patient-Key": data["guest_key"]}, data["session"]["session_id"]
+        return headers, created.json()["session"]["session_id"]
 
     def _send(self, sid: str, headers: dict, mid: str, **payload) -> object:
         return self.client.post(
@@ -84,13 +90,13 @@ class ChatExtensionsCTests(ApiTestCase):
         denied = self.client.get(f"/api/patient/sessions/{sid}/export", headers=other_headers)
         self.assertEqual((denied.status_code, denied.json()), (404, {"detail": "记录不存在"}))
 
-    def test_guest_can_export_own_session_and_missing_key_is_404(self) -> None:
-        headers, sid = self._guest_session()
+    def test_owner_can_export_own_session_and_unauthenticated_is_401(self) -> None:
+        headers, sid = self._owned_session()
         self._send(sid, headers, "turn-1", text="右眼干涩")
         exported = self.client.get(f"/api/patient/sessions/{sid}/export", headers=headers)
         self.assertEqual(exported.status_code, 200, exported.text)
         self.assertEqual(exported.json()["session"]["session"]["session_id"], sid)
-        self.assertEqual(self.client.get(f"/api/patient/sessions/{sid}/export").status_code, 404)
+        self.assertEqual(self.client.get(f"/api/patient/sessions/{sid}/export").status_code, 401)
 
     def test_archived_session_is_still_exportable(self) -> None:
         headers, sid = self._account_session("export-archived")
@@ -141,7 +147,7 @@ class ChatExtensionsCTests(ApiTestCase):
         self.assertIsNone(repo.get_turn(sid, cid))
 
     def test_cancel_endpoint_contract(self) -> None:
-        headers, sid = self._guest_session()
+        headers, sid = self._owned_session()
 
         # 未知 client_message_id：无 turn、无消息。
         missing = self.client.post(
@@ -190,32 +196,27 @@ class ChatExtensionsCTests(ApiTestCase):
         self.assertEqual((archived.status_code, archived.json()), (409, {"detail": "请先恢复归档对话"}))
 
     def test_late_model_result_is_discarded(self) -> None:
-        headers, sid = self._guest_session()
+        headers, sid = self._owned_session()
         cid = "turn-late-1"
 
-        def fake_decide(client, context, *, on_progress=None):
+        def fake_decide(*args, **kwargs):
             # 模拟模型在途时用户点了停止：先落取消标志，再返回迟到的模型结果。
             repo.request_cancel(sid, cid)
-            return chat.Reply(text="迟到的模型回复")
+            return ChatReply(text="迟到的模型回复")
 
         with patch.object(config, "PLATFORM_LLM_API_KEY", "test-key"), \
                 patch.object(chat, "decide_turn", side_effect=fake_decide):
             response = self._send(sid, headers, cid, text="右眼干涩")
-        self.assertEqual(response.status_code, 200, response.text)
-        body = response.json()
-        self.assertEqual(body["assistant_message"]["text"], "已停止生成回复。")
-        self.assertEqual(body["assistant_message"]["status"], "cancelled")
-        self.assertTrue(body["assistant_message"]["meta"]["cancelled"])
-        self.assertNotIn("迟到的模型回复", body["assistant_message"]["text"])
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(repo.list_messages(sid), [])
         self.assertEqual(repo.get_turn(sid, cid)["status"], "cancelled")
 
     def test_emergency_is_not_affected_by_cancel(self) -> None:
-        headers, sid = self._guest_session()
+        headers, sid = self._owned_session()
         response = self._send(sid, headers, "emergency-1", flags=["curtain"])
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["card"]["level"], "emergency")
-        # 急症不经过模型，也没有 turn 记录；cancel 是幂等 no-op。
-        self.assertIsNone(repo.get_turn(sid, "emergency-1"))
+        self.assertEqual(repo.get_turn(sid, "emergency-1")["status"], "completed")
         cancel = self.client.post(
             f"/api/patient/sessions/{sid}/messages/emergency-1/cancel", headers=headers,
         )
@@ -226,15 +227,14 @@ class ChatExtensionsCTests(ApiTestCase):
     # ------------------------------------------------------------------
     # C3 附件引用
     # ------------------------------------------------------------------
-    def test_attachment_reference_requires_confirmed_and_owned(self) -> None:
-        headers, sid = self._guest_session()
+    def test_attachment_reference_requires_current_session_ownership(self) -> None:
+        headers, sid = self._owned_session()
 
-        # 未确认：422。
+        # 当前会话的上传附件可直接引用。
         unconfirmed = self._upload(sid, headers)
         denied = self._send(sid, headers, "att-1", text="右眼干涩",
                             attachment_ids=[unconfirmed])
-        self.assertEqual((denied.status_code, denied.json()),
-                         (422, {"detail": "附件尚未确认，无法引用"}))
+        self.assertEqual(denied.status_code, 200, denied.text)
 
         # 确认后引用成功，且落库回显。
         self._confirm(unconfirmed, headers)
@@ -249,14 +249,14 @@ class ChatExtensionsCTests(ApiTestCase):
         self.assertEqual(replay.status_code, 200, replay.text)
 
         # 他人附件：越权 404。
-        other_headers, other_sid = self._guest_session(key="attachment-other-key")
+        other_headers, other_sid = self._owned_session(key="attachment-other-key")
         other_att = self._upload(other_sid, other_headers)
         self._confirm(other_att, other_headers)
         foreign = self._send(sid, headers, "att-3", text="右眼干涩", attachment_ids=[other_att])
         self.assertEqual((foreign.status_code, foreign.json()), (404, {"detail": "附件不存在"}))
 
     def test_attachment_count_is_capped_at_20(self) -> None:
-        headers, sid = self._guest_session()
+        headers, sid = self._owned_session()
         too_many = self.client.post(
             f"/api/patient/sessions/{sid}/messages", headers=headers,
             json={"client_message_id": "att-too-many", "text": "你好",

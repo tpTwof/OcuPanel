@@ -19,6 +19,8 @@ from common import cursor as cursor_codec
 from core import db
 from core.exceptions import ApplicationError
 from modules.chat import repository as chat_repository
+from modules.chat.utils import repository as record_repository
+from modules.chat.chat_rules import repository as rule_repository
 from modules.conversation.schemas import BookmarkRequest, FeedbackRequest, SearchRequest, TagsRequest
 from modules.conversation import repository as repo
 from modules.files.repository import list_session_attachments
@@ -89,22 +91,22 @@ def _chat():
     from modules.chat import service as chat_service
 
     return chat_service
-async def message_list(session_id: str, user: User | None, guest_key: str | None,
+async def message_list(session_id: str, user: User,
                        limit: int | None = None, cursor: str | None = None) -> dict[str, Any]:
-    return await run_in_threadpool(_message_list, session_id, user, guest_key, limit, cursor)
+    return await run_in_threadpool(_message_list, session_id, user, limit, cursor)
 
 
 
-def _message_list(session_id: str, user: User | None, guest_key: str | None,
+def _message_list(session_id: str, user: User,
                   limit: int | None, cursor: str | None) -> dict[str, Any]:
     with db.transaction(write=False):
-        _chat()._authorize(session_id, user, guest_key)
-        card = chat_repository.latest_card(session_id)
+        _chat()._authorize(session_id, user)
+        card = rule_repository.latest_card(session_id)
         if limit is None and not cursor:
             return {"items": chat_repository.list_messages(session_id), "latest_card": card,
                     "disclosure": _chat().AI_DISCLOSURE}
         effective = limit if limit is not None else 30
-        identity = _chat()._identity_key(user, guest_key)
+        identity = _chat()._identity_key(user)
         conditions = {"session_id": session_id}
         anchor = None
         if cursor:
@@ -125,10 +127,9 @@ def _message_list(session_id: str, user: User | None, guest_key: str | None,
 
 
 
-async def search(body: dict[str, Any], user: User | None,
-                 guest_key: str | None) -> dict[str, Any]:
+async def search(body: dict[str, Any], user: User) -> dict[str, Any]:
     """标题/正文/日期/状态/标签检索；集合级缺凭据为 401。"""
-    identity, user_id, guest_hash = _chat()._collection_identity(user, guest_key)
+    identity = _chat()._identity_key(user)
     data = _chat()._validated(SearchRequest, body)
     conditions = {
         "query": data.query, "field": data.field, "scope": data.scope,
@@ -144,7 +145,7 @@ async def search(body: dict[str, Any], user: User | None,
             raise ApplicationError(status_code=422, detail="游标无效")
         anchor = (value[0], value[1])
     items, more = await run_in_threadpool(
-        chat_repository.search_sessions, user_id=user_id, guest_hash=guest_hash, scope=data.scope,
+        chat_repository.search_sessions, user_id=user["id"], guest_hash=None, scope=data.scope,
         query=data.query, field=data.field, date_from=data.date_from,
         date_until=data.date_until, pinned=data.pinned, tag=data.tag,
         limit=data.limit, anchor=anchor,
@@ -161,16 +162,14 @@ async def search(body: dict[str, Any], user: User | None,
 
 
 
-async def set_tags(session_id: str, body: dict[str, Any], user: User | None,
-                   guest_key: str | None) -> dict[str, Any]:
-    return await run_in_threadpool(_set_tags, session_id, body, user, guest_key)
+async def set_tags(session_id: str, body: dict[str, Any], user: User) -> dict[str, Any]:
+    return await run_in_threadpool(_set_tags, session_id, body, user)
 
 
 
-def _set_tags(session_id: str, body: dict[str, Any], user: User | None,
-              guest_key: str | None) -> dict[str, Any]:
+def _set_tags(session_id: str, body: dict[str, Any], user: User) -> dict[str, Any]:
     with db.transaction() as conn:
-        _chat()._ensure_writable(_chat()._authorize(session_id, user, guest_key))
+        _chat()._ensure_writable(_chat()._authorize(session_id, user))
         tags = _chat()._validated(TagsRequest, body).tags
         saved = chat_repository.replace_tags(session_id, tags, conn)
     return {"session_id": session_id, "tags": saved}
@@ -178,15 +177,15 @@ def _set_tags(session_id: str, body: dict[str, Any], user: User | None,
 
 
 async def set_bookmark(session_id: str, message_id: str, body: dict[str, Any],
-                       user: User | None, guest_key: str | None) -> dict[str, Any]:
-    return await run_in_threadpool(_set_bookmark, session_id, message_id, body, user, guest_key)
+                       user: User) -> dict[str, Any]:
+    return await run_in_threadpool(_set_bookmark, session_id, message_id, body, user)
 
 
 
 def _set_bookmark(session_id: str, message_id: str, body: dict[str, Any],
-                  user: User | None, guest_key: str | None) -> dict[str, Any]:
+                  user: User) -> dict[str, Any]:
     with db.transaction() as conn:
-        _chat()._ensure_writable(_chat()._authorize(session_id, user, guest_key))
+        _chat()._ensure_writable(_chat()._authorize(session_id, user))
         if not chat_repository.get_message(session_id, message_id):
             raise ApplicationError(status_code=404, detail="记录不存在")
         bookmarked = _chat()._validated(BookmarkRequest, body).bookmarked
@@ -195,18 +194,18 @@ def _set_bookmark(session_id: str, message_id: str, body: dict[str, Any],
 
 
 
-async def bookmarks(session_id: str, user: User | None, guest_key: str | None,
+async def bookmarks(session_id: str, user: User,
                     limit: int | None = None, cursor: str | None = None) -> dict[str, Any]:
-    return await run_in_threadpool(_bookmarks, session_id, user, guest_key, limit, cursor)
+    return await run_in_threadpool(_bookmarks, session_id, user, limit, cursor)
 
 
 
-def _bookmarks(session_id: str, user: User | None, guest_key: str | None,
+def _bookmarks(session_id: str, user: User,
                limit: int | None, cursor: str | None) -> dict[str, Any]:
     with db.transaction(write=False):
-        _chat()._authorize(session_id, user, guest_key)
+        _chat()._authorize(session_id, user)
         effective = limit if limit is not None else 30
-        identity = _chat()._identity_key(user, guest_key)
+        identity = _chat()._identity_key(user)
         conditions = {"session_id": session_id}
         anchor = None
         if cursor:
@@ -227,15 +226,15 @@ def _bookmarks(session_id: str, user: User | None, guest_key: str | None,
 
 
 async def set_feedback(session_id: str, message_id: str, body: dict[str, Any],
-                       user: User | None, guest_key: str | None) -> dict[str, Any]:
-    return await run_in_threadpool(_set_feedback, session_id, message_id, body, user, guest_key)
+                       user: User) -> dict[str, Any]:
+    return await run_in_threadpool(_set_feedback, session_id, message_id, body, user)
 
 
 
 def _set_feedback(session_id: str, message_id: str, body: dict[str, Any],
-                  user: User | None, guest_key: str | None) -> dict[str, Any]:
+                  user: User) -> dict[str, Any]:
     with db.transaction() as conn:
-        _chat()._ensure_writable(_chat()._authorize(session_id, user, guest_key))
+        _chat()._ensure_writable(_chat()._authorize(session_id, user))
         message = chat_repository.get_message(session_id, message_id)
         if not message:
             raise ApplicationError(status_code=404, detail="记录不存在")
@@ -249,27 +248,27 @@ def _set_feedback(session_id: str, message_id: str, body: dict[str, Any],
 
 
 
-async def detail(session_id: str, user: User | None, guest_key: str | None) -> dict[str, Any]:
-    return await run_in_threadpool(_detail, session_id, user, guest_key)
+async def detail(session_id: str, user: User) -> dict[str, Any]:
+    return await run_in_threadpool(_detail, session_id, user)
 
 
 
-def _detail(session_id: str, user: User | None, guest_key: str | None) -> dict[str, Any]:
+def _detail(session_id: str, user: User) -> dict[str, Any]:
     with db.transaction(write=False):
-        session = _chat()._authorize(session_id, user, guest_key)
-        cards = chat_repository.list_cards(session_id)
+        session = _chat()._authorize(session_id, user)
+        cards = rule_repository.list_cards(session_id)
         transcript = []
         if user and session.get("conversation_id"):
             transcript = repo.list_messages(user["id"], session["conversation_id"])
         return {
             "session": session,
-            "facts": chat_repository.list_facts(session_id),
+            "facts": rule_repository.list_facts(session_id),
             "cards": cards,
             "latest_card": cards[-1] if cards else None,
             "attachments": list_session_attachments(session_id),
-            "materials": chat_repository.list_materials(session_id),
-            "reminders": chat_repository.list_reminders(session_id),
-            "summary": chat_repository.latest_summary(session_id),
+            "materials": rule_repository.list_materials(session_id),
+            "reminders": record_repository.list_reminders(session_id),
+            "summary": record_repository.latest_summary(session_id),
             "transcript": transcript,
             "messages": chat_repository.list_messages(session_id),
             "disclosure": _chat().AI_DISCLOSURE,
@@ -278,30 +277,23 @@ def _detail(session_id: str, user: User | None, guest_key: str | None) -> dict[s
 
 
 
-async def history(user: User | None, guest_key: str | None = None,
+async def history(user: User,
                   archived: bool = False) -> dict[str, Any]:
     """问询历史。归档列表只含已归档会话；集合级无凭据才是 401。"""
-    if not user:
-        if not guest_key:
-            raise ApplicationError(status_code=401, detail="未登录")
-        items = await run_in_threadpool(chat_repository.list_guest_sessions, guest_key, 50, archived)
-        return {"items": items, "rules_version": _chat().RULE_VERSION}
     items = await run_in_threadpool(chat_repository.list_sessions, user["id"], -1, archived)
     return {"items": items, "rules_version": _chat().RULE_VERSION}
 
 
 
-async def set_pin(session_id: str, pinned: bool, user: User | None,
-                  guest_key: str | None) -> dict[str, Any]:
+async def set_pin(session_id: str, pinned: bool, user: User) -> dict[str, Any]:
     """置顶或取消置顶；对象级一律先归属判断，不可见就是 404。"""
-    return await run_in_threadpool(_set_pin, session_id, pinned, user, guest_key)
+    return await run_in_threadpool(_set_pin, session_id, pinned, user)
 
 
 
-def _set_pin(session_id: str, pinned: bool, user: User | None,
-             guest_key: str | None) -> dict[str, Any]:
+def _set_pin(session_id: str, pinned: bool, user: User) -> dict[str, Any]:
     with db.transaction(write=False):
-        session = _chat()._authorize(session_id, user, guest_key)
+        session = _chat()._authorize(session_id, user)
     # 先归属、再状态：归档会话必须先恢复；无字段错误可发生，pin 只有布尔。
     if pinned and session.get("archived_at"):
         raise ApplicationError(status_code=409, detail="请先恢复归档对话")
@@ -310,17 +302,15 @@ def _set_pin(session_id: str, pinned: bool, user: User | None,
 
 
 
-async def set_archive(session_id: str, archived: bool, user: User | None,
-                      guest_key: str | None) -> dict[str, Any]:
+async def set_archive(session_id: str, archived: bool, user: User) -> dict[str, Any]:
     """归档或恢复；恢复后回到原来的更新时间位置。"""
-    return await run_in_threadpool(_set_archive, session_id, archived, user, guest_key)
+    return await run_in_threadpool(_set_archive, session_id, archived, user)
 
 
 
-def _set_archive(session_id: str, archived: bool, user: User | None,
-                 guest_key: str | None) -> dict[str, Any]:
+def _set_archive(session_id: str, archived: bool, user: User) -> dict[str, Any]:
     with db.transaction(write=False):
-        _chat()._authorize(session_id, user, guest_key)
+        _chat()._authorize(session_id, user)
     result = chat_repository.set_archive(session_id, archived)
     return {
         "session_id": session_id,
@@ -352,17 +342,15 @@ def _export_all(user_id: str) -> dict[str, Any]:
 
 
 
-async def export_one(session_id: str, user: User | None,
-                     guest_key: str | None) -> dict[str, Any]:
+async def export_one(session_id: str, user: User) -> dict[str, Any]:
     """导出单个问询会话的全部记录；与全量导出并存，对象级越权一律 404。"""
-    return await run_in_threadpool(_export_one, session_id, user, guest_key)
+    return await run_in_threadpool(_export_one, session_id, user)
 
 
 
-def _export_one(session_id: str, user: User | None,
-                guest_key: str | None) -> dict[str, Any]:
+def _export_one(session_id: str, user: User) -> dict[str, Any]:
     with db.transaction(write=False):
-        _chat()._authorize(session_id, user, guest_key)
+        _chat()._authorize(session_id, user)
         exported = chat_repository.export_session(session_id)
     if exported is None:
         raise ApplicationError(status_code=404, detail="记录不存在")
@@ -376,28 +364,28 @@ def _export_one(session_id: str, user: User | None,
 
 
 
-async def rename(session_id: str, title: str, user: User | None, guest_key: str | None) -> dict[str, str]:
-    return await run_in_threadpool(_rename, session_id, title, user, guest_key)
+async def rename(session_id: str, title: str, user: User) -> dict[str, str]:
+    return await run_in_threadpool(_rename, session_id, title, user)
 
 
 
-def _rename(session_id: str, title: str, user: User | None, guest_key: str | None) -> dict[str, str]:
+def _rename(session_id: str, title: str, user: User) -> dict[str, str]:
     with db.transaction():
-        _chat()._authorize(session_id, user, guest_key)
+        _chat()._authorize(session_id, user)
         chat_repository.rename_session(session_id, title)
     return {"session_id": session_id, "title": title}
 
 
 
-async def remove(session_id: str, user: User | None, guest_key: str | None) -> dict[str, Any]:
+async def remove(session_id: str, user: User) -> dict[str, Any]:
     """删除一次问询记录及其资料、提醒。"""
-    return await run_in_threadpool(_remove, session_id, user, guest_key)
+    return await run_in_threadpool(_remove, session_id, user)
 
 
 
-def _remove(session_id: str, user: User | None, guest_key: str | None) -> dict[str, Any]:
+def _remove(session_id: str, user: User) -> dict[str, Any]:
     with db.transaction():
-        session = _chat()._authorize(session_id, user, guest_key)
+        session = _chat()._authorize(session_id, user)
         chat_repository.delete_session(session_id)
         if user and session.get("conversation_id"):
             delete(user["id"], session["conversation_id"])

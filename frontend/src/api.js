@@ -1,17 +1,8 @@
-// 统一封装后端接口：带 token、带匿名会话 key、错误可读化。
-//
-// 患者端只有两个凭据来源：
-//   - 登录 token（存 localStorage，用于历史与导出）；
-//   - 匿名会话 key（存 localStorage，用于急症入口创建的记录）。
-// 两者都不存在时仍然可以问询：急症指引与首次问诊不需要账号。
-
 const envBase = import.meta.env.VITE_API_BASE_URL
 export const API_BASE_URL =
   envBase === undefined || envBase === '' ? '' : envBase.replace(/\/$/, '')
 
 const TOKEN_KEY = 'ocupanel.token'
-const GUEST_KEY = 'ocupanel.guestKey'
-const GUEST_SESSION_KEY = 'ocupanel.guestSession'
 const inMemory = new Map()
 
 export class AuthError extends Error {}
@@ -53,39 +44,21 @@ export function subscribeToToken(listener) {
     window.removeEventListener('storage', onStorage)
   }
 }
-export const getGuestKey = () => readLocal(GUEST_KEY)
-export const saveGuestKey = (key) => writeLocal(GUEST_KEY, key)
-export const getGuestSession = () => readLocal(GUEST_SESSION_KEY)
-export const saveGuestSession = (id) => writeLocal(GUEST_SESSION_KEY, id)
 
 export function newMessageId() {
   const bytes = crypto.getRandomValues(new Uint8Array(16))
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
-/** 生成本机匿名 key。它不是账号，只用来认领这台设备创建的问询记录。 */
-export function ensureGuestKey() {
-  const existing = getGuestKey()
-  if (existing) return existing
-  const key = newMessageId()
-  saveGuestKey(key)
-  return key
-}
-
 function headers(extra = {}, token) {
   const next = { ...extra }
-  if (token) {
-    next.Authorization = `Bearer ${token}`
-  } else {
-    const guest = getGuestKey()
-    if (guest) next['X-Patient-Key'] = guest
-  }
+  if (token) next.Authorization = `Bearer ${token}`
   return next
 }
 
-async function callApi({ url, init = {}, read = (res) => res.json(), authenticated = true, asGuest = false }) {
+async function callApi({ url, init = {}, read = (res) => res.json(), authenticated = true }) {
   let res
-  const token = asGuest ? '' : getToken()
+  const token = getToken()
   try {
     res = await fetch(url, { ...init, headers: authenticated ? headers(init.headers, token) : init.headers })
   } catch (err) {
@@ -227,19 +200,7 @@ export const deleteVisitSheet = (id, revision) =>
 // ---------------------------------------------------------------------------
 // 患者问询
 // ---------------------------------------------------------------------------
-export const fetchSafetyGuide = () => callApi({ url: `${API_BASE_URL}/api/patient/safety` })
-
 export const fetchRules = () => callApi({ url: `${API_BASE_URL}/api/patient/rules` })
-
-export const startIntake = ({ text = '', answers = {}, flags = [], material_text = '' }) =>
-  callApi({
-    url: `${API_BASE_URL}/api/patient/intake`,
-    init: {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, answers, flags, material_text, guest_key: getGuestKey() || null }),
-    },
-  })
 
 const sessionUrl = (id, suffix = '') =>
   `${API_BASE_URL}/api/patient/sessions/${encodeURIComponent(id)}${suffix}`
@@ -250,19 +211,18 @@ export const createSession = (title = '新的眼部问询') => callApi({
   url: `${API_BASE_URL}/api/patient/sessions`,
   init: {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ title, guest_key: ensureGuestKey() }),
+    body: JSON.stringify({ title }),
   },
 })
 
-export function uploadChatFiles(id, files, asGuest) {
+export function uploadChatFiles(id, files) {
   const body = new FormData()
   for (const file of files) body.append('files', file)
-  return callApi({ url: sessionUrl(id, '/attachments'), asGuest, init: { method: 'POST', body } })
+  return callApi({ url: sessionUrl(id, '/attachments'), init: { method: 'POST', body } })
 }
 
-export const sendMessage = (id, payload, onProgress, { asGuest = false } = {}) => callApi({
+export const sendMessage = (id, payload, onProgress) => callApi({
   url: sessionUrl(id, '/messages'),
-  asGuest,
   init: {
     method: 'POST', headers: { 'Content-Type': 'application/json', Accept: STREAM_TYPE },
     body: JSON.stringify(payload),
@@ -292,20 +252,9 @@ export const reassessSession = (id, { text = '', answers = {} }) =>
     },
   })
 
-export const sendMaterial = (id, payload) =>
-  callApi({
-    url: sessionUrl(id, '/materials'),
-    init: {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    },
-  })
-
-export const saveReminder = (id, payload, { asGuest = false } = {}) =>
+export const saveReminder = (id, payload) =>
   callApi({
     url: sessionUrl(id, '/reminders'),
-    asGuest,
     init: {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -313,23 +262,21 @@ export const saveReminder = (id, payload, { asGuest = false } = {}) =>
     },
   })
 
-export const saveSummary = (id, adviceMessageId, onProgress, { asGuest = false } = {}) => callApi({
+export const saveSummary = (id, adviceMessageId, onProgress) => callApi({
   url: sessionUrl(id, adviceMessageId
     ? `/summary?${new URLSearchParams({ advice_message_id: adviceMessageId })}`
     : '/summary'),
-  asGuest,
   init: { method: 'POST', headers: { Accept: STREAM_TYPE } },
   read: (response) => readStream(response, onProgress),
 })
 
-export const fetchPersonalRecords = ({ asGuest = false } = {}) => callApi({
+export const fetchPersonalRecords = () => callApi({
   url: `${API_BASE_URL}/api/patient/personal`,
-  asGuest,
   init: { cache: 'no-store' },
 })
 
-export const deleteSession = (id, { asGuest = false } = {}) =>
-  callApi({ url: sessionUrl(id), asGuest, init: { method: 'DELETE' } })
+export const deleteSession = (id) =>
+  callApi({ url: sessionUrl(id), init: { method: 'DELETE' } })
 
 export const renameSession = (id, title) => callApi({
   url: sessionUrl(id),
@@ -504,36 +451,21 @@ async function readErrorDetail(res) {
   return raw
 }
 
-/** 公开读取：不带令牌也不带匿名密钥，失效令牌不会影响结果。 */
-async function publicCall(path, init = {}) {
-  let res
-  try {
-    res = await fetch(`${API_BASE_URL}${path}`, {
-      ...init, cache: 'no-store', headers: { ...(init.headers || {}) },
-    })
-  } catch {
-    throw new Error('无法连接服务。请检查网络后重试。')
-  }
-  if (!res.ok) {
-    const detail = await readErrorDetail(res)
-    const error = new Error(detail || `请求失败（${res.status}）`)
-    error.status = res.status
-    throw error
-  }
-  return res.json()
-}
+const businessRequest = (path, init = {}) => callApi({
+  url: path.startsWith('/api/') ? `${API_BASE_URL}${path}` : path,
+  init: { cache: 'no-store', ...init },
+})
 
-// 就医导航：四个端点全部匿名。
-export const fetchCareNavCities = () => publicCall('/api/care-nav/cities')
+export const fetchCareNavCities = () => businessRequest('/api/care-nav/cities')
 export function searchCareNavCampuses({ city, q = '', limit = 20, offset = 0 } = {}) {
   const query = new URLSearchParams({ city, limit: String(limit), offset: String(offset) })
   if (q) query.set('q', q)
-  return publicCall(`/api/care-nav/campuses?${query}`)
+  return businessRequest(`/api/care-nav/campuses?${query}`)
 }
 export const fetchCareNavCampus = (campusId) =>
-  publicCall(`/api/care-nav/campuses/${encodeURIComponent(campusId)}`)
+  businessRequest(`/api/care-nav/campuses/${encodeURIComponent(campusId)}`)
 export const submitCareNavCorrection = ({ campusId, fieldKey, suggestedText, sourceUrl = null }) =>
-  publicCall('/api/care-nav/corrections', {
+  businessRequest('/api/care-nav/corrections', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -542,7 +474,7 @@ export const submitCareNavCorrection = ({ campusId, fieldKey, suggestedText, sou
     }),
   })
 
-// 门诊宣教：机构侧 Bearer 走 callApi；扫码侧公开读取走 publicCall。
+// 门诊宣教读取与管理都使用登录凭据。
 const clinicGuideUrl = (path) => `${API_BASE_URL}/api/clinic-guide${path}`
 const clinicGuideWrite = (path, method, payload) => callApi({
   url: clinicGuideUrl(path),
@@ -564,20 +496,16 @@ export function fetchClinicGuideVersions(guideId, { limit = 20, offset = 0 } = {
   return callApi({ url: clinicGuideUrl(`/guides/${encodeURIComponent(guideId)}/versions?${query}`) })
 }
 export const fetchPublicClinicGuide = (guideCode) =>
-  publicCall(clinicGuideUrl(`/public/${encodeURIComponent(guideCode)}`))
+  businessRequest(clinicGuideUrl(`/public/${encodeURIComponent(guideCode)}`))
 export const fetchStoreStats = (storeId) =>
   callApi({ url: clinicGuideUrl(`/stores/${encodeURIComponent(storeId)}/stats`) })
 
-// 文件附件：一次请求只发送一种凭据；Bearer 失效时清令牌并按匿名口径重试。
 function filesHeaders() {
-  const token = getToken()
-  return token
-    ? { Authorization: `Bearer ${token}` }
-    : { 'X-Patient-Key': ensureGuestKey() }
+  return headers({}, getToken())
 }
 
-async function filesCall(path, init = {}, retryAnonymous = true) {
-  const hadToken = Boolean(getToken())
+async function filesCall(path, init = {}) {
+  const token = getToken()
   let res
   try {
     res = await fetch(`${API_BASE_URL}/api/files${path}`, {
@@ -589,10 +517,7 @@ async function filesCall(path, init = {}, retryAnonymous = true) {
   }
   if (!res.ok) {
     const detail = await readErrorDetail(res)
-    if (res.status === 401 && hadToken && retryAnonymous) {
-      setToken('')
-      return filesCall(path, init, false)
-    }
+    if (res.status === 401 && getToken() === token) setToken('')
     const error = new Error(detail || `请求失败（${res.status}）`)
     error.status = res.status
     throw error
@@ -619,8 +544,8 @@ export const deleteAttachment = (attachmentId) =>
 
 /** 上传进度走 XHR（fetch 没有上传进度事件）；凭据口径与 filesCall 一致。 */
 export function uploadAttachment(sessionId, file, onProgress) {
-  const send = (retryAnonymous) => new Promise((resolve, reject) => {
-    const hadToken = Boolean(getToken())
+  return new Promise((resolve, reject) => {
+    const token = getToken()
     const form = new FormData()
     form.append('session_id', sessionId)
     form.append('file', file)
@@ -642,11 +567,7 @@ export function uploadAttachment(sessionId, file, onProgress) {
         }
         return
       }
-      if (xhr.status === 401 && hadToken && retryAnonymous) {
-        setToken('')
-        send(false).then(resolve, reject)
-        return
-      }
+      if (xhr.status === 401 && getToken() === token) setToken('')
       let detail = ''
       try {
         const body = JSON.parse(xhr.responseText)
@@ -663,5 +584,4 @@ export function uploadAttachment(sessionId, file, onProgress) {
     xhr.addEventListener('error', () => reject(new Error('无法连接服务。请检查网络后重试。')))
     xhr.send(form)
   })
-  return send(true)
 }

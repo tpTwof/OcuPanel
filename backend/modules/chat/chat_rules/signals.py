@@ -20,7 +20,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
-from modules.chat.utils.signal_terms import (
+from modules.chat.chat_rules.signal_terms import (
     SYMPTOM_TERMS,
     SEVERE_PAIN_TERMS,
     DENIAL_TERMS,

@@ -35,14 +35,10 @@ def temp_database() -> Iterator[Path]:
 
 @contextmanager
 def offline_services() -> Iterator[None]:
-    """关掉检索与平台模型，确保测试不触网。
-
-    关掉它们正好也覆盖"没有模型、没有检索"的降级路径。
-    """
+    """禁用真实外部服务。需要聊天的用例在模型边界注入替身。"""
     with ExitStack() as stack:
         stack.enter_context(patch.object(config, "RAG_ENABLED", False))
         stack.enter_context(patch.object(config, "PLATFORM_LLM_API_KEY", None))
-        stack.enter_context(patch.object(config, "PATIENT_NARRATIVE_ENABLED", True))
         stack.enter_context(patch.object(config, "PATIENT_MAX_QUESTIONS", 3))
         yield
 

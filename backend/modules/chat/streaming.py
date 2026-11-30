@@ -53,26 +53,16 @@ async def message_events(
             task.cancel()
         await asyncio.gather(task, return_exceptions=True)
     reply = result["assistant_message"]
-    card = result["card"]
-    immediate = card["level"] in {"emergency", "urgent"}
     text = reply["text"]
     if text:
-        yield _event("delta", text=text, immediate=immediate)
-    if reply["meta"].get("card_delivery") == "final":
-        opening = ("level", "level_label", "headline", "version")
-        actions = ("timeframe", "destination")
-        groups = (opening + actions + ("self_actions",),) if immediate else (opening, actions, ("self_actions",))
-        yield_groups = (*groups, ("escalation",),
-                        ("narrative", "basis", "sources", "missing", "degraded", "timeframe_source", "rules"))
-        for line in _sections("advice", card, yield_groups, immediate=immediate):
-            yield line
+        yield _event("delta", text=text)
     yield _event("done", data=result)
 
 
 async def summary_events(result: dict[str, Any]) -> AsyncIterator[str]:
     yield _event("start")
     for line in _sections("summary", result["summary"], (
-        ("generated_at", "complaint", "onset", "laterality"), ("card",), ("reminders",),
+        ("generated_at", "complaint", "onset", "laterality"), ("advice", "advice_text", "card"), ("reminders",),
         ("materials",), ("material_checks", "material_comparisons"), ("disclosure", "limits"),
     )):
         yield line

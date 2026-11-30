@@ -96,7 +96,7 @@ class ClinicGuideTests(TestCase):
         changed = self.patch(guide_id, 3, "未发布的新答案")
         self.assertEqual(changed.status_code, 200)
         self.assertEqual(changed.json()["items"][0]["answer"], "草稿答案")
-        public = self.client.get(f"{PREFIX}/public/{self.code_of(guide_id)}")
+        public = self.client.get(f"{PREFIX}/public/{self.code_of(guide_id)}", headers=self.headers)
         self.assertEqual(public.status_code, 200)
         self.assertEqual(public.json()["items"][0]["answer"], "草稿答案")
         self.assertEqual(public.json()["print_items"][0]["text"], "草稿答案")
@@ -116,7 +116,7 @@ class ClinicGuideTests(TestCase):
         self.assertEqual(withdrawn.json()["withdrawn_version"], 2)
         self.assertEqual(withdrawn.json()["active_version"], 1)
         self.assertEqual(withdrawn.json()["restored_version"], 1)
-        public = self.client.get(f"{PREFIX}/public/{self.code_of(guide_id)}").json()
+        public = self.client.get(f"{PREFIX}/public/{self.code_of(guide_id)}", headers=self.headers).json()
         self.assertEqual(public["version"], 1)
         self.assertEqual(public["items"][0]["answer"], "第一版答案")
         versions = self.client.get(f"{PREFIX}/guides/{guide_id}/versions", headers=self.headers).json()
@@ -137,7 +137,7 @@ class ClinicGuideTests(TestCase):
                                   json={"reason": "合作暂停", "restore_latest_valid": False})
         self.assertEqual(paused.json()["status"], "paused")
         self.assertIsNone(paused.json()["active_version"])
-        public = self.client.get(f"{PREFIX}/public/{self.code_of(paused_id)}").json()
+        public = self.client.get(f"{PREFIX}/public/{self.code_of(paused_id)}", headers=self.headers).json()
         self.assertEqual(public["status"], "paused")
         self.assertEqual(public["items"], [])
         self.assertEqual(public["contact"]["phone"], "0571-8899 0001")
@@ -146,21 +146,23 @@ class ClinicGuideTests(TestCase):
                              json={"reason": "没有可撤回版本"}).status_code, 409
         )
 
-    def test_public_is_anonymous_even_with_invalid_token(self):
+    def test_published_guide_requires_login(self):
         guide_id = self.create().json()["guide_id"]
         self.patch(guide_id, 1, "公开答案")
         self.publish(guide_id, 2)
         code = self.code_of(guide_id)
         response = self.client.get(f"{PREFIX}/public/{code}", headers={"Authorization": "Bearer invalid"})
+        self.assertEqual(response.status_code, 401)
+        response = self.client.get(f"{PREFIX}/public/{code}", headers=self.other)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["status"], "published")
-        self.assertEqual(self.client.get(f"{PREFIX}/public/nope").json(), {"detail": "指南未找到"})
+        self.assertEqual(self.client.get(f"{PREFIX}/public/nope", headers=self.headers).json(), {"detail": "指南未找到"})
 
     def test_stats_have_only_four_tuple_and_no_private_fields(self):
         guide_id = self.create().json()["guide_id"]
         self.patch(guide_id, 1, "统计用答案")
         self.publish(guide_id, 2)
-        self.client.get(f"{PREFIX}/public/{self.code_of(guide_id)}")
+        self.client.get(f"{PREFIX}/public/{self.code_of(guide_id)}", headers=self.headers)
         service.record_event("store-a", 1, "print")
         stats = self.client.get(f"{PREFIX}/stores/store-a/stats", headers=self.headers).json()
         results = {(item["version"], item["result"]) for item in stats["items"]}

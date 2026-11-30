@@ -307,7 +307,7 @@ class ChildVisionTests(unittest.TestCase):
             self.assertEqual(printed.status_code, 200, printed.text)
             self.assertEqual(printed.json()["child_nickname"], "小满")
             self.assertEqual(
-                self.client.get(f"{ROOT}/availability").json()["collection_enabled"], False,
+                self.client.get(f"{ROOT}/availability", headers=self.first).json()["collection_enabled"], False,
             )
 
     def test_reminders_report_overdue_for_active_plans(self) -> None:
@@ -324,8 +324,8 @@ class ChildVisionTests(unittest.TestCase):
         other = self.client.get(f"{ROOT}/reminders", headers=self.second).json()
         self.assertEqual(other["items"], [])
 
-    def test_rules_endpoint_is_public_and_marks_pending(self) -> None:
-        body = self.client.get(f"{ROOT}/rules").json()
+    def test_rules_endpoint_marks_pending(self) -> None:
+        body = self.client.get(f"{ROOT}/rules", headers=self.first).json()
         self.assertEqual(body["rule_version"], plan_rules.PLAN_RULE_VERSION)
         self.assertTrue(body["emergency_signals"])
         template = next(item for item in body["templates"] if item["key"] == TEMPLATE)
@@ -334,8 +334,8 @@ class ChildVisionTests(unittest.TestCase):
 
     def test_startup_registers_plan_tables(self) -> None:
         with TestClient(main.app) as client:
-            self.assertEqual(client.get(f"{ROOT}/availability").status_code, 200)
-            self.assertEqual(client.get(f"{ROOT}/rules").json()["rule_version"], plan_rules.PLAN_RULE_VERSION)
+            self.assertEqual(client.get(f"{ROOT}/availability", headers=self.first).status_code, 200)
+            self.assertEqual(client.get(f"{ROOT}/rules", headers=self.first).json()["rule_version"], plan_rules.PLAN_RULE_VERSION)
 
     def test_parse_advice_date_ignores_vague_wording(self) -> None:
         anchor = date(2026, 11, 20)

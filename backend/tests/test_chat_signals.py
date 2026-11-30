@@ -10,7 +10,7 @@ import unittest
 
 import support  # noqa: F401 - 把 backend 加进 sys.path
 
-from modules.chat.utils import signals
+from modules.chat.chat_rules import signals
 
 
 def read(text: str, answers: dict[str, str] | None = None,

@@ -65,7 +65,7 @@ function SummaryRecord({ item }) {
   )
 }
 
-export default function PersonalView({ initialSection = 'reminders', isGuest, onBack }) {
+export default function PersonalView({ initialSection = 'reminders', onBack }) {
   const [section, setSection] = useState(initialSection)
   const [records, setRecords] = useState(null)
   const [error, setError] = useState(false)
@@ -73,11 +73,11 @@ export default function PersonalView({ initialSection = 'reminders', isGuest, on
 
   useEffect(() => {
     let active = true
-    fetchPersonalRecords({ asGuest: isGuest })
+    fetchPersonalRecords()
       .then((data) => { if (active) setRecords(data) })
       .catch(() => { if (active) setError(true) })
     return () => { active = false }
-  }, [attempt, isGuest])
+  }, [attempt])
 
   const items = records?.[section] || []
   const Record = section === 'summaries' ? SummaryRecord : ReminderRecord
@@ -91,7 +91,6 @@ export default function PersonalView({ initialSection = 'reminders', isGuest, on
         </div>
         <button type="button" className="button" onClick={onBack}>返回聊天</button>
       </header>
-      {isGuest ? <p className="personal-scope">匿名内容凭本机浏览器的密钥找回。</p> : null}
 
       <div className="personal-tabs" role="group" aria-label="个人记录分类">
         {Object.entries(SECTION).map(([key, item]) => (

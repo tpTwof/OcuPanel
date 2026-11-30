@@ -1,6 +1,6 @@
 # OcuPanel 项目接口
 
-示例使用 Git Bash 和本地服务 http://127.0.0.1:8000。调用时将 TOKEN 和示例 ID 替换为实际值。登录请求使用 Authorization: Bearer <token>，匿名会话通过 X-Patient-Key 请求头认领。成功响应中的较大对象仅展示部分字段。当前业务错误使用 HTTP 状态码和 detail 字段，422 的 detail 为校验错误数组。运行服务后可访问 /docs 查看已注册接口。
+示例使用 Git Bash 和本地服务 http://127.0.0.1:8000。调用时将 TOKEN 和示例 ID 替换为实际值。业务请求使用 Authorization: Bearer <token>。成功响应中的较大对象仅展示部分字段。当前业务错误使用 HTTP 状态码和 detail 字段，422 的 detail 为校验错误数组。运行服务后可访问 /docs 查看已注册接口。
 
 **全站鉴权总则**：账号是可选能力，不是门槛——任何页面都不设登录门槛，不登录也能问诊、看急症指引、填写并本机保存就诊准备单、用成长册的虚构样例；登录只用于跨设备查看与长期保存。**401 与 404 分工**：401 是「我不知道你是谁」，只用于缺凭据或凭据失效的动作级判断，提示用户去登录；404 是「这个东西对你不存在」，用于对象级归属校验，把「不是你的」与「根本没有」合并成同一句文案，避免用状态码差异枚举他人资料。患者对话与急症走可选登录（`optional_user`），**登录失效也不会中断急症路径**。登录页是全站唯一的前端路由 `/login`（不是后端接口），成功后按 `?next=` 回到来源页，`next` 只接受站内白名单路径。完整矩阵见[账号与登录接口](业务拓展/账号与登录接口.md)。
 
@@ -8,7 +8,7 @@
 
 ## 儿童视力成长册
 
-以下路径以 `/api/eye-records` 开头。除 `/availability` 外，一律使用监护人账号。直接访问不存在或不归属当前账号的对象返回 404，匿名密钥没有访问权限。未登录时 `GET /children` 与 `POST /children` 返回 401「未登录」，其余对象级端点返回 404「成长册不存在」；两者为何不同见[账号与登录接口](业务拓展/账号与登录接口.md)的「4. 鉴权矩阵」。
+以下路径以 `/api/eye-records` 开头。接口均使用监护人账号，未登录返回 401。已登录账号访问不存在或不归属当前账号的对象返回 404。
 
 | 方法与路径 | 请求与响应 |
 | --- | --- |
@@ -52,900 +52,60 @@
 
 ## 2. 患者接口（已实现）
 
-### 2.1 获取急症指引
+业务请求均带 `Authorization: Bearer TOKEN`。未登录、无效或过期的凭据返回 401。有效账号访问不属于自己的记录返回 404。生成接口需要可用的在线模型。
 
-获取首页急症清单和行动说明，匿名用户也可访问。
-
-| 请求方式 | 请求路径 | 是否需要登录或凭据 | 成功状态 |
-| --- | --- | --- | --- |
-| GET | `/api/patient/safety` | 否 | 200 |
-
-**请求字段**
-
-无路径参数和请求体。
-
-**请求示例**
-
-```bash
-curl -X GET http://127.0.0.1:8000/api/patient/safety
-```
-
-**响应字段**
-
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| guide | array | 静态急症清单 |
-| rules_version | string | 规则集版本 |
-| limits | array | 使用范围说明 |
-| disclosure | string | AI 身份与用途说明 |
-| escalation_note | string | 升级指引 |
-
-**响应示例**
-
-```json
-{
-  "guide": [
-    {
-      "flag": "curtain"
-    }
-  ],
-  "rules_version": "2026-11-27",
-  "limits": [],
-  "disclosure": "AI 生成",
-  "escalation_note": "就医指引"
-}
-```
-
-**错误响应**
-
-公开只读接口，无专属业务错误。
-
-### 2.2 读取规则清单
-
-查看已发布的分级规则、适用条件与版本。
-
-| 请求方式 | 请求路径 | 是否需要登录或凭据 | 成功状态 |
-| --- | --- | --- | --- |
-| GET | `/api/patient/rules` | 否 | 200 |
-
-**请求字段**
-
-无路径参数和请求体。
-
-**请求示例**
-
-```bash
-curl -X GET http://127.0.0.1:8000/api/patient/rules
-```
-
-**响应字段**
-
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| version | string | 发布版本 |
-| rules | array | 已发布规则与适用条件 |
-
-**响应示例**
-
-```json
-{
-  "version": "2026-11-27",
-  "rules": [
-    {
-      "rule_id": "ocu-em-001"
-    }
-  ]
-}
-```
-
-**错误响应**
-
-公开只读接口，无专属业务错误。
-
-### 2.3 开始问询
-
-就一个眼部问题建立会话并返回初次评估。症状文字、追问答案、急症选项和诊单文字至少提供一项。匿名首次请求可省略 guest_key，之后用返回的密钥访问本次记录。
-
-| 请求方式 | 请求路径 | 是否需要登录或凭据 | 成功状态 |
-| --- | --- | --- | --- |
-| POST | `/api/patient/intake` | 否 | 200 |
-
-**请求字段**
-
-| 字段 | 位置 | 类型 | 必填 | 说明 |
-| --- | --- | --- | --- | --- |
-| text | body | string | 条件 | 本轮症状、回答或问题，最多 4000 字符，超长返回 422 |
-| answers | body | object | 条件 | 以问题 key 为键，值为 yes、no 或 unknown |
-| flags | body | string[] | 条件 | 急症选项，取 /safety 清单中的 flag |
-| material_text | body | string | 条件 | 检查单原文。现有 intake 最多保留 4000 字符 |
-| guest_key | body | string | 否 | 匿名认领密钥，当前 intake 最长 128 字符 |
-
-**请求示例**
-
-```bash
-curl -X POST http://127.0.0.1:8000/api/patient/intake \
-  -H "Content-Type: application/json" \
-  -d '{"text":"左眼今天开始痛"}'
-```
-
-**响应字段**
-
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| session | object | 当前患者会话，session_id 标识窗口 |
-| decision | object | 本轮规则判断与依据 |
-| card | object | 本轮行动卡，拟建消息接口允许为空 |
-| questions | array | 待回答的问题 |
-| facts | array | 带来源的事实 |
-| degraded | boolean | 解释是否降级 |
-| disclosure | string | AI 身份与用途说明 |
-| guest_key | string / null | 匿名认领密钥，登录时为 null |
-
-**响应示例**
-
-```json
-{
-  "session": {
-    "session_id": "s1"
-  },
-  "decision": {
-    "level": "undetermined"
-  },
-  "card": {
-    "version": 1,
-    "level": "undetermined"
-  },
-  "questions": [],
-  "facts": [],
-  "degraded": false,
-  "disclosure": "AI 生成",
-  "guest_key": "示例匿名密钥"
-}
-```
-
-**错误响应**
-
-| HTTP 状态码 | 触发条件 |
+| 方法和路径 | 说明 |
 | --- | --- |
-| 400 | 未提供有效输入 |
-| 422 | 请求字段校验失败 |
-
-```json
-{"detail":"请先描述症状，或选择急症选项"}
-```
-
-### 2.4 问询历史
-
-列出当前账号的患者问询，或当前匿名密钥可访问的患者问询。
-
-聊天列表使用 `items[].session_id` 定位当前问询，使用 `items[].title` 显示标题。列表内删除和重命名见[聊天列表操作](#5-聊天列表操作已实现)。置顶、归档和设置中的归档入口见[置顶与归档](#6-问询置顶与归档)。搜索、分页与取消回复见[聊天历史与回复控制](#7-聊天历史与回复控制)。
-
-| 请求方式 | 请求路径 | 是否需要登录或凭据 | 成功状态 |
-| --- | --- | --- | --- |
-| GET | `/api/patient/sessions` | Bearer 或 X-Patient-Key | 200 |
-
-**请求字段**
-
-无路径参数和请求体。
-
-**请求示例**
-
-```bash
-curl -X GET http://127.0.0.1:8000/api/patient/sessions \
-  -H "Authorization: Bearer TOKEN"
-```
-
-**响应字段**
-
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| items | array | 当前记录列表 |
-| rules_version | string | 规则集版本 |
-
-**响应示例**
-
-```json
-{
-  "items": [],
-  "rules_version": "2026-11-27"
-}
-```
-
-**错误响应**
-
-| HTTP 状态码 | 触发条件 |
-| --- | --- |
-| 401 | 登录令牌缺失或失效 |
-
-```json
-{"detail":"未登录"}
-```
+| `GET /api/patient/safety` | 读取急症选项及平台说明 |
+| `GET /api/patient/rules` | 读取 `version` 与已发布规则 |
+| `POST /api/patient/intake` | 接受 `text`、`answers` 或 `flags`，创建会话后由在线 Agent 生成建议 |
+| `GET /api/patient/sessions` | 查询当前账号问询历史 |
+| `GET /api/patient/sessions/{id}` | 恢复会话、消息、附件和已有评估 |
+| `POST /api/patient/sessions/{id}/answers` | 提交答案，由在线 Agent 生成建议 |
+| `POST /api/patient/sessions/{id}/reassess` | 补充文字或答案，由在线 Agent 重新评估 |
+| `POST /api/patient/sessions/{id}/reminders` | 保存提醒，接收 `due_text`、`note`、`source_kind`、`source_text` |
+| `POST /api/patient/sessions/{id}/summary?advice_message_id=...` | 保存该消息的建议摘要，同一消息重复请求复用快照。兼容 GET |
+| `GET /api/patient/personal` | 读取当前账号保存的提醒和摘要 |
+| `DELETE /api/patient/sessions/{id}` | 删除会话、消息、附件和关联记录 |
+| `GET /api/patient/export` | 导出账号的会话记录 |
 
 ### 2.5 查看问询详情
 
-恢复指定会话的事实、历史卡片、诊单与提醒。
-
-| 请求方式 | 请求路径 | 是否需要登录或凭据 | 成功状态 |
-| --- | --- | --- | --- |
-| GET | `/api/patient/sessions/{session_id}` | 所属账号 Bearer 或匿名 X-Patient-Key | 200 |
-
-**请求字段**
-
-| 字段 | 位置 | 类型 | 必填 | 说明 |
-| --- | --- | --- | --- | --- |
-| session_id | path | string | 是 | 本次问询 ID |
-
-**请求示例**
-
-```bash
-curl -X GET http://127.0.0.1:8000/api/patient/sessions/s1 \
-  -H "Authorization: Bearer TOKEN"
-```
-
-**响应字段**
-
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| session | object | 当前患者会话，session_id 标识窗口 |
-| facts | array | 带来源的事实 |
-| cards | array | 历史卡片版本 |
-| latest_card | object / null | 最新卡片，可为空 |
-| materials | array | 本会话资料 |
-| reminders | array | 本会话提醒 |
-| summary | object / null | 就医摘要快照 |
-| transcript | array | 当前可读取的对话记录 |
-| disclosure | string | AI 身份与用途说明 |
-| limits | array | 使用范围说明 |
-
-**响应示例**
-
-```json
-{
-  "session": {
-    "session_id": "s1"
-  },
-  "facts": [],
-  "cards": [],
-  "latest_card": null,
-  "materials": [],
-  "reminders": [],
-  "summary": null,
-  "transcript": [],
-  "disclosure": "AI 生成",
-  "limits": []
-}
-```
-
-**错误响应**
-
-| HTTP 状态码 | 触发条件 |
-| --- | --- |
-| 404 | 记录不存在或归属不符 |
-
-```json
-{"detail":"记录不存在"}
-```
-
-### 2.6 回答追问
-
-提交患者对追问的回答并更新评估。补充文字和结构化回答至少填写一项。
-
-| 请求方式 | 请求路径 | 是否需要登录或凭据 | 成功状态 |
-| --- | --- | --- | --- |
-| POST | `/api/patient/sessions/{session_id}/answers` | 所属账号 Bearer 或匿名 X-Patient-Key | 200 |
-
-**请求字段**
-
-| 字段 | 位置 | 类型 | 必填 | 说明 |
-| --- | --- | --- | --- | --- |
-| session_id | path | string | 是 | 本次问询 ID |
-| text | body | string | 条件 | 本轮症状、回答或问题。现有接口去除首尾空白并截取前 4000 字 |
-| answers | body | object | 条件 | 以问题 key 为键，值为 yes、no 或 unknown |
-
-**请求示例**
-
-```bash
-curl -X POST http://127.0.0.1:8000/api/patient/sessions/s1/answers \
-  -H "Authorization: Bearer TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"answers":{"vision_loss":"unknown"}}'
-```
-
-**响应字段**
-
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| session | object | 当前患者会话，session_id 标识窗口 |
-| decision | object | 本轮规则判断与依据 |
-| card | object | 本轮行动卡，拟建消息接口允许为空 |
-| questions | array | 待回答的问题 |
-| facts | array | 带来源的事实 |
-| degraded | boolean | 解释是否降级 |
-| disclosure | string | AI 身份与用途说明 |
-
-**响应示例**
-
-```json
-{
-  "session": {
-    "session_id": "s1"
-  },
-  "decision": {
-    "level": "undetermined"
-  },
-  "card": {
-    "version": 1,
-    "level": "undetermined"
-  },
-  "questions": [],
-  "facts": [],
-  "degraded": false,
-  "disclosure": "AI 生成"
-}
-```
-
-**错误响应**
-
-| HTTP 状态码 | 触发条件 |
-| --- | --- |
-| 404 | 记录不存在或归属不符 |
-| 400 | 回答为空 |
-| 422 | 请求字段校验失败 |
-
-```json
-{"detail":"记录不存在"}
-```
-
-### 2.7 症状变化后复评
-
-在原会话中记录症状变化并生成新版行动卡。补充文字和结构化回答至少填写一项。
-
-| 请求方式 | 请求路径 | 是否需要登录或凭据 | 成功状态 |
-| --- | --- | --- | --- |
-| POST | `/api/patient/sessions/{session_id}/reassess` | 所属账号 Bearer 或匿名 X-Patient-Key | 200 |
-
-**请求字段**
-
-| 字段 | 位置 | 类型 | 必填 | 说明 |
-| --- | --- | --- | --- | --- |
-| session_id | path | string | 是 | 本次问询 ID |
-| text | body | string | 条件 | 本轮症状、回答或问题。现有接口去除首尾空白并截取前 4000 字 |
-| answers | body | object | 条件 | 以问题 key 为键，值为 yes、no 或 unknown |
-
-**请求示例**
-
-```bash
-curl -X POST http://127.0.0.1:8000/api/patient/sessions/s1/reassess \
-  -H "Authorization: Bearer TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"text":"今天症状有变化"}'
-```
-
-**响应字段**
-
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| session | object | 当前患者会话，session_id 标识窗口 |
-| decision | object | 本轮规则判断与依据 |
-| card | object | 本轮行动卡，拟建消息接口允许为空 |
-| questions | array | 待回答的问题 |
-| facts | array | 带来源的事实 |
-| degraded | boolean | 解释是否降级 |
-| disclosure | string | AI 身份与用途说明 |
-
-**响应示例**
-
-```json
-{
-  "session": {
-    "session_id": "s1"
-  },
-  "decision": {
-    "level": "undetermined"
-  },
-  "card": {
-    "version": 1,
-    "level": "undetermined"
-  },
-  "questions": [],
-  "facts": [],
-  "degraded": false,
-  "disclosure": "AI 生成"
-}
-```
-
-**错误响应**
-
-| HTTP 状态码 | 触发条件 |
-| --- | --- |
-| 404 | 记录不存在或归属不符 |
-| 400 | 补充内容为空 |
-| 422 | 请求字段校验失败 |
-
-```json
-{"detail":"记录不存在"}
-```
-
-### 2.8 粘贴诊单文字
-
-保存粘贴的诊单原文并逐行提取，返回可核对的信息与眼别冲突提示。
-
-| 请求方式 | 请求路径 | 是否需要登录或凭据 | 成功状态 |
-| --- | --- | --- | --- |
-| POST | `/api/patient/sessions/{session_id}/materials` | 所属账号 Bearer 或匿名 X-Patient-Key | 200 |
-
-**请求字段**
-
-| 字段 | 位置 | 类型 | 必填 | 说明 |
-| --- | --- | --- | --- | --- |
-| session_id | path | string | 是 | 本次问询 ID |
-| text | body | string | 是 | 粘贴的非空报告原文，最多保留 4000 字符 |
-| kind | body | string | 否 | 资料类别，默认 report_text |
-
-**请求示例**
-
-```bash
-curl -X POST http://127.0.0.1:8000/api/patient/sessions/s1/materials \
-  -H "Authorization: Bearer TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"text":"左眼 眼压 18 mmHg"}'
-```
-
-**响应字段**
-
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| session | object | 当前患者会话，session_id 标识窗口 |
-| decision | object | 本轮规则判断与依据 |
-| card | object | 本轮行动卡，拟建消息接口允许为空 |
-| questions | array | 待回答的问题 |
-| facts | array | 带来源的事实 |
-| degraded | boolean | 解释是否降级 |
-| disclosure | string | AI 身份与用途说明 |
-| material | object | 保存的资料 |
-| material_analysis | object | 原文提取及冲突结果 |
-
-**响应示例**
-
-```json
-{
-  "session": {
-    "session_id": "s1"
-  },
-  "decision": {
-    "level": "undetermined"
-  },
-  "card": {
-    "version": 1,
-    "level": "undetermined"
-  },
-  "questions": [],
-  "facts": [],
-  "degraded": false,
-  "disclosure": "AI 生成",
-  "material": {
-    "material_id": "d1"
-  },
-  "material_analysis": {
-    "conflict": false
-  }
-}
-```
-
-**错误响应**
-
-| HTTP 状态码 | 触发条件 |
-| --- | --- |
-| 404 | 记录不存在或归属不符 |
-| 422 | 请求字段校验失败 |
-
-```json
-{"detail":"记录不存在"}
-```
-
-### 2.9 记录已有计划
-
-记录患者明确输入的计划或原医嘱中的安排。
-
-| 请求方式 | 请求路径 | 是否需要登录或凭据 | 成功状态 |
-| --- | --- | --- | --- |
-| POST | `/api/patient/sessions/{session_id}/reminders` | 所属账号 Bearer 或匿名 X-Patient-Key | 200 |
-
-**请求字段**
-
-| 字段 | 位置 | 类型 | 必填 | 说明 |
-| --- | --- | --- | --- | --- |
-| session_id | path | string | 是 | 本次问询 ID |
-| due_text | body | string | 是 | 原计划时间，最多保留 200 字符 |
-| note | body | string | 否 | 备注，最多保留 1000 字符 |
-| source_kind | body | string | 否 | original_order（默认）或 patient_plan |
-| source_text | body | string | 条件 | 原医嘱模式可直接填写原文，最多保留 1000 字符 |
-| material_id | body | string | 条件 | 引用本窗口已有原医嘱时，和 `material_line` 一并提交 |
-| material_line | body | integer | 条件 | 引用的原文行号，从 1 开始 |
-
-**请求示例**
-
-```bash
-curl -X POST http://127.0.0.1:8000/api/patient/sessions/s1/reminders \
-  -H "Authorization: Bearer TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"due_text":"下周三","source_kind":"patient_plan"}'
-```
-
-**响应字段**
-
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| reminder | object | 保存的提醒 |
-| note | string | 计划记录说明 |
-
-**响应示例**
-
-```json
-{
-  "reminder": {
-    "due_text": "下周三"
-  },
-  "note": "平台已记录你设置的计划"
-}
-```
-
-**错误响应**
-
-| HTTP 状态码 | 触发条件 |
-| --- | --- |
-| 404 | 记录不存在或归属不符 |
-| 400 | 缺原医嘱原文 |
-| 409 | 涉及停换药、剂量调整，或手输原文、时间与引用行不符 |
-| 422 | 请求字段校验失败 |
-
-```json
-{"detail":"记录不存在"}
-```
-
-### 2.10 生成就医摘要
-
-根据本次会话生成就医摘要，同时保存可回看的快照。
-
-| 请求方式 | 请求路径 | 是否需要登录或凭据 | 成功状态 |
-| --- | --- | --- | --- |
-| POST | `/api/patient/sessions/{session_id}/summary` | 所属账号 Bearer 或匿名 X-Patient-Key | 200 |
-| GET | `/api/patient/sessions/{session_id}/summary`（兼容） | 所属账号 Bearer 或匿名 X-Patient-Key | 200 |
-
-**请求字段**
-
-| 字段 | 位置 | 类型 | 必填 | 说明 |
-| --- | --- | --- | --- | --- |
-| session_id | path | string | 是 | 本次问询 ID |
-| advice_message_id | query | string | 否 | 本会话中已交付建议的助手消息 ID。指定时保存对应快照，多次请求复用同一份摘要 |
-
-**请求示例**
-
-```bash
-curl -N -X POST 'http://127.0.0.1:8000/api/patient/sessions/s1/summary?advice_message_id=m2' \
-  -H "Authorization: Bearer TOKEN" \
-  -H "Accept: application/x-ndjson"
-```
-
-**响应字段**
-
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| summary | object | 就医摘要快照 |
-| summary_id | string | 摘要快照 ID |
-
-请求 `application/x-ndjson` 时，依次发送 `start`、多个带 `data` 的 `summary` 事件和带 `summary_id` 的 `done` 事件。会话或建议消息归属不符时返回 HTTP 404。
-
-**响应示例**
-
-```json
-{
-  "summary": {
-    "session_id": "s1",
-    "ai_generated": true
-  },
-  "summary_id": "sum1"
-}
-```
-
-**错误响应**
-
-| HTTP 状态码 | 触发条件 |
-| --- | --- |
-| 404 | 记录不存在或归属不符 |
-
-```json
-{"detail":"记录不存在"}
-```
+会话详情返回 `session`、`messages`、`attachments`、`reminders` 与已有评估、摘要。使用前端普通消息展示已保存的建议。
 
 ### 2.11 删除问询及资料
 
-删除指定问询及其消息、检查单资料、行动卡、提醒和已保存的就医摘要。操作不可恢复。聊天列表和当前对话的删除操作共用此接口。
-
-| 请求方式 | 请求路径 | 是否需要登录或凭据 | 成功状态 |
-| --- | --- | --- | --- |
-| DELETE | `/api/patient/sessions/{session_id}` | 所属账号 Bearer 或匿名 X-Patient-Key | 200 |
-
-**请求字段**
-
-| 字段 | 位置 | 类型 | 必填 | 说明 |
-| --- | --- | --- | --- | --- |
-| session_id | path | string | 是 | 本次问询 ID |
-
-**请求示例**
-
-```bash
-curl -X DELETE http://127.0.0.1:8000/api/patient/sessions/s1 \
-  -H "Authorization: Bearer TOKEN"
-```
-
-**响应字段**
-
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| ok | boolean | 操作是否成功 |
-
-**响应示例**
-
-```json
-{
-  "ok": true
-}
-```
-
-**错误响应**
-
-| HTTP 状态码 | 触发条件 |
-| --- | --- |
-| 404 | 记录不存在、已删除，或凭据缺失、无效、归属不符 |
-
-```json
-{"detail":"记录不存在"}
-```
-
-### 2.12 导出账号记录
-
-导出当前账号的患者问询记录。
-
-| 请求方式 | 请求路径 | 是否需要登录或凭据 | 成功状态 |
-| --- | --- | --- | --- |
-| GET | `/api/patient/export` | 是，Bearer | 200 |
-
-**请求字段**
-
-无路径参数和请求体。
-
-**请求示例**
-
-```bash
-curl -X GET http://127.0.0.1:8000/api/patient/export \
-  -H "Authorization: Bearer TOKEN"
-```
-
-**响应字段**
-
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| exported_at | string | 导出时间 |
-| ai_generated | boolean | AI 生成标记 |
-| sessions | array | 导出的问询记录 |
-| disclosure | string | AI 身份与用途说明 |
-
-**响应示例**
-
-```json
-{
-  "exported_at": "2026-11-28T10:00:00",
-  "ai_generated": true,
-  "sessions": [],
-  "disclosure": "AI 生成"
-}
-```
-
-**错误响应**
-
-| HTTP 状态码 | 触发条件 |
-| --- | --- |
-| 401 | 登录令牌缺失或失效 |
-
-```json
-{"detail":"未登录"}
-```
-
-### 2.13 读取个人记录
-
-`GET /api/patient/personal` 返回当前账号或匿名密钥已经保存的 `reminders` 和 `summaries`，按保存时间从新到旧排列。摘要对象含 `summary_id`、`payload` 与 `created_at`，只读取现有快照。请求需带 Bearer 或 `X-Patient-Key`，缺少凭据返回 401。
+删除需要所属账号权限。成功返回 `{"ok": true}`。
 
 ## 3. 连续对话接口（已实现）
 
 ### 3.1 创建空白会话
 
-为新的眼部问题建立独立会话。前端可在首次提交消息或附件时创建，保存返回的 session_id。
-
-| 请求方式 | 请求路径 | 是否需要登录或凭据 | 成功状态 |
-| --- | --- | --- | --- |
-| POST | `/api/patient/sessions` | 否 | 201 |
-
-**请求字段**
-
-| 字段 | 位置 | 类型 | 必填 | 说明 |
-| --- | --- | --- | --- | --- |
-| guest_key | body | string | 否 | 匿名认领密钥，16 至 128 字符；省略时由服务生成 |
-| title | body | string | 否 | 窗口标题，默认「新的眼部问询」，最多 60 字符 |
-
-**请求示例**
-
-```bash
-curl -X POST http://127.0.0.1:8000/api/patient/sessions \
-  -H "Content-Type: application/json" \
-  -d '{}'
-```
-
-**响应字段**
-
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| session | object | 当前患者会话，session_id 标识窗口 |
-| guest_key | string / null | 匿名认领密钥，登录时为 null |
-
-**响应示例**
-
-```json
-{
-  "session": {
-    "session_id": "s1"
-  },
-  "guest_key": "示例匿名密钥"
-}
-```
-
-**错误响应**
-
-| HTTP 状态码 | 触发条件 |
-| --- | --- |
-| 422 | 请求字段校验失败 |
-
-```json
-{"detail":[{"loc":["body"],"msg":"Field required","type":"missing"}]}
-```
+`POST /api/patient/sessions` 接收可选 `title`，返回 201、`session` 和 AI 说明。
 
 ### 3.2 提交对话消息
 
-在指定窗口提交症状、回答、行动卡追问、术语问题、诊单原文、抄录核对或眼压读数对照。至少一项有内容。重复提交同一 `client_message_id` 和内容时返回原结果，使用相同 ID 变更内容返回 409。追问和资料引用均须属于当前会话。
+`POST /api/patient/sessions/{id}/messages` 接收以下字段。
 
-| 请求方式 | 请求路径 | 是否需要登录或凭据 | 成功状态 |
-| --- | --- | --- | --- |
-| POST | `/api/patient/sessions/{session_id}/messages` | 所属账号 Bearer 或匿名 X-Patient-Key | 200 |
-
-**请求字段**
-
-| 字段 | 位置 | 类型 | 必填 | 说明 |
-| --- | --- | --- | --- | --- |
-| session_id | path | string | 是 | 本次问询 ID |
-| client_message_id | body | string | 是 | 本会话内唯一 ID，1–128 字符，允许字母、数字、下划线和连字符 |
-| text | body | string | 条件 | 本轮症状、回答或问题。去除首尾空白，最多 4000 字符，超长返回 422 |
-| answers | body | object | 条件 | 以问题 key 为键，值为 yes、no 或 unknown |
-| flags | body | string[] | 条件 | 从急症清单选择的确定性规则信号 |
-| finish_assessment | body | boolean | 条件 | `true` 请求给出建议。发送「给出建议」等明确请求也会触发。已有眼部情况时，按本次会话规则评估交付建议正文或先补问一项 |
-| material_text | body | string | 条件 | 检查单原文，最多 4000 字符，超长返回 422 |
-| material_checks | body | object[] | 条件 | 资料行的核对记录，含 `material_id`、`line`、`status`。状态为 `correct`、`uncertain` 或 `corrected`；更正时提供单行 `corrected_text` |
-| material_comparison | body | object | 条件 | 对照已核对的两份报告。含按日期排列的 `first`、`second`，两者由 `material_id` 和 `line` 定位，且 `confirmed_comparable` 必须为 true |
-| reply_to | body | string | 否 | 本窗口中被回答的追问消息 ID |
-| attachment_ids | body | string[] | 否 | 保留字段，只接受空数组 |
-
-**请求示例**
-
-```bash
-curl -X POST http://127.0.0.1:8000/api/patient/sessions/s1/messages \
-  -H "Authorization: Bearer TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"client_message_id":"turn1","text":"我眼睛痛"}'
-```
-
-**响应字段**
-
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| session_id | string | 窗口 ID |
-| user_message | object | 保存的患者消息 |
-| assistant_message | object | 本轮 AI 回复。meta 内的 card_delivery 可为 pending、final 或 reference。待补问时 chat_question 为当前一题。`emergency_guidance` 是在普通聊天中直接给出的急症提示 |
-| questions | array | 待回答的问题 |
-| card | object | 规则评估快照。`final` 在回复中展示完整建议。`pending` 和 `reference` 展示普通聊天内容 |
-| decision | object | 对应决定，含 ID、依据事实 ID、事件 ID 与规则版本 |
-| messages | array | 提交后的当前会话消息快照 |
-| degraded | boolean | 解释是否降级 |
-
-**响应示例**
-
-```json
-{
-  "session_id": "s1",
-  "user_message": {
-    "id": "m1",
-    "role": "user",
-    "text": "我眼睛痛"
-  },
-  "assistant_message": {
-    "id": "m2",
-    "role": "assistant",
-    "kind": "question",
-    "text": "先确认下面这些会影响下一步的信息。",
-    "ai_generated": true
-  },
-  "questions": [{"key":"sudden","question":"现在的症状是突然出现的吗？"}],
-  "card": {"card_id":"c1","version":1,"level":"undetermined","ai_generated":true},
-  "degraded": false
-}
-```
-
-**错误响应**
-
-| HTTP 状态码 | 触发条件 |
+| 字段 | 用途 |
 | --- | --- |
-| 404 | 记录不存在或归属不符 |
-| 400 | 没有输入、行号无效、回答与所引用追问不一致或资料读数不可比 |
-| 409 | 同一消息 ID 被用于不同内容 |
-| 503 | 本轮评估失败，已保留的行动卡可继续查看，同 ID 同内容可重试 |
-| 422 | 请求字段校验失败 |
+| `client_message_id` | 必填，本轮幂等键。同一 ID 和内容复用已保存结果，内容变化返回 409 |
+| `text`、`answers`、`flags` | 普通消息、结构化回答或急症选项。文字最长 4,000 字 |
+| `finish_assessment` | 「给我建议」提交 `true`，可随文字发送 |
+| `reply_to`、`quote_message_id`、`corrects_message_id` | 可选会话内引用，三者至多一项 |
+| `attachment_ids` | 可选，本会话上传附件的 ID。Agent 也能从上下文选择本会话附件 |
 
-```json
-{"detail":"记录不存在"}
-```
+普通 JSON 响应包含 `session`、`user_message`、`assistant_message` 和当前消息等。建议在 `assistant_message.text` 中以普通文本呈现，结构化数据在 `assistant_message.meta.advice` 中，字段依次为 `urgency`、`next_steps`、`self_care`、`escalation`、`known_and_missing`。
 
-发送 `Accept: application/x-ndjson` 可逐行接收 `start`、可选的 `progress`、带完整正文的 `delta`、带 `data` 的 `advice` 和带完整结果的 `done`。`progress.phase` 为 `generating` 或 `reviewing`，分别表示已收到首个模型片段和已开始核对回复。进度事件仅携带阶段，正文在审核、规则复核与保存完成后发送。`advice` 在交付完整建议时发送。急症和加急提示使用带 `immediate: true` 的 `delta`。会话和引用归属在开始传输前校验。开始后发生的业务错误通过 `error` 事件返回 `status` 与 `detail`。未指定流式响应时返回 JSON。
-
-服务端停止模型回复的接口见[中断模型回复](#741-中断模型回复)。
+携带 `Accept: application/x-ndjson` 时，成功流发出 `start`、可选 `progress`、一条正文 `delta` 和一次 `done`。模型失败时 JSON 返回 503，已开始的流以 `error` 结束。失败本轮没有保存助手回复。
 
 ### 3.3 恢复窗口消息
 
-按提交顺序恢复窗口中的消息与最新行动卡。切换窗口时按 session_id 读取。
-
-| 请求方式 | 请求路径 | 是否需要登录或凭据 | 成功状态 |
-| --- | --- | --- | --- |
-| GET | `/api/patient/sessions/{session_id}/messages` | 所属账号 Bearer 或匿名 X-Patient-Key | 200 |
-
-**请求字段**
-
-| 字段 | 位置 | 类型 | 必填 | 说明 |
-| --- | --- | --- | --- | --- |
-| session_id | path | string | 是 | 本次问询 ID |
-
-**请求示例**
-
-```bash
-curl -X GET http://127.0.0.1:8000/api/patient/sessions/s1/messages \
-  -H "Authorization: Bearer TOKEN"
-```
-
-**响应字段**
-
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| items | array | 当前记录列表 |
-| latest_card | object / null | 最新卡片，可为空 |
-
-**响应示例**
-
-```json
-{
-  "items": [],
-  "latest_card": null
-}
-```
-
-**错误响应**
-
-| HTTP 状态码 | 触发条件 |
-| --- | --- |
-| 404 | 记录不存在或归属不符 |
-
-```json
-{"detail":"记录不存在"}
-```
+使用 `GET /api/patient/sessions/{id}/messages` 恢复消息，支持现有分页参数。切换窗口时按 `session_id` 加载所属会话。
 
 ## 4. 文件与聊天附件
 
-独立上传、识别与确认见[文件与附件接口](业务拓展/文件与附件接口.md)。聊天附件使用 `POST /api/patient/sessions/{session_id}/attachments`，以 multipart 重复字段 `files` 提交，成功返回 201。接口支持 PDF、DOCX、UTF-8 TXT、Markdown、CSV、JPEG 和 PNG，每次最多 10 个，合计不超过 25 MiB，单文件不超过 10 MiB，PDF 最多 30 页。上传后可在消息中传 `attachment_ids` 引用，附件内容不会自动写入问询。
+`POST /api/patient/sessions/{id}/attachments` 接收 multipart 的重复 `files` 字段。支持 PDF、DOCX、TXT、Markdown、CSV、JPEG 和 PNG。单个最多 10 MiB，每次最多 10 个、合计最多 25 MiB。上传成功后在对话中请求 Agent 读取、整理或比较。附件内容通过会话内的 `read` 工具读取。旧粘贴资料入口返回 410。
 
 ## 5. 聊天列表操作（已实现）
 
@@ -962,11 +122,11 @@ curl -X GET http://127.0.0.1:8000/api/patient/sessions/s1/messages \
 
 ### 5.2 重命名问询
 
-修改一条问询的显示标题，返回服务端保存的标题。标题同时用于问询历史和当前聊天页。重命名保留会话活动时间 `updated_at`、消息、行动卡与已保存的摘要快照。
+修改一条问询的显示标题，返回服务端保存的标题。标题同时用于问询历史和当前聊天页。重命名保留会话活动时间 `updated_at`、消息、评估快照与已保存的摘要快照。
 
 | 请求方式 | 请求路径 | 是否需要登录或凭据 | 成功状态 |
 | --- | --- | --- | --- |
-| PATCH | `/api/patient/sessions/{session_id}` | 所属账号的 `Authorization: Bearer TOKEN` 或对应匿名会话的 `X-Patient-Key` | 200 |
+| PATCH | `/api/patient/sessions/{session_id}` | 所属账号的 `Authorization: Bearer TOKEN` | 200 |
 
 **请求字段**
 
@@ -1001,7 +161,7 @@ curl -X PATCH http://127.0.0.1:8000/api/patient/sessions/s1 \
 
 | HTTP 状态码 | 触发条件 |
 | --- | --- |
-| 404 | 问询不存在、已删除，或凭据缺失、无效、归属不符。其他账号和其他匿名密钥统一返回同一错误 |
+| 404 | 问询不存在、已删除，或不属于当前已登录账号。未登录返回 401。 |
 | 422 | `title` 缺失、类型错误，或去掉首尾空白后长度超出 1 至 60 字符 |
 
 ```json
@@ -1016,16 +176,16 @@ curl -X PATCH http://127.0.0.1:8000/api/patient/sessions/s1 \
 
 ## 6. 问询置顶与归档
 
-置顶控制普通对话列表的排序，归档将问询移入「设置与隐私 → 已归档对话」。两种操作都以原 `session_id` 保存状态，原会话的消息、检查单资料、行动卡、提醒和已保存的就医摘要继续随会话保存，活动时间 `updated_at` 保留。
+置顶控制普通对话列表的排序，归档将问询移入「设置与隐私 → 已归档对话」。两种操作都以原 `session_id` 保存状态，原会话的消息、附件、评估快照、提醒和已保存的就医摘要继续随会话保存，活动时间 `updated_at` 保留。
 
 | 功能 | 请求方式与路径 | 鉴权 |
 | --- | --- | --- |
-| 查询归档列表 | [`GET /api/patient/sessions?archived=true`](#61-查询列表) | 当前账号 Bearer 或匿名 `X-Patient-Key` |
-| 置顶或取消置顶 | [`PATCH /api/patient/sessions/{session_id}/pin`](#62-置顶和取消置顶) | 所属账号 Bearer 或对应匿名 `X-Patient-Key` |
-| 归档或恢复 | [`PATCH /api/patient/sessions/{session_id}/archive`](#63-归档和恢复) | 所属账号 Bearer 或对应匿名 `X-Patient-Key` |
-| 查看归档内容 | [`GET /api/patient/sessions/{session_id}`](#25-查看问询详情) | 所属账号 Bearer 或对应匿名 `X-Patient-Key` |
+| 查询归档列表 | [`GET /api/patient/sessions?archived=true`](#61-查询列表) | 当前账号 Bearer |
+| 置顶或取消置顶 | [`PATCH /api/patient/sessions/{session_id}/pin`](#62-置顶和取消置顶) | 所属账号 Bearer |
+| 归档或恢复 | [`PATCH /api/patient/sessions/{session_id}/archive`](#63-归档和恢复) | 所属账号 Bearer |
+| 查看归档内容 | [`GET /api/patient/sessions/{session_id}`](#25-查看问询详情) | 所属账号 Bearer |
 
-`pinned_at` 和 `archived_at` 是服务端生成的 ISO 8601 时间。`null` 分别表示未置顶和未归档。既有会话初始两项均为 `null`。账号会话的状态随账号保存，访客会话继续由本机的匿名密钥认领。访客记录仍按原活动时间和现有保留周期清理。
+`pinned_at` 和 `archived_at` 是服务端生成的 ISO 8601 时间。`null` 分别表示未置顶和未归档。既有会话初始两项均为 `null`。会话状态随账号保存。旧访客记录仍按现有保留周期清理。
 
 ### 6.1 查询列表
 
@@ -1033,7 +193,7 @@ curl -X PATCH http://127.0.0.1:8000/api/patient/sessions/s1 \
 
 | 请求方式 | 请求路径 | 鉴权 | 成功状态 |
 | --- | --- | --- | --- |
-| GET | `/api/patient/sessions` | 当前账号 Bearer 或匿名 `X-Patient-Key` | 200 |
+| GET | `/api/patient/sessions` | 当前账号 Bearer | 200 |
 
 **请求字段**
 
@@ -1074,7 +234,7 @@ curl 'http://127.0.0.1:8000/api/patient/sessions?archived=true' \
 
 | HTTP 状态码 | 触发条件 |
 | --- | --- |
-| 401 | 没有有效的账号令牌且缺少匿名密钥 |
+| 401 | 没有有效的账号令牌 |
 | 422 | `archived` 的值无效 |
 
 ```json
@@ -1087,7 +247,7 @@ curl 'http://127.0.0.1:8000/api/patient/sessions?archived=true' \
 
 | 请求方式 | 请求路径 | 鉴权 | 成功状态 |
 | --- | --- | --- | --- |
-| PATCH | `/api/patient/sessions/{session_id}/pin` | 所属账号 Bearer 或对应匿名 `X-Patient-Key` | 200 |
+| PATCH | `/api/patient/sessions/{session_id}/pin` | 所属账号 Bearer | 200 |
 
 **请求字段**
 
@@ -1122,7 +282,7 @@ curl -X PATCH http://127.0.0.1:8000/api/patient/sessions/s1/pin \
 
 | HTTP 状态码 | 触发条件 |
 | --- | --- |
-| 404 | 问询不存在或无法用当前凭据认领，跨账号和跨匿名密钥返回同一错误 |
+| 404 | 问询不存在或不属于当前账号 |
 | 409 | 对已归档的问询提交 `pinned: true`，须先恢复 |
 | 422 | `pinned` 缺失或类型无效 |
 
@@ -1136,7 +296,7 @@ curl -X PATCH http://127.0.0.1:8000/api/patient/sessions/s1/pin \
 
 | 请求方式 | 请求路径 | 鉴权 | 成功状态 |
 | --- | --- | --- | --- |
-| PATCH | `/api/patient/sessions/{session_id}/archive` | 所属账号 Bearer 或对应匿名 `X-Patient-Key` | 200 |
+| PATCH | `/api/patient/sessions/{session_id}/archive` | 所属账号 Bearer | 200 |
 
 **请求字段**
 
@@ -1172,7 +332,7 @@ curl -X PATCH http://127.0.0.1:8000/api/patient/sessions/s1/archive \
 
 | HTTP 状态码 | 触发条件 |
 | --- | --- |
-| 404 | 问询不存在或无法用当前凭据认领，跨账号和跨匿名密钥返回同一错误 |
+| 404 | 问询不存在或不属于当前账号 |
 | 422 | `archived` 缺失或类型无效 |
 
 ```json
@@ -1286,7 +446,7 @@ curl -X PUT "$S/tags" -H "$AUTH" -H 'Content-Type: application/json' -d '{"tags"
 | 响应字段 | 类型 | 说明 |
 | --- | --- | --- |
 | items | array | §3.3 消息对象，包含适用的 §7.4.1 轮次状态和下述消息标记 |
-| latest_card | object / null | 当前会话最新行动卡，独立于页边界 |
+| latest_card | object / null | 当前会话最新评估快照，独立于页边界 |
 | next_cursor | string / null | 仅分页模式返回；用于加载上一段 |
 
 ```bash
@@ -1433,7 +593,7 @@ curl -X PUT "$S/messages/m2/feedback" -H "$AUTH" -H 'Content-Type: application/j
 
 | 请求方式 | 请求路径 | 鉴权 | 成功状态 |
 | --- | --- | --- | --- |
-| POST | `/api/patient/sessions/{session_id}/messages/{client_message_id}/cancel` | 所属账号 Bearer 或对应会话的匿名 `X-Patient-Key` | 200 |
+| POST | `/api/patient/sessions/{session_id}/messages/{client_message_id}/cancel` | 所属账号 Bearer | 200 |
 
 **请求字段**
 
@@ -1469,7 +629,7 @@ curl -X POST http://127.0.0.1:8000/api/patient/sessions/s1/messages/turn1/cancel
 
 | HTTP 状态码 | 触发条件 |
 | --- | --- |
-| 404 | 会话或该轮标识不存在，或当前账号、匿名密钥无法认领 |
+| 404 | 会话或该轮标识不存在，或当前账号没有访问权限 |
 | 409 | 该轮仍在执行本地规则，尚未进入可停止的模型阶段 |
 | 503 | 服务暂时无法确认模型调用已退出。客户端重新读取本轮状态 |
 
@@ -1482,7 +642,7 @@ curl -X POST http://127.0.0.1:8000/api/patient/sessions/s1/messages/turn1/cancel
 - 扩展消息流。进入可停止的模型阶段时发送 `model_start`，事件带 `client_message_id`，前端显示「停止回复」。提交停止后，按钮显示「正在停止」并等待服务端结果。停止成功时，原消息流以 `cancelled` 事件结束，`data` 与停止接口响应一致。回复已先保存时沿用 `done`，展示完整回复。
 - 停止与完成以服务端原子提交的终态为准。重复停止返回已确定的终态。已停止的轮次保留患者输入、规则评估和「回复已停止」状态。服务端丢弃该轮未提交的模型内容及迟到的模型结果，读取历史时只展示已校验并提交的完整模型回复。
 - [恢复窗口消息](#33-恢复窗口消息)为相关的患者消息返回 `client_message_id` 和 `reply_status`。进行中的状态为 `generating` 或 `cancelling`，终态为 `cancelled`、`completed` 或 `failed`。停止后，同 ID 同内容的再次提交返回 HTTP 409「本轮回复已停止」。用户可继续发送带新 ID 的消息。失败重试仍按原接口处理。
-- 急症与加急提示、已发布的行动卡及本地规则处理继续正常交付。浏览器切换对话或网络断开后，由消息状态反映服务端结果。「停止回复」只作用于请求指定的会话和轮次。
+- 包括紧急情况在内的聊天回复均走在线 Agent。浏览器切换对话或网络断开后，由消息状态反映服务端结果。「停止回复」只作用于请求指定的会话和轮次。
 
 #### 7.6.2 导出单次问询
 

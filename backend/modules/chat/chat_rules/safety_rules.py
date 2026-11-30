@@ -15,9 +15,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
-from modules.chat.models import CareLevel
+from modules.chat.chat_rules.models import CareLevel
 
 RULE_VERSION = "2026-11-27"
 
@@ -191,19 +192,20 @@ _EMERGENCY_DESTINATION = "眼科急诊；如果就近没有眼科急诊，直接
 _NOW_TIMEFRAME = "现在（立即出发，不要等待观察）"
 _NOW_SOURCE = "平台急症规则：出现需要立即现场检查的表现"
 
+_emergency_rule = partial(
+    SafetyRule, level='emergency', timeframe=_NOW_TIMEFRAME, timeframe_source=_NOW_SOURCE,
+    destination=_EMERGENCY_DESTINATION,
+)
+
 EMERGENCY_RULES: tuple[SafetyRule, ...] = (
-    SafetyRule(
+    _emergency_rule(
         rule_id="ocu-em-001",
-        level="emergency",
         title="突然视力下降或看不见",
         explanation=(
             "突然出现的视力下降需要马上排除视网膜血管阻塞、视网膜脱离、玻璃体出血等情况。"
             "这类问题处理得越早，能保住的视力越多，不适合先在家观察。"
         ),
         requires_all=("vision_loss", "sudden_onset"),
-        timeframe=_NOW_TIMEFRAME,
-        timeframe_source=_NOW_SOURCE,
-        destination=_EMERGENCY_DESTINATION,
         self_actions=(
             "记下第一次发现看不清的时间，医生会据此判断。",
             "不要揉眼，也不要自行点滴眼液。",
@@ -212,18 +214,14 @@ EMERGENCY_RULES: tuple[SafetyRule, ...] = (
         escalation=EMERGENCY_ESCALATION,
         sources=(NHS_VISION, NEI_CRVO),
     ),
-    SafetyRule(
+    _emergency_rule(
         rule_id="ocu-em-002",
-        level="emergency",
         title="视野突然被遮挡（像窗帘或黑布挡住）",
         explanation=(
             "突然出现幕帘样遮挡是视网膜脱离的典型表现之一。视网膜脱离需要尽快手术复位，"
             "拖得越久，脱离范围越大，术后视力恢复的机会越小。"
         ),
         requires_any=("curtain",),
-        timeframe=_NOW_TIMEFRAME,
-        timeframe_source=_NOW_SOURCE,
-        destination=_EMERGENCY_DESTINATION,
         self_actions=(
             "记下开始时间，并尽快出发。",
             "减少眼球转动和低头动作，不要揉眼。",
@@ -232,18 +230,14 @@ EMERGENCY_RULES: tuple[SafetyRule, ...] = (
         escalation=EMERGENCY_ESCALATION,
         sources=(NEI_RD, NHS_VISION),
     ),
-    SafetyRule(
+    _emergency_rule(
         rule_id="ocu-em-003",
-        level="emergency",
         title="飞蚊突然增多并且出现闪光",
         explanation=(
             "黑点突然变多同时伴闪光，提示玻璃体牵拉视网膜，可能已经出现裂孔或出血，"
             "需要尽快散瞳检查视网膜。"
         ),
         requires_all=("floaters", "flashes"),
-        timeframe=_NOW_TIMEFRAME,
-        timeframe_source=_NOW_SOURCE,
-        destination=_EMERGENCY_DESTINATION,
         self_actions=(
             "记下黑点突然变多和出现闪光的时间。",
             "不要揉眼或剧烈运动，避免头部晃动。",
@@ -252,18 +246,14 @@ EMERGENCY_RULES: tuple[SafetyRule, ...] = (
         escalation=EMERGENCY_ESCALATION,
         sources=(NEI_FLOATERS, NEI_RD),
     ),
-    SafetyRule(
+    _emergency_rule(
         rule_id="ocu-em-004",
-        level="emergency",
         title="突发剧烈眼痛",
         explanation=(
             "突发剧烈眼痛伴视力下降、看灯有光晕或恶心呕吐时，需要马上排除急性闭角型青光眼"
             "等需要当天处理的情况。眼压持续过高会损伤视神经。"
         ),
         requires_any=("severe_pain",),
-        timeframe=_NOW_TIMEFRAME,
-        timeframe_source=_NOW_SOURCE,
-        destination=_EMERGENCY_DESTINATION,
         self_actions=(
             "不要揉眼、热敷，也不要自行使用别人的眼药水。",
             "如果伴有恶心、呕吐或看灯有彩色光圈，出发时一并告诉医生。",
@@ -272,18 +262,14 @@ EMERGENCY_RULES: tuple[SafetyRule, ...] = (
         escalation=EMERGENCY_ESCALATION,
         sources=(CN_GLAUCOMA, AAO_ANGLE_CLOSURE),
     ),
-    SafetyRule(
+    _emergency_rule(
         rule_id="ocu-em-005",
-        level="emergency",
         title="化学品入眼",
         explanation=(
             "化学品入眼会造成持续烧伤，伤情随时间加重，必须先充分冲洗再立刻到急诊，"
             "不能在家等待观察。"
         ),
         requires_any=("chemical_injury",),
-        timeframe=_NOW_TIMEFRAME,
-        timeframe_source=_NOW_SOURCE,
-        destination=_EMERGENCY_DESTINATION,
         self_actions=(
             "立刻用干净的清水持续冲洗受伤的眼睛，冲洗时不要揉眼。",
             "如果戴隐形眼镜，冲洗时尽量取下。",
@@ -292,18 +278,14 @@ EMERGENCY_RULES: tuple[SafetyRule, ...] = (
         escalation=INJURY_ESCALATION,
         sources=(NHS_EYE_INJURY,),
     ),
-    SafetyRule(
+    _emergency_rule(
         rule_id="ocu-em-006",
-        level="emergency",
         title="穿透性或扎入性眼外伤",
         explanation=(
             "眼睛被尖锐物扎到、或有东西扎在眼内时，自行处理可能加重损伤，"
             "需要由医生在急诊取出并处理伤口。"
         ),
         requires_any=("penetrating_injury",),
-        timeframe=_NOW_TIMEFRAME,
-        timeframe_source=_NOW_SOURCE,
-        destination=_EMERGENCY_DESTINATION,
         self_actions=(
             "不要揉眼，不要尝试取出扎在眼里的东西。",
             "用干净的眼罩或纸杯轻盖住受伤眼，避免压迫和晃动。",
@@ -312,18 +294,14 @@ EMERGENCY_RULES: tuple[SafetyRule, ...] = (
         escalation=INJURY_ESCALATION,
         sources=(NHS_EYE_INJURY,),
     ),
-    SafetyRule(
+    _emergency_rule(
         rule_id="ocu-em-007",
-        level="emergency",
         title="外伤后视力变化",
         explanation=(
             "眼部受到撞击后出现视力变化，可能提示眼内出血、晶状体脱位或视网膜损伤，"
             "需要现场检查而不是继续观察。"
         ),
         requires_all=("blunt_trauma", "vision_loss"),
-        timeframe=_NOW_TIMEFRAME,
-        timeframe_source=_NOW_SOURCE,
-        destination=_EMERGENCY_DESTINATION,
         self_actions=(
             "不要揉眼或按压眼球。",
             "冷敷只能轻放在眼眶周围，不要压到眼球。",
@@ -332,9 +310,8 @@ EMERGENCY_RULES: tuple[SafetyRule, ...] = (
         escalation=INJURY_ESCALATION,
         sources=(NHS_EYE_INJURY,),
     ),
-    SafetyRule(
+    _emergency_rule(
         rule_id="ocu-em-008",
-        level="emergency",
         title="近期眼部手术后出现疼痛或视力下降",
         explanation=(
             "眼部手术后的感染、眼压升高或伤口问题都需要当天处理，术后出现的疼痛和"
@@ -342,8 +319,6 @@ EMERGENCY_RULES: tuple[SafetyRule, ...] = (
         ),
         requires_all=("recent_eye_surgery",),
         requires_any=("eye_pain", "severe_pain", "vision_loss", "red_eye", "discharge"),
-        timeframe=_NOW_TIMEFRAME,
-        timeframe_source=_NOW_SOURCE,
         destination="尽快联系为你手术的医院或眼科急诊",
         self_actions=(
             "不要揉眼，也不要自行停药或加用其他眼药。",
@@ -362,10 +337,14 @@ _URGENT_DESTINATION = "眼科门诊（需要现场检查，不能只靠线上判
 _URGENT_TIMEFRAME = "尽快到眼科就诊"
 _URGENT_SOURCE = "平台规则：未核定具体时段，具体时间以接诊机构安排为准"
 
+_urgent_rule = partial(
+    SafetyRule, level='urgent', timeframe=_URGENT_TIMEFRAME, timeframe_source=_URGENT_SOURCE,
+    destination=_URGENT_DESTINATION,
+)
+
 URGENT_RULES: tuple[SafetyRule, ...] = (
-    SafetyRule(
+    _urgent_rule(
         rule_id="ocu-ur-001",
-        level="urgent",
         title="黑点突然变多，但没有闪光或遮挡",
         explanation=(
             "黑点突然增多可能与玻璃体后脱离或少量出血有关，需要散瞳检查视网膜有没有裂孔。"
@@ -373,9 +352,6 @@ URGENT_RULES: tuple[SafetyRule, ...] = (
         ),
         requires_all=("floaters", "sudden_onset"),
         excludes=("curtain", "flashes"),
-        timeframe=_URGENT_TIMEFRAME,
-        timeframe_source=_URGENT_SOURCE,
-        destination=_URGENT_DESTINATION,
         self_actions=(
             "记录黑点变多的时间和大概数量变化。",
             "避免剧烈运动和头部猛烈晃动。",
@@ -388,9 +364,8 @@ URGENT_RULES: tuple[SafetyRule, ...] = (
         ),
         sources=(NEI_FLOATERS, NEI_VD),
     ),
-    SafetyRule(
+    _urgent_rule(
         rule_id="ocu-ur-002",
-        level="urgent",
         title="眼红伴疼痛或怕光",
         explanation=(
             "眼睛发红同时疼痛、怕光，需要排除角膜炎、虹膜睫状体炎等需要当面处理的问题，"
@@ -398,9 +373,6 @@ URGENT_RULES: tuple[SafetyRule, ...] = (
         ),
         requires_all=("red_eye",),
         requires_any=("eye_pain", "severe_pain", "photophobia"),
-        timeframe=_URGENT_TIMEFRAME,
-        timeframe_source=_URGENT_SOURCE,
-        destination=_URGENT_DESTINATION,
         self_actions=(
             "不要用手揉眼，暂停配戴隐形眼镜。",
             "不要自行使用抗生素或激素类眼药水。",
@@ -413,9 +385,8 @@ URGENT_RULES: tuple[SafetyRule, ...] = (
         ),
         sources=(NEI_UVEITIS, NEI_CONJ),
     ),
-    SafetyRule(
+    _urgent_rule(
         rule_id="ocu-ur-003",
-        level="urgent",
         title="配戴隐形眼镜后眼痛、眼红或怕光",
         explanation=(
             "隐形眼镜相关的疼痛和怕光需要排除角膜感染，角膜感染进展很快，"
@@ -423,9 +394,6 @@ URGENT_RULES: tuple[SafetyRule, ...] = (
         ),
         requires_all=("contact_lens",),
         requires_any=("eye_pain", "severe_pain", "red_eye", "photophobia"),
-        timeframe=_URGENT_TIMEFRAME,
-        timeframe_source=_URGENT_SOURCE,
-        destination=_URGENT_DESTINATION,
         self_actions=(
             "立刻停止配戴隐形眼镜，改戴框架眼镜。",
             "不要把隐形眼镜戴回去，也不要使用过期的护理液。",
@@ -438,18 +406,14 @@ URGENT_RULES: tuple[SafetyRule, ...] = (
         ),
         sources=(NEI_CONJ,),
     ),
-    SafetyRule(
+    _urgent_rule(
         rule_id="ocu-ur-004",
-        level="urgent",
         title="眼部受到撞击或钝挫伤",
         explanation=(
             "撞击后即使当下还能看见，也可能出现眼内出血、房角后退或视网膜挫伤，"
             "需要现场检查确认。"
         ),
         requires_any=("blunt_trauma",),
-        timeframe=_URGENT_TIMEFRAME,
-        timeframe_source=_URGENT_SOURCE,
-        destination=_URGENT_DESTINATION,
         self_actions=(
             "不要揉眼或按压眼球。",
             "休息时头部略抬高，避免剧烈运动。",
@@ -462,18 +426,14 @@ URGENT_RULES: tuple[SafetyRule, ...] = (
         ),
         sources=(NHS_EYE_INJURY,),
     ),
-    SafetyRule(
+    _urgent_rule(
         rule_id="ocu-ur-005",
-        level="urgent",
         title="异物感持续不缓解",
         explanation=(
             "持续的异物感可能是角膜异物、倒睫或角膜上皮损伤，需要裂隙灯检查后取出或处理，"
             "自行揉眼可能加重角膜划伤。"
         ),
         requires_any=("foreign_body",),
-        timeframe=_URGENT_TIMEFRAME,
-        timeframe_source=_URGENT_SOURCE,
-        destination=_URGENT_DESTINATION,
         self_actions=(
             "不要揉眼，不要用棉签或其他工具去挑。",
             "如果怀疑是化学品或金属碎屑，按急症处理，改为立即就医。",
@@ -486,9 +446,8 @@ URGENT_RULES: tuple[SafetyRule, ...] = (
         ),
         sources=(NHS_EYE_INJURY,),
     ),
-    SafetyRule(
+    _urgent_rule(
         rule_id="ocu-ur-006",
-        level="urgent",
         title="视力下降但不确定是否突然",
         explanation=(
             "视力下降需要现场测量视力和检查眼底，线上只能帮你判断下一步去哪里，"
@@ -496,9 +455,6 @@ URGENT_RULES: tuple[SafetyRule, ...] = (
         ),
         requires_any=("vision_loss",),
         excludes=("sudden_onset",),
-        timeframe=_URGENT_TIMEFRAME,
-        timeframe_source=_URGENT_SOURCE,
-        destination=_URGENT_DESTINATION,
         self_actions=(
             "记录是一只眼还是两只眼、什么时候开始变差。",
             "不要自行配新眼镜来试试看。",
@@ -511,18 +467,14 @@ URGENT_RULES: tuple[SafetyRule, ...] = (
         ),
         sources=(NHS_VISION, NEI_MACULAR_EDEMA),
     ),
-    SafetyRule(
+    _urgent_rule(
         rule_id="ocu-ur-007",
-        level="urgent",
         title="看东西变形或直线变弯",
         explanation=(
             "视物变形常提示黄斑区域的问题，例如黄斑水肿或黄斑变性，需要做眼底检查"
             "和 OCT 才能判断。"
         ),
         requires_any=("visual_distortion",),
-        timeframe=_URGENT_TIMEFRAME,
-        timeframe_source=_URGENT_SOURCE,
-        destination=_URGENT_DESTINATION,
         self_actions=(
             "记录哪只眼看着变形，以及是中间变形还是整体变形。",
             "可以用方格表自测并保留结果，但不要据此自行判断。",
@@ -535,17 +487,14 @@ URGENT_RULES: tuple[SafetyRule, ...] = (
         ),
         sources=(NEI_AMD, NEI_MACULAR_EDEMA),
     ),
-    SafetyRule(
+    _urgent_rule(
         rule_id="ocu-ur-008",
-        level="urgent",
         title="突然出现复视或重影",
         explanation=(
             "突然出现的复视可能来自眼肌、神经或全身问题，需要当面检查，部分情况还需要"
             "排除神经系统急症。"
         ),
         requires_any=("diplopia",),
-        timeframe=_URGENT_TIMEFRAME,
-        timeframe_source=_URGENT_SOURCE,
         destination="眼科门诊；如果同时有说话不清、肢体无力或剧烈头痛，直接去急诊",
         self_actions=(
             "记录是单眼看时出现，还是双眼一起看时出现。",
@@ -559,9 +508,8 @@ URGENT_RULES: tuple[SafetyRule, ...] = (
         ),
         sources=(NHS_VISION,),
     ),
-    SafetyRule(
+    _urgent_rule(
         rule_id="ocu-ur-009",
-        level="urgent",
         title="已知青光眼出现眼痛或看灯有光圈",
         explanation=(
             "有青光眼病史的人出现眼痛、看灯有彩色光圈或视力模糊，需要尽快测量眼压，"
@@ -569,9 +517,6 @@ URGENT_RULES: tuple[SafetyRule, ...] = (
         ),
         requires_all=("known_glaucoma",),
         requires_any=("eye_pain", "severe_pain", "halos", "vision_loss"),
-        timeframe=_URGENT_TIMEFRAME,
-        timeframe_source=_URGENT_SOURCE,
-        destination=_URGENT_DESTINATION,
         self_actions=(
             "按原医嘱继续用药，不要自行停药或加药。",
             "记录症状出现的时间，以及最近一次用药时间。",
@@ -584,9 +529,8 @@ URGENT_RULES: tuple[SafetyRule, ...] = (
         ),
         sources=(CN_GLAUCOMA, NICE_NG81),
     ),
-    SafetyRule(
+    _urgent_rule(
         rule_id="ocu-ur-010",
-        level="urgent",
         title="出现闪光但还没有遮挡",
         explanation=(
             "闪光提示玻璃体牵拉视网膜，即使还没有出现遮挡，也需要散瞳检查视网膜边缘"
@@ -594,9 +538,6 @@ URGENT_RULES: tuple[SafetyRule, ...] = (
         ),
         requires_any=("flashes",),
         excludes=("curtain",),
-        timeframe=_URGENT_TIMEFRAME,
-        timeframe_source=_URGENT_SOURCE,
-        destination=_URGENT_DESTINATION,
         self_actions=(
             "记录闪光出现的频率和位置（例如眼角还是正中）。",
             "避免剧烈运动和头部晃动。",
@@ -609,17 +550,14 @@ URGENT_RULES: tuple[SafetyRule, ...] = (
         ),
         sources=(NEI_FLOATERS, NEI_VD),
     ),
-    SafetyRule(
+    _urgent_rule(
         rule_id="ocu-ur-011",
-        level="urgent",
         title="儿童眼部症状",
         explanation=(
             "儿童的眼部症状需要专门评估：表达能力有限，部分问题（如斜视、屈光问题、"
             "先天性病变）越早发现处理效果越好，不适合套用成人自护建议。"
         ),
         requires_all=("child_subject",),
-        timeframe=_URGENT_TIMEFRAME,
-        timeframe_source=_URGENT_SOURCE,
         destination="儿童眼科或综合医院眼科",
         self_actions=(
             "记录孩子多大、什么时候开始、是一只眼还是两只眼。",
@@ -633,17 +571,14 @@ URGENT_RULES: tuple[SafetyRule, ...] = (
         ),
         sources=(NHS_VISION,),
     ),
-    SafetyRule(
+    _urgent_rule(
         rule_id="ocu-ur-012",
-        level="urgent",
         title="孕产期出现眼部症状",
         explanation=(
             "孕期和产褥期的视力变化可能与血压、血糖或激素变化有关，需要当面评估，"
             "不能只按普通眼疲劳处理。"
         ),
         requires_all=("pregnancy",),
-        timeframe=_URGENT_TIMEFRAME,
-        timeframe_source=_URGENT_SOURCE,
         destination="产科与眼科共同评估；如果伴头痛、视物模糊或血压升高，直接去急诊",
         self_actions=(
             "记录孕周或产后时间，以及症状出现的时间。",
@@ -657,17 +592,14 @@ URGENT_RULES: tuple[SafetyRule, ...] = (
         ),
         sources=(NICE_NG242,),
     ),
-    SafetyRule(
+    _urgent_rule(
         rule_id="ocu-ur-013",
-        level="urgent",
         title="近期眼部手术后的其他不适",
         explanation=(
             "术后出现眼红、分泌物或异物感也可能是感染或炎症的信号，需要由手术医生"
             "或眼科门诊确认，不建议自行观察。"
         ),
         requires_all=("recent_eye_surgery",),
-        timeframe=_URGENT_TIMEFRAME,
-        timeframe_source=_URGENT_SOURCE,
         destination="手术医院或眼科门诊",
         self_actions=(
             "按原医嘱继续用药，不要自行停药或加药。",
@@ -681,9 +613,8 @@ URGENT_RULES: tuple[SafetyRule, ...] = (
         ),
         sources=(NHS_EYE_INJURY,),
     ),
-    SafetyRule(
+    _urgent_rule(
         rule_id="ocu-ur-015",
-        level="urgent",
         title="持续眼痛，但不是突发剧痛",
         explanation=(
             "眼痛需要现场检查才能分清是角膜、虹膜还是眼压的问题。"
@@ -691,9 +622,6 @@ URGENT_RULES: tuple[SafetyRule, ...] = (
         ),
         requires_any=("eye_pain",),
         excludes=("severe_pain",),
-        timeframe=_URGENT_TIMEFRAME,
-        timeframe_source=_URGENT_SOURCE,
-        destination=_URGENT_DESTINATION,
         self_actions=(
             "不要揉眼，先暂停配戴隐形眼镜和眼部化妆。",
             "不要自行使用抗生素、激素或成分不明的眼药水。",
@@ -706,18 +634,14 @@ URGENT_RULES: tuple[SafetyRule, ...] = (
         ),
         sources=(NEI_UVEITIS, CN_GLAUCOMA),
     ),
-    SafetyRule(
+    _urgent_rule(
         rule_id="ocu-ur-014",
-        level="urgent",
         title="转述家人或他人的症状",
         explanation=(
             "你描述的是家人的情况。软件没法当面检查，也不该拿提问者的病历去套，"
             "所以不提供自己观察的方案，先按需要线下检查处理。"
         ),
         requires_all=("family_subject",),
-        timeframe=_URGENT_TIMEFRAME,
-        timeframe_source=_URGENT_SOURCE,
-        destination=_URGENT_DESTINATION,
         self_actions=(
             "记录对方的年龄、什么时候开始、是一只眼还是两只眼。",
             "问清有没有视力下降、眼痛、视野遮挡和闪光，再补充进来。",

@@ -1,4 +1,4 @@
-"""账号隔离验收脚本：确认患者记录不会跨账号、跨匿名会话泄露。
+"""账号隔离验收脚本：确认平台登录边界与账号记录隔离。
 
 重点不是"能不能读到自己"，而是"能不能碰到别人的"——尤其是删除。
 所有请求都走真实 HTTP，不直接动数据库。
@@ -74,16 +74,17 @@ def main() -> int:
     token_a = register(f"iso-a-{stamp}")
     token_b = register(f"iso-b-{stamp}")
     status, created_a = request(
-        args.base, "POST", "/api/patient/intake",
-        token=token_a, body={"text": "看屏幕久了眼睛干"},
+        args.base, "POST", "/api/patient/sessions",
+        token=token_a, body={"title": "验收会话 A"},
     )
-    check(status == 200, "账号 A 可以创建问询")
+    check(status == 201, "账号 A 可以创建会话")
     session_a = created_a["session"]["session_id"]
-    status, _ = request(
-        args.base, "POST", "/api/patient/intake",
-        token=token_b, body={"text": "眼睛有点痒"},
+    status, created_b = request(
+        args.base, "POST", "/api/patient/sessions",
+        token=token_b, body={"title": "验收会话 B"},
     )
-    check(status == 200, "账号 B 可以创建问询")
+    check(status == 201, "账号 B 可以创建会话")
+    session_b = created_b["session"]["session_id"]
 
     print("2) 跨账号读取与删除必须失败")
     status, _ = request(args.base, "GET", f"/api/patient/sessions/{session_a}", token=token_b)
@@ -96,37 +97,24 @@ def main() -> int:
     status, _ = request(args.base, "DELETE", f"/api/patient/sessions/{session_a}", token=token_b)
     check(status == 404, "B 不能删除 A 的记录")
 
-    print("3) 匿名记录只能凭本机密钥访问")
-    status, guest = request(
-        args.base, "POST", "/api/patient/intake", body={"flags": ["curtain"]},
-    )
-    check(status == 200, "未登录也能提交急症选项")
-    guest_id = guest["session"]["session_id"]
-    guest_key = guest["guest_key"]
-    status, _ = request(args.base, "GET", f"/api/patient/sessions/{guest_id}")
-    check(status == 404, "没有密钥读不到匿名记录")
-    status, _ = request(
-        args.base, "GET", f"/api/patient/sessions/{guest_id}",
-        headers={"X-Patient-Key": "wrong-key"},
-    )
-    check(status == 404, "错误的密钥读不到匿名记录")
-    status, _ = request(
-        args.base, "GET", f"/api/patient/sessions/{guest_id}",
-        headers={"X-Patient-Key": guest_key},
-    )
-    check(status == 200, "本人密钥可以读回匿名记录")
+    print("3) 未登录与旧访客凭据均无法访问业务")
+    for headers in ({}, {"X-Patient-Key": "retired-guest-key"}, {"Authorization": "Bearer expired"}):
+        status, _ = request(args.base, "GET", f"/api/patient/sessions/{session_a}", headers=headers)
+        check(status == 401, "会话详情要求有效账号")
+        status, _ = request(args.base, "POST", "/api/patient/sessions", body={}, headers=headers)
+        check(status == 401, "创建会话要求有效账号")
 
     print("4) 历史与导出只包含自己的记录")
     status, listing = request(args.base, "GET", "/api/patient/sessions", token=token_a)
     own = [item["session_id"] for item in listing.get("items", [])]
     check(status == 200 and session_a in own, "A 的历史里有自己的记录")
-    check(guest_id not in own, "A 的历史里没有匿名记录")
+    check(session_b not in own, "A 的历史里没有 B 的记录")
     status, exported = request(args.base, "GET", "/api/patient/export", token=token_a)
     exported_ids = [
         item["session"]["session_id"] for item in exported.get("sessions", [])
     ]
     check(status == 200 and session_a in exported_ids, "A 的导出含自己的记录")
-    check(guest_id not in exported_ids, "A 的导出不含匿名记录")
+    check(session_b not in exported_ids, "A 的导出不含 B 的记录")
 
     print("5) 已下线的旧接口不再可用")
     for method, path in (
@@ -140,14 +128,10 @@ def main() -> int:
 
     if args.cleanup:
         print("6) 清理本次创建的问询记录")
-        for session_id, token, key in (
-            (session_a, token_a, None),
-            (guest_id, None, guest_key),
-        ):
-            headers = {"X-Patient-Key": key} if key else None
+        for session_id, token in ((session_a, token_a), (session_b, token_b)):
             status, _ = request(
                 args.base, "DELETE", f"/api/patient/sessions/{session_id}",
-                token=token, headers=headers,
+                token=token,
             )
             check(status == 200, f"删除 {session_id[:8]}…")
 

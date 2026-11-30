@@ -8,39 +8,37 @@ from typing import Any
 
 from core import db
 
-from modules.chat.repositories.sessions import iso, guest_key_hash
+from modules.chat.repository import iso, guest_key_hash
 
 
-def add_material(session_id: str, text: str, kind: str = "report_text") -> dict[str, Any]:
-    material_id = db.new_id()
-    ts = db.now()
-    with db.connect() as conn:
-        conn.execute(
-            "INSERT INTO care_materials (id, session_id, kind, text, created_at)"
-            " VALUES (?, ?, ?, ?, ?)",
-            (material_id, session_id, kind, text, ts),
-        )
-        conn.execute(
-            "UPDATE care_sessions SET updated_at = ? WHERE id = ?", (ts, session_id)
-        )
-    return {"material_id": material_id, "kind": kind, "text": text, "created_at": iso(ts)}
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS care_reminders (
+    id          TEXT PRIMARY KEY,
+    session_id  TEXT NOT NULL REFERENCES care_sessions(id) ON DELETE CASCADE,
+    due_text    TEXT NOT NULL,
+    note        TEXT NOT NULL DEFAULT '',
+    source_kind TEXT NOT NULL DEFAULT 'original_order',
+    source_text TEXT NOT NULL DEFAULT '',
+    material_id TEXT,
+    material_line INTEGER,
+    card_id TEXT,
+    created_at  REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS care_summaries (
+    id         TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES care_sessions(id) ON DELETE CASCADE,
+    payload    TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+"""
 
 
-def list_materials(session_id: str) -> list[dict[str, Any]]:
-    with db.connect() as conn:
-        rows = conn.execute(
-            "SELECT * FROM care_materials WHERE session_id = ? ORDER BY created_at, rowid",
-            (session_id,),
-        ).fetchall()
-    return [
-        {
-            "material_id": row["id"],
-            "kind": row["kind"],
-            "text": row["text"],
-            "created_at": iso(row["created_at"]),
-        }
-        for row in rows
-    ]
+def migrate_schema(conn: sqlite3.Connection) -> None:
+    reminder_columns = {row["name"] for row in conn.execute("PRAGMA table_info(care_reminders)")}
+    for name, kind in (("material_id", "TEXT"), ("material_line", "INTEGER"), ("card_id", "TEXT")):
+        if name not in reminder_columns:
+            conn.execute(f"ALTER TABLE care_reminders ADD COLUMN {name} {kind}")
 
 
 def add_reminder(session_id: str, *, due_text: str, note: str, source_kind: str,

@@ -84,19 +84,19 @@ class FilesTests(TestCase):
         return service.Identity(user_id=None, guest_hash=service.guest_hash("guest-key-one"))
 
     def test_chat_batch_is_atomic_private_and_restored(self):
-        session_url = f"/api/patient/sessions/{self.guest_session}"
+        session_url = f"/api/patient/sessions/{self.user_session}"
         upload_url = f"{session_url}/attachments"
         batch = [("files", ("notes.txt", b"visit notes")), ("files", ("photo.png", png_bytes()))]
-        for headers in (self.headers, {"X-Patient-Key": "another-guest"}):
-            self.assertEqual(self.client.post(upload_url, headers=headers, files=batch).status_code, 404)
+        self.assertEqual(self.client.post(upload_url, headers=self.other, files=batch).status_code, 404)
+        self.assertEqual(self.client.post(upload_url, headers=self.guest, files=batch).status_code, 401)
         invalid = [*batch, ("files", ("broken.docx", b"broken"))]
-        self.assertEqual(self.client.post(upload_url, headers=self.guest, files=invalid).status_code, 422)
-        self.assertEqual(repository.list_session_attachments(self.guest_session), [])
-        response = self.client.post(upload_url, headers=self.guest, files=batch)
+        self.assertEqual(self.client.post(upload_url, headers=self.headers, files=invalid).status_code, 422)
+        self.assertEqual(repository.list_session_attachments(self.user_session), [])
+        response = self.client.post(upload_url, headers=self.headers, files=batch)
         self.assertEqual(response.status_code, 201, response.text)
         saved = response.json()["attachments"]
         self.assertEqual([item["file_name"] for item in saved], ["notes.txt", "photo.png"])
-        restored = self.client.get(session_url, headers=self.guest).json()
+        restored = self.client.get(session_url, headers=self.headers).json()
         self.assertEqual(restored["attachments"], saved)
         self.assertEqual(restored["messages"], [])
 
@@ -136,17 +136,18 @@ class FilesTests(TestCase):
         own = self.upload().json()["attachment_id"]
         url = f"{PREFIX}/attachments/{own}"
         self.assertEqual(self.client.get(url, headers=self.other).status_code, 404)
-        self.assertEqual(self.client.get(url, headers=self.guest).json(), {"detail": "附件不存在"})
+        self.assertEqual(self.client.get(url, headers=self.guest).status_code, 401)
         self.assertEqual(self.client.delete(url, headers=self.other).status_code, 404)
         self.assertEqual(self.client.get(f"{PREFIX}/attachments/nope", headers=self.headers).status_code, 404)
-        guest_att = self.upload(session_id=self.guest_session, headers=self.guest).json()["attachment_id"]
+        guest_att = service.upload(self.identity(user=False), self.guest_session,
+                                   "old-note.pdf", pdf_bytes()).attachment_id
         self.assertEqual(
             self.client.get(f"{PREFIX}/attachments/{guest_att}", headers=self.headers).status_code, 404
         )
         self.assertEqual(self.upload(session_id=self.guest_session).status_code, 404)
         self.assertEqual(self.upload(session_id=self.other_session).status_code, 404)
         self.assertEqual(
-            self.upload(session_id=self.guest_session, headers=self.guest).status_code, 202
+            self.upload(session_id=self.guest_session, headers=self.guest).status_code, 401
         )
 
     def test_confirm_is_the_only_model_input_gate(self):

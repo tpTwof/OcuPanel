@@ -1,14 +1,14 @@
-// 文件与附件：上传 → 读取原文/识别结果 → 逐项确认 → 进入本机问询。
+// 文件与附件：上传 → 读取原文/识别结果 → 逐项确认 → 进入问询。
 // 不做诊断、不自动填检查值、不改分级；未确认的行不会被静默使用。
 // 后端 OCR 当前是占位实现（空行 + needs_confirmation），页面如实显示「尚未识别」。
 
 import { useRef, useState } from 'react'
 
 import {
-  confirmAttachment, createSession, deleteAttachment, fetchAttachment, getGuestSession, getToken,
+  confirmAttachment, createSession, deleteAttachment, fetchAttachment,
   retryAttachment, uploadAttachment,
 } from '../../api.js'
-import { DOCTOR_PATH } from '../../routes.js'
+import { HOME_PATH } from '../../routes.js'
 import ToolDialog from '../ToolDialog.jsx'
 import {
   confirmProgress, confirmationText, fileError, hasRecognition, issueText, splitLines, statusLabel,
@@ -18,12 +18,12 @@ const LINE = (page, line) => `${page}:${line}`
 
 function messageOf(failure) {
   if (failure?.status === 404) return '当前无法打开。'
-  if (failure?.status === 401) return '登录已过期，请重新登录；本机匿名资料不受影响。'
+  if (failure?.status === 401) return '登录已过期，请重新登录。'
   return failure?.message || '当前无法打开，请稍后重试。'
 }
 
 export default function FilesPage({ onNavigate }) {
-  const [sessionId, setSessionId] = useState(() => (getToken() ? '' : getGuestSession() || ''))
+  const [sessionId, setSessionId] = useState('')
   const [file, setFile] = useState(null)
   const [progress, setProgress] = useState(0)
   const [attachment, setAttachment] = useState(null)
@@ -91,10 +91,10 @@ export default function FilesPage({ onNavigate }) {
     setBusy('session')
     setError('')
     try {
-      const data = await createSession('上传资料的本机问询')
+      const data = await createSession('上传资料的问询')
       const id = data.session?.session_id || ''
       setSessionId(id)
-      setHint('已新建本机问询会话，可在同一会话里继续上传。')
+      setHint('已新建问询会话，可在同一会话里继续上传。')
     } catch (failure) {
       setError(messageOf(failure))
     } finally {
@@ -174,19 +174,6 @@ export default function FilesPage({ onNavigate }) {
     }
   }
 
-  async function enterIntake() {
-    const text = confirmationText(confirmResult?.confirmed_lines || [])
-    if (!text) return
-    try {
-      await navigator.clipboard.writeText(text)
-      setHint('已复制逐项确认后的文字。到 AI 医生输入框粘贴发送；本页不代你诊断或填值。')
-    } catch {
-      setHint('无法自动复制，请手动选中下方文字后复制，再到 AI 医生发送。')
-      return
-    }
-    onNavigate?.(DOCTOR_PATH)
-  }
-
   const progressState = result ? confirmProgress(result.pages,
     Object.entries(confirmed).filter(([, text]) => text && text.trim()).map(([key]) => key)) : null
   const closeEditor = () => setEditor(null)
@@ -200,8 +187,8 @@ export default function FilesPage({ onNavigate }) {
         <p>上传检查单或复查记录，逐页核对原文与机器识别文字，再决定带什么去问询。</p>
         <p className="tool-note">本页不做诊断，数值由你逐项核对。机器识别，需人工核对；未确认的文字不会进入问询评估。</p>
         <div className="ext-emergency">
-          <span>急症入口始终可直接打开，不受附件状态影响。</span>
-          <a className="button tool-secondary" href={DOCTOR_PATH} onClick={onNavigate}>打开急症入口</a>
+          <span>可以在聊天中上传附件，请助手读取并整理。</span>
+          <a className="button tool-secondary" href={HOME_PATH} onClick={onNavigate}>打开在线聊天</a>
         </div>
       </header>
 
@@ -353,7 +340,6 @@ export default function FilesPage({ onNavigate }) {
               <label>可复制内容（只含你确认过的行）
                 <textarea readOnly rows={5} value={confirmationText(confirmResult.confirmed_lines)} />
               </label>
-              <button type="button" className="button" onClick={enterIntake}>复制并进入问询</button>
             </section>
           ) : null}
 

@@ -35,10 +35,7 @@ CurrentUser = Annotated[User, Depends(current_user)]
 async def optional_user(
     authorization: Annotated[str | None, Header()] = None,
 ) -> User | None:
-    """可选登录态：急症入口与匿名问询不需要账号。
-
-    token 缺失或过期都返回 None，不抛 401——急症指引不能因为登录状态而不可用。
-    """
+    """解析可选身份。平台业务路由在应用入口统一要求有效登录。"""
     if not authorization or not authorization.lower().startswith("bearer "):
         return None
     return sessions.user_from_token(authorization[7:].strip())

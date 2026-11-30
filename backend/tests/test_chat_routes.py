@@ -1,8 +1,9 @@
-"""患者接口的 HTTP 契约回归：匿名可用、登录隔离、旧入口确实已下线。"""
+"""患者接口回归：登录、隔离、历史管理与已下线入口。"""
 
 from __future__ import annotations
 
 import unittest
+import json
 from contextlib import ExitStack
 from unittest.mock import patch
 
@@ -11,8 +12,9 @@ import support
 from fastapi.testclient import TestClient
 
 import main
-from core import db
 from modules.conversation import repository as conversation_repository
+from modules.chat import service as chat_service
+from modules.chat.schemas import AdviceReply, ChatReply
 
 ALL_NO = {
     "sudden": "no", "vision_loss": "no", "curtain": "no",
@@ -25,6 +27,7 @@ class ApiTestCase(unittest.TestCase):
         self.stack = ExitStack()
         self.stack.enter_context(support.temp_database())
         self.stack.enter_context(support.offline_services())
+        self.stack.enter_context(patch.object(chat_service, "platform_client", return_value=TestChatModel()))
         self.client = TestClient(main.app)
 
     def tearDown(self) -> None:
@@ -38,62 +41,42 @@ class ApiTestCase(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
+    def login_headers(self, username: str = "api-user") -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.account(username)['token']}"}
 
-class PublicEndpointTests(ApiTestCase):
-    def test_safety_guide_is_available_without_login(self) -> None:
-        response = self.client.get("/api/patient/safety")
-        self.assertEqual(response.status_code, 200)
-        body = response.json()
-        self.assertTrue(body["guide"])
-        self.assertTrue(body["disclosure"])
 
-    def test_rule_catalog_is_public(self) -> None:
-        response = self.client.get("/api/patient/rules")
-        self.assertEqual(response.status_code, 200)
-        rules = response.json()["rules"]
-        self.assertTrue(all(rule["rule_id"] and rule["version"] for rule in rules))
+class TestChatModel:
+    def agent_action(self, messages, *, schema, tools, **kwargs):
+        turn = json.loads(messages[-1]["content"])
+        text = turn["message"]
+        if schema is AdviceReply or text:
+            assessment = tools[0].invoke({"symptoms": text})
+            if schema is AdviceReply or assessment["level"] in {"emergency", "urgent"}:
+                return AdviceReply.model_validate({**assessment, "known_and_missing": "测试评估结果"})
+        return ChatReply(text="测试回复", symptoms=text)
 
-    def test_anonymous_intake(self) -> None:
-        response = self.client.post(
-            "/api/patient/intake", json={"text": "看屏幕久了两眼有点干"},
+
+class LoginBoundaryTests(ApiTestCase):
+    def test_business_endpoints_require_login(self):
+        cases = (
+            ("get", "/api/patient/sessions"),
+            ("post", "/api/patient/sessions"),
+            ("post", "/api/patient/sessions/missing/messages"),
+            ("post", "/api/patient/sessions/missing/attachments"),
+            ("post", "/api/patient/sessions/missing/reminders"),
+            ("post", "/api/patient/sessions/missing/summary"),
+            ("get", "/api/patient/rules"),
+            ("get", "/api/patient/personal"),
+            ("get", "/api/care-nav/cities"),
         )
-        self.assertEqual(response.status_code, 200, response.text)
-        body = response.json()
-        self.assertEqual(body["card"]["level"], "undetermined")
-        self.assertTrue(body["guest_key"])
-
-    def test_emergency_short_form_needs_no_account(self) -> None:
-        response = self.client.post("/api/patient/intake", json={"flags": ["curtain"]})
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["card"]["level"], "emergency")
-
-    def test_empty_intake_is_rejected(self) -> None:
-        response = self.client.post("/api/patient/intake", json={})
-        self.assertEqual(response.status_code, 400)
-
-
-class GuestKeyTests(ApiTestCase):
-    def test_guest_can_answer_with_the_header_key(self) -> None:
-        created = self.client.post(
-            "/api/patient/intake", json={"text": "看屏幕久了眼睛干"},
-        ).json()
-        session_id = created["session"]["session_id"]
-        key = created["guest_key"]
-        response = self.client.post(
-            f"/api/patient/sessions/{session_id}/answers",
-            json={"answers": ALL_NO},
-            headers={"X-Patient-Key": key},
-        )
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json()["card"]["level"], "self_care")
-
-    def test_missing_key_is_404_not_403(self) -> None:
-        created = self.client.post(
-            "/api/patient/intake", json={"text": "眼睛干"},
-        ).json()
-        session_id = created["session"]["session_id"]
-        response = self.client.get(f"/api/patient/sessions/{session_id}")
-        self.assertEqual(response.status_code, 404)
+        for headers in ({}, {"X-Patient-Key": "retired"}, {"Authorization": "Bearer expired"}):
+            for method, path in cases:
+                with self.subTest(method=method, path=path, headers=list(headers)):
+                    self.assertEqual(self.client.request(method, path, headers=headers).status_code, 401)
+        headers = self.login_headers()
+        self.assertEqual(self.client.get("/api/patient/rules", headers=headers).status_code, 200)
+        self.assertEqual(self.client.get("/api/patient/sessions", headers=headers).json()["items"], [])
+        self.assertEqual(self.client.post("/api/patient/sessions", headers=headers, json={}).status_code, 201)
 
 
 class AccountEndpointTests(ApiTestCase):
@@ -172,17 +155,17 @@ class SessionManagementTests(ApiTestCase):
         history = self.client.get("/api/patient/sessions", headers=headers).json()
         self.assertEqual(history["items"], [before["session"]])
 
-    def test_guest_rename_requires_the_same_key_and_a_valid_title(self) -> None:
-        created = self.client.post("/api/patient/sessions", json={"title": "访客问询"}).json()
+    def test_rename_requires_login_and_a_valid_title(self) -> None:
+        headers = self.login_headers()
+        created = self.client.post("/api/patient/sessions", headers=headers, json={}).json()
         session_id = created["session"]["session_id"]
         path = f"/api/patient/sessions/{session_id}"
-        headers = {"X-Patient-Key": created["guest_key"]}
 
         for credentials in ({}, {"X-Patient-Key": "another-guest-key"}):
             denied = self.client.patch(path, json={"title": "复查"}, headers=credentials)
-            self.assertEqual((denied.status_code, denied.json()), (404, {"detail": "记录不存在"}))
+            self.assertEqual((denied.status_code, denied.json()), (401, {"detail": "未登录"}))
             denied = self.client.delete(path, headers=credentials)
-            self.assertEqual((denied.status_code, denied.json()), (404, {"detail": "记录不存在"}))
+            self.assertEqual((denied.status_code, denied.json()), (401, {"detail": "未登录"}))
         for body in ({}, {"title": "　 "}, {"title": 123}, {"title": "眼" * 61}):
             invalid = self.client.patch(path, json=body, headers=headers)
             self.assertEqual(invalid.status_code, 422, invalid.text)
@@ -210,6 +193,7 @@ class RetiredEndpointTests(ApiTestCase):
         ("post", "/api/generate-report/"),
         ("get", "/api/reports"),
         ("get", "/api/screening/cases"),
+        ("post", "/api/patient/sessions/obsolete/materials"),
         ("put", "/api/account/llm"),
         ("get", "/api/account/llm-presets"),
     )
@@ -243,7 +227,7 @@ class AccountSurfaceTests(ApiTestCase):
 
 
 class PinAndArchiveTests(ApiTestCase):
-    """置顶/归档：对象级一律 404，集合级才 401；归档不等于删除。"""
+    """置顶、归档与账号权限。"""
 
     def _account_session(self, username: str, text: str = "眼睛有点干") -> tuple[dict, str]:
         account = self.account(username)
@@ -354,37 +338,7 @@ class PinAndArchiveTests(ApiTestCase):
             body = {"pinned": True} if suffix == "pin" else {"archived": True}
             for credentials in ({}, other_headers, {"X-Patient-Key": "someone-else"}):
                 denied = self.client.patch(path, json=body, headers=credentials)
-                self.assertEqual((denied.status_code, denied.json()),
-                                 (404, {"detail": "记录不存在"}), (suffix, credentials))
-
-        guest = self.client.post("/api/patient/sessions", json={"title": "访客问询"}).json()
-        guest_id = guest["session"]["session_id"]
-        for credentials in ({}, {"X-Patient-Key": "wrong-key"}):
-            denied = self.client.patch(
-                f"/api/patient/sessions/{guest_id}/pin", json={"pinned": True}, headers=credentials,
-            )
-            self.assertEqual((denied.status_code, denied.json()), (404, {"detail": "记录不存在"}))
-        self.assertEqual(self.client.get("/api/patient/sessions").status_code, 401)
-
-    def test_guest_can_pin_and_archive_with_its_key(self) -> None:
-        guest = self.client.post("/api/patient/sessions", json={"title": "访客问询"}).json()
-        session_id = guest["session"]["session_id"]
-        headers = {"X-Patient-Key": guest["guest_key"]}
-        pinned = self.client.patch(
-            f"/api/patient/sessions/{session_id}/pin", json={"pinned": True}, headers=headers,
-        )
-        self.assertEqual(pinned.status_code, 200, pinned.text)
-        self.assertEqual(
-            self.client.get("/api/patient/sessions", headers=headers).json()["items"][0]["session_id"],
-            session_id,
-        )
-        self.client.patch(
-            f"/api/patient/sessions/{session_id}/archive", json={"archived": True}, headers=headers,
-        )
-        self.assertEqual(
-            self.client.get("/api/patient/sessions?archived=true", headers=headers).json()["items"][0]["session_id"],
-            session_id,
-        )
+                self.assertEqual(denied.status_code, 404 if credentials == other_headers else 401)
 
     def test_invalid_archived_query_is_rejected(self) -> None:
         headers, _ = self._account_session("query-owner")
@@ -400,7 +354,6 @@ class PinAndArchiveTests(ApiTestCase):
         for method, suffix, body in (
             ("post", "/answers", {"text": "又痛了"}),
             ("post", "/reassess", {"text": "症状变化"}),
-            ("post", "/materials", {"text": "检查单原文"}),
             ("post", "/reminders", {"due_text": "一周后复查"}),
             ("post", "/messages", {"client_message_id": "abc123", "text": "还能问吗"}),
         ):
@@ -412,18 +365,7 @@ class PinAndArchiveTests(ApiTestCase):
         self.assertEqual(exported.status_code, 200)
         self.assertIn(session_id, [item["session"]["session_id"] for item in exported.json()["sessions"]])
 
-        # 删除放行：用访客会话验证，避开本机临时库对账号会话的级联写入限制。
-        guest = self.client.post("/api/patient/sessions", json={"title": "访客归档"}).json()
-        guest_id = guest["session"]["session_id"]
-        guest_headers = {"X-Patient-Key": guest["guest_key"]}
-        self.client.patch(
-            f"/api/patient/sessions/{guest_id}/archive",
-            json={"archived": True}, headers=guest_headers,
-        )
-        self.assertEqual(
-            self.client.delete(f"/api/patient/sessions/{guest_id}", headers=guest_headers).json(),
-            {"ok": True},
-        )
+        self.assertEqual(self.client.delete(path, headers=headers).json(), {"ok": True})
 
     def test_export_and_usage_count_archived_sessions(self) -> None:
         headers, session_id = self._account_session("count-owner")

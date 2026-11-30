@@ -1,8 +1,8 @@
 """旧会话表的领域类型。
 
 `conversations` / `messages` 两张表存的是"历史回看"用的转录：会话标题、
-时间，以及每轮消息的角色与正文。患者问询的结构化记录（事实、决策、卡片、
-资料、提醒、摘要）在 `modules.chat.models`。
+时间，以及每轮消息的角色与正文。患者问询的事实、决策和行动卡类型在
+`modules.chat.chat_rules.models`。
 """
 
 from __future__ import annotations

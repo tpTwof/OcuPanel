@@ -8,6 +8,7 @@ import unittest
 from test_chat_routes import ApiTestCase, ALL_NO
 
 from modules.chat import repository as repo
+from modules.chat.chat_rules import repository as rule_repository
 
 
 class ChatExtensionsBTests(ApiTestCase):
@@ -18,11 +19,15 @@ class ChatExtensionsBTests(ApiTestCase):
         self.assertEqual(created.status_code, 200, created.text)
         return headers, created.json()["session"]["session_id"]
 
-    def _guest_session(self, key: str | None = None) -> tuple[dict, str]:
-        created = self.client.post("/api/patient/sessions", json={"guest_key": key})
+    def _owned_session(self, key: str = "message-owner") -> tuple[dict, str]:
+        if not hasattr(self, "_owners"):
+            self._owners = {}
+        if key not in self._owners:
+            self._owners[key] = self.login_headers(key)
+        headers = self._owners[key]
+        created = self.client.post("/api/patient/sessions", json={}, headers=headers)
         self.assertEqual(created.status_code, 201, created.text)
-        data = created.json()
-        return {"X-Patient-Key": data["guest_key"]}, data["session"]["session_id"]
+        return headers, created.json()["session"]["session_id"]
 
     def _send(self, sid: str, headers: dict, mid: str, **payload):
         return self.client.post(
@@ -31,7 +36,7 @@ class ChatExtensionsBTests(ApiTestCase):
         )
 
     def test_quote_and_corrects_round_trip_with_ai_marker(self) -> None:
-        headers, sid = self._guest_session()
+        headers, sid = self._owned_session()
         first = self._send(sid, headers, "turn-1", text="右眼干涩").json()
         user_id = first["user_message"]["id"]
         assistant_id = first["assistant_message"]["id"]
@@ -58,7 +63,7 @@ class ChatExtensionsBTests(ApiTestCase):
         self.assertEqual([item["corrects_message_id"] for item in items].count(user_id), 1)
 
     def test_reference_targets_are_validated_after_ownership(self) -> None:
-        headers, sid = self._guest_session()
+        headers, sid = self._owned_session()
         first = self._send(sid, headers, "turn-1", text="右眼干涩").json()
         user_id = first["user_message"]["id"]
         assistant_id = first["assistant_message"]["id"]
@@ -84,8 +89,8 @@ class ChatExtensionsBTests(ApiTestCase):
 
     def test_cross_session_reference_is_404_and_writes_nothing(self) -> None:
         key = "reference-guest-key-1234"
-        headers, first_sid = self._guest_session(key=key)
-        headers_b, second_sid = self._guest_session(key=key)
+        headers, first_sid = self._owned_session(key=key)
+        headers_b, second_sid = self._owned_session(key=key)
         turn = self._send(first_sid, headers, "turn-1", text="右眼干涩").json()
         user_id = turn["user_message"]["id"]
         assistant_id = turn["assistant_message"]["id"]
@@ -95,10 +100,10 @@ class ChatExtensionsBTests(ApiTestCase):
                 denied = self._send(second_sid, headers_b, f"{field}-bad", text="左眼也干", **{field: target})
                 self.assertEqual((denied.status_code, denied.json()), (404, {"detail": "记录不存在"}))
         self.assertEqual(repo.list_messages(second_sid), [])
-        self.assertEqual(repo.list_facts(second_sid), [])
+        self.assertEqual(rule_repository.list_facts(second_sid), [])
 
     def test_fingerprint_includes_reference_targets(self) -> None:
-        headers, sid = self._guest_session()
+        headers, sid = self._owned_session()
         first = self._send(sid, headers, "turn-1", text="右眼干涩").json()
         user_id = first["user_message"]["id"]
         assistant_id = first["assistant_message"]["id"]
@@ -137,10 +142,10 @@ class ChatExtensionsBTests(ApiTestCase):
         self.assertTrue(original["text"].startswith("右眼有点干"))
         self.assertEqual(original["corrects_message_id"], None)
         # intake 自带一条 undetermined 决定；原始问询的 self_care 决定必须原样保留。
-        decisions = repo.list_decisions(sid)
+        decisions = rule_repository.list_decisions(sid)
         self.assertEqual([item["level"] for item in decisions], ["undetermined", "self_care", "emergency"])
         self.assertEqual(decisions[-2]["decision_id"], original_decision)
-        cards = repo.list_cards(sid)
+        cards = rule_repository.list_cards(sid)
         self.assertEqual([item["level"] for item in cards], ["undetermined", "self_care", "emergency"])
         self.assertEqual(cards[-2]["decision_id"], original_decision)
 
@@ -148,9 +153,9 @@ class ChatExtensionsBTests(ApiTestCase):
                                answers=ALL_NO, corrects_message_id=original_user)
         self.assertEqual(downgrade.status_code, 200, downgrade.text)
         self.assertEqual(downgrade.json()["card"]["level"], "emergency")
-        self.assertEqual([item["level"] for item in repo.list_decisions(sid)],
+        self.assertEqual([item["level"] for item in rule_repository.list_decisions(sid)],
                          ["undetermined", "self_care", "emergency", "emergency"])
-        self.assertEqual(repo.previous_referral(sid)["level"], "emergency")
+        self.assertEqual(rule_repository.previous_referral(sid)["level"], "emergency")
 
     def test_ai_marker_and_references_survive_stream_and_export(self) -> None:
         headers, sid = self._account_session("export-owner")

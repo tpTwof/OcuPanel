@@ -1,7 +1,4 @@
-"""文件与附件编排：限制校验、占位识别、逐项确认与归属校验。
-
-绝不诊断、不填检查值、不改分级；未逐项确认的行不进入任何模型/规则输入。
-"""
+"""附件校验、存储、确认与授权后的聊天读取。"""
 
 from __future__ import annotations
 
@@ -10,7 +7,13 @@ import hmac
 import io
 import json
 from datetime import date, datetime, timedelta, timezone
+from pathlib import PureWindowsPath
 from typing import Any
+from xml.etree import ElementTree
+from zipfile import BadZipFile, ZipFile
+
+from pypdf import PdfReader
+from pypdf.errors import PyPdfError
 
 from core import db
 from core.exceptions import ApplicationError
@@ -122,6 +125,42 @@ def authorize_attachment(identity: Identity, attachment_id: str) -> Any:
     elif not hmac.compare_digest(row["guest_key_hash"] or "", identity.guest_hash):
         raise ApplicationError(404, "附件不存在")
     return row
+
+
+def chat_attachment(user_id: str, session_id: str, attachment_id: str) -> Any:
+    row = authorize_attachment(Identity(user_id=user_id, guest_hash=None), attachment_id)
+    if row["session_id"] != session_id:
+        raise ApplicationError(404, "附件不存在")
+    return row
+
+
+def read_for_chat(user_id: str, session_id: str, attachment_id: str) -> tuple[str, str, bytes | None]:
+    """读取会话附件。图片字节交给调用方的在线模型。"""
+    row = chat_attachment(user_id, session_id, attachment_id)
+    name = row["file_name"]
+    data = row["file_blob"]
+    suffix = PureWindowsPath(name).suffix.lower()
+    if suffix in {".png", ".jpg", ".jpeg"}:
+        mime = "image/png" if suffix == ".png" else "image/jpeg"
+        return name, mime, data
+    try:
+        if suffix == ".pdf":
+            document = PdfReader(io.BytesIO(data))
+            text = "\n".join(page.extract_text() or "" for page in document.pages[:MAX_PAGES])
+        elif suffix == ".docx":
+            with ZipFile(io.BytesIO(data)) as document, document.open("word/document.xml") as xml:
+                raw = xml.read(2 * MAX_BYTES + 1)
+                if len(raw) > 2 * MAX_BYTES:
+                    return name, "", None
+            root = ElementTree.fromstring(raw)
+            text = "\n".join("".join(p.itertext()) for p in root.iter(
+                "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}p",
+            ))
+        else:
+            text = data.decode("utf-8-sig")
+    except (PyPdfError, ElementTree.ParseError, BadZipFile, OSError, UnicodeError, ValueError, KeyError):
+        return name, "", None
+    return name, text.strip()[:16000], None
 
 
 def _retention(is_account: bool, now: float) -> str:

@@ -13,12 +13,13 @@ from typing import AsyncIterator
 
 import uvicorn
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from common.deps import current_user
 from core import config
 from core import db
 from core.exceptions import ApplicationError
@@ -65,10 +66,7 @@ async def setup_cache(app: FastAPI) -> AsyncIterator[None]:
     )
     logger.info("文件附件启动清理 %d 条", removed_files)
     if not config.PLATFORM_LLM_API_KEY:
-        logger.warning(
-            "未配置平台模型（PLATFORM_LLM_API_KEY）：行动卡仍按规则生成，"
-            "解释文字使用固定模板。急症指引不受影响。"
-        )
+        logger.warning("未配置平台模型（PLATFORM_LLM_API_KEY）：聊天生成不可用。")
 
     try:
         yield
@@ -78,7 +76,7 @@ async def setup_cache(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(
     title="OcuPanel API",
-    description="24 小时 AI 眼科自助指引：症状事实、风险分级与行动卡",
+    description="面向已登录用户的在线 AI 眼科自助指引",
     version="2.0.0",
     lifespan=setup_cache,
 )
@@ -111,15 +109,18 @@ app.add_middleware(
 )
 
 app.include_router(account_router, prefix="/api")
-app.include_router(chat_router, prefix="/api")
-app.include_router(conversation_router, prefix="/api")
-app.include_router(eye_records_router, prefix="/api")
-app.include_router(eye_archive_router, prefix="/api")
-app.include_router(plan_router, prefix="/api")
-app.include_router(visit_prep_router, prefix="/api")
-app.include_router(care_nav_router, prefix="/api")
-app.include_router(clinic_guide_router, prefix="/api")
-app.include_router(files_router, prefix="/api")
+for router in (
+    chat_router,
+    conversation_router,
+    eye_records_router,
+    eye_archive_router,
+    plan_router,
+    visit_prep_router,
+    care_nav_router,
+    clinic_guide_router,
+    files_router,
+):
+    app.include_router(router, prefix="/api", dependencies=[Depends(current_user)])
 
 
 @app.middleware("http")

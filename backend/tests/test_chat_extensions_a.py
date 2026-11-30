@@ -21,11 +21,15 @@ class ChatExtensionsATests(ApiTestCase):
         self.assertEqual(created.status_code, 200, created.text)
         return headers, created.json()["session"]["session_id"]
 
-    def _guest_session(self, key: str | None = None) -> tuple[dict, str]:
-        created = self.client.post("/api/patient/sessions", json={"guest_key": key})
+    def _owned_session(self, key: str = "message-owner") -> tuple[dict, str]:
+        if not hasattr(self, "_owners"):
+            self._owners = {}
+        if key not in self._owners:
+            self._owners[key] = self.login_headers(key)
+        headers = self._owners[key]
+        created = self.client.post("/api/patient/sessions", json={}, headers=headers)
         self.assertEqual(created.status_code, 201, created.text)
-        data = created.json()
-        return {"X-Patient-Key": data["guest_key"]}, data["session"]["session_id"]
+        return headers, created.json()["session"]["session_id"]
 
     def _send(self, sid: str, headers: dict, mid: str, **payload):
         return self.client.post(
@@ -42,8 +46,7 @@ class ChatExtensionsATests(ApiTestCase):
 
         self.assertEqual(self.client.post(base, json={}).status_code, 401)
         guest_search = self.client.post(base, json={}, headers={"X-Patient-Key": "k" * 20})
-        self.assertEqual(guest_search.status_code, 200)
-        self.assertEqual(guest_search.json()["items"], [])
+        self.assertEqual(guest_search.status_code, 401)
 
         matched = self.client.post(base, headers=headers, json={"query": "复查"})
         self.assertEqual(matched.status_code, 200, matched.text)
@@ -138,7 +141,7 @@ class ChatExtensionsATests(ApiTestCase):
         body = {"tags": [" 复查准备 ", "读检查单", "复查准备"]}
         for credentials in ({}, other_headers, {"X-Patient-Key": "wrong-key"}):
             denied = self.client.put(path, headers=credentials, json=body)
-            self.assertEqual((denied.status_code, denied.json()), (404, {"detail": "记录不存在"}))
+            self.assertEqual(denied.status_code, 404 if credentials == other_headers else 401)
 
         before = self.client.get(f"/api/patient/sessions/{sid}", headers=headers).json()["session"]["updated_at"]
         saved = self.client.put(path, headers=headers, json=body)
@@ -160,9 +163,9 @@ class ChatExtensionsATests(ApiTestCase):
         self.assertEqual((denied.status_code, denied.json()), (409, {"detail": "请先恢复归档对话"}))
         self.assertEqual(self.client.get(f"/api/patient/sessions/{sid}", headers=headers).status_code, 200)
 
-    def test_tag_rows_cascade_on_delete_and_guest_purge(self) -> None:
-        guest, sid = self._guest_session()
-        self.client.put(f"/api/patient/sessions/{sid}/tags", headers=guest, json={"tags": ["复查"]})
+    def test_tag_rows_cascade_on_delete(self) -> None:
+        owner, sid = self._owned_session()
+        self.client.put(f"/api/patient/sessions/{sid}/tags", headers=owner, json={"tags": ["复查"]})
         with db.connect() as conn:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM care_session_tags WHERE session_id = ?",
                                           (sid,)).fetchone()[0], 1)
@@ -173,8 +176,8 @@ class ChatExtensionsATests(ApiTestCase):
 
     def test_message_pagination_keeps_legacy_full_response_and_guards_cursors(self) -> None:
         key = "pagination-guest-key-1234"
-        headers, sid = self._guest_session(key=key)
-        other_headers, other_sid = self._guest_session(key=key)
+        headers, sid = self._owned_session(key=key)
+        other_headers, other_sid = self._owned_session(key=key)
         for index in range(5):
             response = self._send(sid, headers, f"turn-{index}", text=f"第 {index} 轮右眼干涩")
             self.assertEqual(response.status_code, 200, response.text)
@@ -209,7 +212,7 @@ class ChatExtensionsATests(ApiTestCase):
         first = self.client.get(path, headers=headers, params={"limit": 3}).json()
         cases = (
             (headers, other_sid, first["next_cursor"], 422),
-            ({"X-Patient-Key": "wrong-key"}, sid, first["next_cursor"], 404),
+            ({"X-Patient-Key": "wrong-key"}, sid, first["next_cursor"], 401),
             (headers, sid, first["next_cursor"][:-2] + "zz", 422),
             (headers, sid, "not-a-cursor", 422),
         )
@@ -234,7 +237,7 @@ class ChatExtensionsATests(ApiTestCase):
 
         for credentials in ({}, other_headers):
             self.assertEqual(self.client.put(bookmark_path, headers=credentials,
-                                             json={"bookmarked": True}).status_code, 404)
+                                             json={"bookmarked": True}).status_code, 404 if credentials else 401)
         self.assertEqual(self.client.put(f"/api/patient/sessions/{sid}/messages/missing/bookmark",
                                          headers=headers, json={"bookmarked": True}).status_code, 404)
         self.assertEqual(self.client.put(bookmark_path, headers=headers, json={}).status_code, 422)

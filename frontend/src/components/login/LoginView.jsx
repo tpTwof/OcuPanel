@@ -57,7 +57,6 @@ export default function LoginView({ onDone }) {
     <main className="login-page">
       <LoginPage
         onAuthed={() => onDone(target)}
-        onClose={() => onDone(target)}
       />
     </main>
   )

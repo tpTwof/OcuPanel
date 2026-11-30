@@ -238,7 +238,7 @@ export default function ClinicGuidePage({ onLogin, onNavigate }) {
           <h2 id="clinic-institution-title">机构端</h2>
           {!token ? (
             <div className="ext-notice">
-              <p>机构端需要机构账号登录后才能维护；不登录仍可使用患者扫码端。</p>
+              <p>登录后可查看发布的指南。维护指南需要机构账号权限。</p>
               <button type="button" className="button" onClick={onLogin}>登录后继续</button>
             </div>
           ) : null}

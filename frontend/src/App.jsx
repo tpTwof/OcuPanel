@@ -7,32 +7,23 @@ import SettingsView from './components/SettingsView.jsx'
 import Sidebar from './components/Sidebar.jsx'
 import ToolsWorkspace from './components/ToolsWorkspace.jsx'
 import ConversationView from './components/patient/ConversationView.jsx'
-import { ARCHIVE_PATH, HOME_PATH, LOGIN_PATH } from './routes.js'
-import { SAFETY_FALLBACK, cacheGuide, readCachedGuide } from './patient/safetyFallback.js'
+import { ARCHIVE_PATH, HOME_PATH } from './routes.js'
 import {
   archiveSession,
   AuthError,
   createSession,
   deleteSession,
-  ensureGuestKey,
-  fetchMe,
-  fetchSafetyGuide,
   fetchSession,
-  getGuestKey,
-  getGuestSession,
   getToken,
   listSessions,
   newMessageId,
   logout as apiLogout,
   pinSession,
   renameSession,
-  saveGuestKey,
-  saveGuestSession,
   saveReminder,
   saveSummary,
   sendMessage,
   setToken,
-  subscribeToToken,
   uploadChatFiles
 } from './api.js'
 
@@ -91,10 +82,8 @@ function subscribeToWorkspaceWidth(listener) {
 }
 
 // 设置和工具各有分类导航。切换版面时保留对话组件，回到聊天可继续当前记录和草稿。
-function DoctorWorkspace({ page, onLogin, onNavigate, onLeaveTool, children }) {
-  const [booting, setBooting] = useState(true)
-  const [user, setUser] = useState(null)
-  const [guide, setGuide] = useState(() => readCachedGuide() || SAFETY_FALLBACK)
+function DoctorWorkspace({ page, authenticatedUser, onLogin, onNavigate, onLeaveTool, children }) {
+  const [user, setUser] = useState(authenticatedUser)
   const narrow = useSyncExternalStore(subscribeToWorkspaceWidth, isNarrowDoctorWorkspace)
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true)
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
@@ -109,7 +98,6 @@ function DoctorWorkspace({ page, onLogin, onNavigate, onLeaveTool, children }) {
   const [sessions, setSessions] = useState([])
   const [archivedSessions, setArchivedSessions] = useState([])
   const [personalSection, setPersonalSection] = useState('reminders')
-  const [personalAsGuest, setPersonalAsGuest] = useState(false)
   const [busyScopes, setBusyScopes] = useState(() => new Set())
   const [error, setError] = useState('')
   const [sessionAction, setSessionAction] = useState(null)
@@ -128,11 +116,10 @@ function DoctorWorkspace({ page, onLogin, onNavigate, onLeaveTool, children }) {
   const isSettings = view === 'settings'
   const visible = page === HOME_PATH
   const settingsOpen = visible && isSettings
-  const toolsOpen = !visible && page !== LOGIN_PATH
+  const toolsOpen = !visible
   const sectionOpen = settingsOpen || toolsOpen
   const currentScope = view === 'session' ? current?.session?.session_id : view === 'home' ? `draft:${chatKey}` : view
   const busy = busyScopes.has(currentScope) || busyScopes.has(`change:${currentScope}`)
-  const currentIsGuest = current?.session?.user_id === null
   // 归档只是从日常列表移走：计数、清空历史与导出都要把它算进来。
   const accountSessions = isSettings && user
     ? [...sessions, ...archivedSessions].filter((item) => item.user_id === user.id)
@@ -153,10 +140,9 @@ function DoctorWorkspace({ page, onLogin, onNavigate, onLeaveTool, children }) {
   // 两个列表各用自己的请求序号：同时刷新时互不作废，但仍保留 token/key 竞态守卫。
   const refreshSessions = useCallback(async ({ archived = false } = {}) => {
     const token = getToken()
-    const key = getGuestKey()
     const request = archived ? ++archiveRequest.current : ++historyRequest.current
     const isCurrent = () => request === (archived ? archiveRequest.current : historyRequest.current)
-      && token === getToken() && key === getGuestKey()
+      && token === getToken()
     try {
       const data = await listSessions({ archived })
       if (!isCurrent()) return
@@ -179,94 +165,11 @@ function DoctorWorkspace({ page, onLogin, onNavigate, onLeaveTool, children }) {
     refreshSessions({ archived: true })
   }, [refreshSessions])
 
-  // 切换账号时清理账号记录，保留正在查看的访客对话与未发送的草稿。
-  useEffect(() => {
-    let alive = true
-    let previousToken = getToken()
-    const unsubscribe = subscribeToToken(() => {
-      const token = getToken()
-      if (token === previousToken) return
-      previousToken = token
-      selectionEpoch.current += 1
-      intakeRetry.current = null
-      messageRetry.current.clear()
-      setConversation((previous) => previous.current?.session?.user_id
-        ? { current: null, chatKey: previous.chatKey + 1 } : previous)
-      setView((previous) => previous === 'personal' ? 'home' : previous)
-      setError('')
-      setSessionAction(null)
-      setUser(null)
-      setSessions([])
-      setArchivedSessions([])
-      if (token) {
-        fetchMe()
-          .then((data) => {
-            if (alive && getToken() === token) setUser(data.user)
-          })
-          .catch(() => {
-            /* 历史与身份按当前凭据重新加载 */
-          })
-      }
-      reloadHistory()
-    })
-    return () => {
-      alive = false
-      unsubscribe()
-    }
-  }, [reloadHistory])
-
-  // 首屏：急症清单先落地（服务端失败也有本地副本），再恢复登录态与匿名记录
-  useEffect(() => {
-    let alive = true
-    fetchSafetyGuide()
-      .then((data) => {
-        if (!alive) return
-        setGuide(data)
-        cacheGuide(data)
-      })
-      .catch(() => {
-        /* 保留本地副本，首屏仍然可用 */
-      })
-
-    const token = getToken()
-    if (token) {
-      fetchMe()
-        .then((data) => {
-          if (!alive || getToken() !== token) return
-          setUser(data.user)
-        })
-        .catch(() => { if (alive && getToken() === token) setToken('') })
-        .finally(() => alive && reloadHistory())
-    }
-
-    const guestSession = getGuestSession()
-    if (guestSession && !token) {
-      const epoch = selectionEpoch.current
-      fetchSession(guestSession)
-        .then((detail) => {
-          if (!alive || epoch !== selectionEpoch.current || getToken() || getGuestSession() !== guestSession) return
-          updateCurrent(() => fromDetail(detail))
-          setView('session')
-        })
-        .catch((err) => {
-          if (err.status === 404 && getGuestSession() === guestSession) saveGuestSession('')
-        })
-    }
-
-    if (!token) {
-      ensureGuestKey()
-      reloadHistory()
-    }
-    setBooting(false)
-
-    return () => {
-      alive = false
-    }
-  }, [reloadHistory])
+  useEffect(() => { reloadHistory() }, [reloadHistory])
 
   useEffect(() => {
     if (workspaceContent.current) workspaceContent.current.inert = narrow && sidebarOpen
-  }, [narrow, sidebarOpen, booting])
+  }, [narrow, sidebarOpen])
 
   useEffect(() => {
     if (!visible) return
@@ -279,8 +182,6 @@ function DoctorWorkspace({ page, onLogin, onNavigate, onLeaveTool, children }) {
   }, [page])
 
   const applyResult = (data) => {
-    if (data?.guest_key) saveGuestKey(data.guest_key)
-    if (data?.session?.session_id && !data.session.user_id) saveGuestSession(data.session.session_id)
     updateCurrent((previous) => mergeResult(previous, data))
     setView('session')
     reloadHistory()
@@ -308,17 +209,8 @@ function DoctorWorkspace({ page, onLogin, onNavigate, onLeaveTool, children }) {
       if (selectionEpoch.current !== epoch) return null
       if (err instanceof AuthError) {
         setUser(null)
-        // 401 只表示「这次动作需要登录」，不是「整个应用需要登录」：
-        // 账号会话被清掉后回到首页，匿名会话不清（它本来就不属于账号），
-        // 也不会把用户踢去 /login —— 登录是可选的。
-        const wasAccountSession = Boolean(current?.session?.user_id)
-        if (wasAccountSession) resetSession()
-        setView((currentView) => {
-          if (wasAccountSession) return 'home'
-          if (currentView === 'home' || currentView === 'session') return current ? 'session' : 'home'
-          return currentView
-        })
-        setError('登录已过期，请重新登录。已登录记录需要重新登录后才能查看。')
+        resetSession()
+        setView('home')
         return null
       }
       setError(describeError(err))
@@ -334,7 +226,7 @@ function DoctorWorkspace({ page, onLogin, onNavigate, onLeaveTool, children }) {
       const signature = JSON.stringify({ ...payload, client_message_id: undefined })
       let pending = intakeRetry.current
       if (!pending) {
-        const title = payload.text || (payload.material_text ? '检查单文字咨询' : '新的眼部问询')
+        const title = payload.text || '新的眼部问询'
         const created = await createSession(title.slice(0, 60))
         pending = { signature, sessionId: created.session.session_id, id: newMessageId() }
       } else if (pending.signature !== signature) {
@@ -363,9 +255,7 @@ function DoctorWorkspace({ page, onLogin, onNavigate, onLeaveTool, children }) {
     const requestId = messageRetry.current.get(retryKey) || payload.client_message_id
     messageRetry.current.set(retryKey, requestId)
     const data = await withBusy(async () => {
-      const result = await sendMessage(sessionId, { ...payload, client_message_id: requestId }, onProgress, {
-        asGuest: currentIsGuest,
-      })
+      const result = await sendMessage(sessionId, { ...payload, client_message_id: requestId }, onProgress)
       messageRetry.current.delete(retryKey)
       if (epoch !== selectionEpoch.current && token === getToken()) {
         updateCurrent((previous) => previous?.session?.session_id === sessionId ? mergeResult(previous, result) : previous)
@@ -395,7 +285,7 @@ function DoctorWorkspace({ page, onLogin, onNavigate, onLeaveTool, children }) {
         session = created.session
         intakeRetry.current ??= { sessionId: session.session_id }
       }
-      const uploaded = await uploadChatFiles(session.session_id, files, session.user_id === null)
+      const uploaded = await uploadChatFiles(session.session_id, files)
       return { session, ...uploaded }
     })
     if (result) {
@@ -406,7 +296,7 @@ function DoctorWorkspace({ page, onLogin, onNavigate, onLeaveTool, children }) {
 
   const handleReminder = async (payload) => {
     if (!current?.session?.session_id) return
-    const data = await withBusy(() => saveReminder(current.session.session_id, payload, { asGuest: currentIsGuest }))
+    const data = await withBusy(() => saveReminder(current.session.session_id, payload))
     if (data?.reminder) {
       updateCurrent((previous) =>
         previous ? { ...previous, reminders: [...(previous.reminders || []), data.reminder] } : previous
@@ -418,7 +308,7 @@ function DoctorWorkspace({ page, onLogin, onNavigate, onLeaveTool, children }) {
   const handleSummary = async (adviceMessageId, onProgress) => {
     if (!current?.session?.session_id) return false
     const data = await withBusy(() =>
-      saveSummary(current.session.session_id, adviceMessageId, onProgress, { asGuest: currentIsGuest }),
+      saveSummary(current.session.session_id, adviceMessageId, onProgress),
     )
     return Boolean(data?.summary_id)
   }
@@ -436,8 +326,7 @@ function DoctorWorkspace({ page, onLogin, onNavigate, onLeaveTool, children }) {
   const changeSession = (sessionId, request, apply) => {
     if (!canChangeSession(sessionId)) return null
     const token = getToken()
-    const guestKey = getGuestKey()
-    const sameIdentity = () => getToken() === token && (Boolean(token) || getGuestKey() === guestKey)
+    const sameIdentity = () => getToken() === token
     return runPending(`change:${sessionId}`, async () => {
       try {
         const result = await request()
@@ -492,7 +381,6 @@ function DoctorWorkspace({ page, onLogin, onNavigate, onLeaveTool, children }) {
         setSessions((previous) => previous.filter((item) => item.session_id !== sessionId))
         setArchivedSessions((previous) => [moved, ...previous.filter((item) => item.session_id !== sessionId)])
         if (isCurrent) {
-          if (getGuestSession() === sessionId) saveGuestSession('')
           resetSession()
         }
       } else {
@@ -518,7 +406,6 @@ function DoctorWorkspace({ page, onLogin, onNavigate, onLeaveTool, children }) {
   }
 
   const forgetSessions = (deleted) => {
-    if (deleted.has(getGuestSession())) saveGuestSession('')
     setSessions((previous) => previous.filter((item) => !deleted.has(item.session_id)))
     setArchivedSessions((previous) => previous.filter((item) => !deleted.has(item.session_id)))
     setConversation((previous) => deleted.has(previous.current?.session?.session_id)
@@ -528,7 +415,7 @@ function DoctorWorkspace({ page, onLogin, onNavigate, onLeaveTool, children }) {
   const handleDelete = async (session) => {
     const sessionId = session.session_id
     try {
-      const result = await changeSession(sessionId, () => deleteSession(sessionId, { asGuest: session.user_id === null }), () => {
+      const result = await changeSession(sessionId, () => deleteSession(sessionId), () => {
         forgetSessions(new Set([sessionId]))
         reloadHistory()
       })
@@ -578,15 +465,12 @@ function DoctorWorkspace({ page, onLogin, onNavigate, onLeaveTool, children }) {
           chatKey: sameSession ? previous.chatKey : previous.chatKey + 1,
         }
       })
-      if (!detail.session.user_id) saveGuestSession(sessionId)
       setView('session')
     }
   }
 
-  const handlePersonal = (section = 'reminders', asGuest = !getToken()) => {
+  const handlePersonal = (section = 'reminders') => {
     selectionEpoch.current += 1
-    if (asGuest) ensureGuestKey()
-    setPersonalAsGuest(asGuest)
     setPersonalSection(section)
     setError('')
     setView('personal')
@@ -611,18 +495,8 @@ function DoctorWorkspace({ page, onLogin, onNavigate, onLeaveTool, children }) {
       loggingOut.current = false
     }
     if (getToken() === token) {
-      ensureGuestKey()
       setToken('')
     }
-  }
-
-  if (booting) {
-    return (
-      <div className="boot" role="status">
-        <span className="spinner" aria-hidden="true" />
-        正在加载…
-      </div>
-    )
   }
 
   return (
@@ -670,20 +544,18 @@ function DoctorWorkspace({ page, onLogin, onNavigate, onLeaveTool, children }) {
             key={chatKey}
             current={current}
             hidden={!isChat || !visible}
-            guide={guide}
             busy={busy}
             error={error}
-            showGuestScope={Boolean(user) && currentIsGuest}
             onMessage={current ? handleMessage : handleIntake}
             onUpload={handleUpload}
             onReminder={handleReminder}
             onSummary={handleSummary}
             onDelete={() => requestSessionAction('delete', current?.session)}
-            onPersonal={(section) => handlePersonal(section, currentIsGuest || !getToken())}
+            onPersonal={(section) => handlePersonal(section)}
           />
 
           {view === 'personal' ? (
-            <PersonalView key={`${personalSection}:${personalAsGuest}`} initialSection={personalSection} isGuest={personalAsGuest}
+            <PersonalView key={personalSection} initialSection={personalSection}
               onBack={() => setView(current ? 'session' : 'home')} />
           ) : null}
 
@@ -692,11 +564,10 @@ function DoctorWorkspace({ page, onLogin, onNavigate, onLeaveTool, children }) {
           ) : null}
         </main>
 
-        {page === LOGIN_PATH ? <div className="app-main login-host">{children}</div> : null}
       </div>
       {settingsOpen ? (
         <SettingsView
-          key={user?.id || 'guest'}
+          key={user?.id}
           user={user}
           sessionCount={accountSessions.length}
           archivedSessions={archivedSessions}

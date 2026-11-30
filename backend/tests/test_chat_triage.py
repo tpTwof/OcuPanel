@@ -10,7 +10,7 @@ import unittest
 
 import support  # noqa: F401 - 把 backend 加进 sys.path
 
-from modules.chat.utils import safety_rules, signals, triage
+from modules.chat.chat_rules import safety_rules, signals, triage
 
 NOW = "2026-11-27T10:00:00"
 ALL_NO = {

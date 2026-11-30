@@ -41,15 +41,11 @@ LLM_MAX_RETRIES = int(os.getenv("LLM_MAX_RETRIES", "1"))
 # 关闭 DeepSeek 的 thinking 模式以显著提速（1=关闭，默认关闭 thinking）
 LLM_DISABLE_THINKING = (os.getenv("LLM_DISABLE_THINKING", "1") != "0")
 
-# 患者问询与行动卡
+# 患者问询
 # 一轮最多追问几个问题。超过三个时患者往往只回答其中一条，分级仍然不确定。
 PATIENT_MAX_QUESTIONS = int(os.getenv("PATIENT_MAX_QUESTIONS", "3"))
-# 未登录（急症入口）会话保留天数。到期由启动清理删除，避免匿名记录长期堆积。
+# 旧版本访客会话保留天数，供启动时清理存量。
 PATIENT_GUEST_RETENTION_DAYS = int(os.getenv("PATIENT_GUEST_RETENTION_DAYS", "30"))
-# 是否允许模型润色行动卡说明。关闭时只用固定模板，便于故障演练与离线验收。
-PATIENT_NARRATIVE_ENABLED = (os.getenv("PATIENT_NARRATIVE_ENABLED", "1") != "0")
-# 模型说明的字数上限。超过即视为失控，回退固定模板。
-PATIENT_NARRATIVE_MAX_CHARS = int(os.getenv("PATIENT_NARRATIVE_MAX_CHARS", "600"))
 # 自护规则是否只对成人生效。儿童/孕产期/近期眼部手术一律走保守就医指引。
 PATIENT_ADULT_ONLY_SELF_CARE = (os.getenv("PATIENT_ADULT_ONLY_SELF_CARE", "1") != "0")
 # 儿童资料收集由部署方在完成试点准备后开启。关闭时仍能读取、导出和删除既有资料。
@@ -62,7 +58,7 @@ if PATIENT_MAX_QUESTIONS <= 0:
 if PATIENT_GUEST_RETENTION_DAYS < 0:
     raise ValueError("PATIENT_GUEST_RETENTION_DAYS must not be negative")
 
-# 知识检索（解释与科普条款）。RAG_ENABLED=0 可退回纯规则，便于 A/B 对比。
+# 知识检索（解释与科普条款）。RAG_ENABLED=0 关闭检索工具的查询结果。
 RAG_ENABLED = (os.getenv("RAG_ENABLED", "1") != "0")
 # 证据条数。患者解释只需少量条款，取 12 会显著拉长提示词与耗时。
 RAG_TOP_K = int(os.getenv("RAG_TOP_K", "6"))

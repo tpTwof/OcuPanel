@@ -1,6 +1,6 @@
 # 数据对象
 
-患者问询使用三个核心领域对象和对应的存储表。类型定义在 [`backend/modules/chat/models.py`](../backend/modules/chat/models.py)。
+患者问询使用三个核心领域对象和对应的存储表。类型定义在 [`backend/modules/chat/chat_rules/models.py`](../backend/modules/chat/chat_rules/models.py)。
 
 ## PatientFact（患者事实）
 
@@ -75,21 +75,21 @@
 | `visit_prep_sheets` | 账号准备单内容、递增版本、创建及更新时间、首次写入时的授权角色和告知确认。 |
 | `visit_prep_creations` / `visit_prep_cursor_key` | 账号范围的 24 小时创建幂等记录，以及分页游标签名密钥。删除准备单时清空幂等记录的内容摘要和记录 ID。 |
 | `conversations` / `messages` | 会话与消息，用于患者问询的请求与结论摘要 |
-| `care_sessions` | 一次患者问询：归属（`user_id` 或 `guest_key_hash`）、标题、累积的原始输入（`complaint` / `answers` / `flags`）与最近一张行动卡 |
+| `care_sessions` | 一次患者问询：归属（`user_id`；`guest_key_hash` 留作旧库兼容）、标题、累积的原始输入（`complaint` / `answers` / `flags`）与最近一次评估 |
 | `care_events` | 会话内的输入事件及递增版本 |
 | `care_messages` | 有序用户消息、AI 回复、追问引用、结果状态、卡片关系及幂等键 |
 | `care_facts` | 上面定义的 `PatientFact`，按会话累积 |
 | `care_decisions` | 每次分级的 `CareDecision` 快照（JSON） |
-| `care_cards` | 行动卡版本化快照（JSON），`version` 递增 |
-| `care_materials` | 患者粘贴的检查单原文，整段保留不改写 |
+| `care_cards` | 评估版本快照（JSON），`version` 递增 |
+| `care_materials` | 历史粘贴资料表，供存量兼容 |
 | `care_reminders` | 提醒：时间文字、来源类型、原文以及可选的资料行和卡片 ID |
 | `care_summaries` | 生成过的就医摘要快照 |
 
-匿名问询（急症入口）不建 `conversations` 行，只写 `care_sessions` 与它下面的记录，用 `guest_key` 的哈希认领。登录问询建对应的 `conversations` 行。新连续对话由 `care_messages` 统一保存，兼容接口的历史摘要仍写入 `messages`。
+新会话使用已登录账号。聊天建议在 `care_messages` 保存普通回复正文及 `meta.advice` 五段结构。附件单独保存在文件模块，由会话内工具读取。历史转录继续保存在 `messages`。
 
 级联删除：删除 `care_sessions` 会连带删掉它的全部记录；删除登录问询时同时删除对应的 `conversations` 行。
 
-已知的展示限制：事实是**追加**记录，同一句原文后补上的眼别不会改写先前那条事实的 `confirm_status`。行动卡与摘要使用当前合并输入，历史事实保留生成时的确认状态。资料更正追加到核对记录，原文始终可回看。
+已知的展示限制：事实是**追加**记录，同一句原文后补上的眼别不会改写先前那条事实的 `confirm_status`。评估与摘要使用当前合并输入，历史事实保留生成时的确认状态。资料更正追加到核对记录，原文始终可回看。
 
 ## 领域类型的归属
 
@@ -99,7 +99,7 @@
 | --- | --- |
 | `modules/*/models.py` | 领域类型：`User`、`PatientFact`、`CareDecision`、`ActionCard` |
 | `modules/*/schemas.py` | 请求/响应契约：Pydantic 模型 |
-| `modules/chat/utils/safety_rules.py` | 规则本身（含版本与来源），不是数据类型 |
+| `modules/chat/chat_rules/safety_rules.py` | 规则定义、版本与来源 |
 
 ## 旧数据
 

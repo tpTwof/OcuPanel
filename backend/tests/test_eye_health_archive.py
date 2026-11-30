@@ -80,14 +80,14 @@ class EyeHealthArchiveTests(unittest.TestCase):
         return self.expect(self.client.post(GROWTH, headers=self.first, json=payload), 201)["id"]
 
     def test_member_enrollment_and_identity(self):
-        public = self.expect(self.client.get(f"{ROOT}/availability"), 200)
+        public = self.expect(self.client.get(f"{ROOT}/availability", headers=self.first), 200)
         self.assertEqual(public, {"collection_enabled": True, "child_collection_enabled": True, "consent_version": CONSENT_VERSION})
         first = self.expect(self.client.get(f"{ROOT}/members", headers=self.first), 200)["items"]
         self.assertEqual(first, [{"id": "self", "kind": "self", "nickname": "本人", "consent_at": None, "consent_version": None}])
         self.expect(self.client.get(RECORDS, headers=self.first), 404)
         self.expect(self.client.get(f"{ROOT}/members", headers=ANONYMOUS), 401)
         self.expect(self.client.get(f"{ROOT}/members", headers={"Authorization": "Bearer expired"}), 401)
-        self.expect(self.client.get(RECORDS, headers=ANONYMOUS), 404)
+        self.expect(self.client.get(RECORDS, headers=ANONYMOUS), 401)
         self.expect(self.client.put(SELF, headers=self.first, json=CONSENT | {"consent_version": "old"}), 409)
         self.expect(self.client.put(SELF, headers=self.first, json=CONSENT | {"consent": False}), 422)
         enabled = self.enable()
@@ -209,9 +209,10 @@ class EyeHealthArchiveTests(unittest.TestCase):
         personal = self.create(pressure())
         child_record = f"{path}/records/{first['id']}"
         for credentials in (self.second, ANONYMOUS):
-            self.expect(self.client.get(child_record, headers=credentials), 404)
-            self.expect(self.client.patch(child_record, headers=credentials, json={}), 404)
-            self.expect(self.client.delete(child_record, headers=credentials), 404)
+            expected = 404 if credentials == self.second else 401
+            self.expect(self.client.get(child_record, headers=credentials), expected)
+            self.expect(self.client.patch(child_record, headers=credentials, json={}), expected)
+            self.expect(self.client.delete(child_record, headers=credentials), expected)
         for endpoint in ("print", "compare"):
             response = self.client.post(f"{path}/{endpoint}", headers=self.first, json={"record_ids": [first["id"], personal["id"]]})
             self.assertEqual(self.expect(response, 404), {"detail": "档案或记录不存在"})

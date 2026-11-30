@@ -1,19 +1,9 @@
-# conversation
+# 历史会话
 
-历史会话的管理面：跨会话的列表、检索、整理与导出。
+提供跨会话的检索、整理、阅读与导出。可按标题、消息正文、日期、状态或标签查找会话，并通过改名、置顶、标签和归档组织历史。正文搜索使用已保存的患者与助手消息，结果附匹配片段。
 
-- `router.py`：挂在 `/api/patient/*` 下的历史接口（列表、搜索、详情、改名、删除、置顶、归档、标签、收藏、反馈、消息分页、导出）。路径属于已发布契约，不随模块搬迁变化。
-- `schemas.py` 定义搜索、标签、收藏、反馈、改名、置顶和归档的请求结构。
-- `service.py`：
-  - 历史管理（本轮迁入）：`history` / `search` / `detail` / `rename` / `remove` / `set_pin` / `set_archive` / `set_tags` / `message_list` / `bookmarks` / `set_bookmark` / `set_feedback` / `export_all` / `export_one`；
-  - 旧会话转录：`create_patient_conversation` / `append_message` / `transcript` / `delete` / `stats`。
-- `repository.py`：`conversations` / `messages` 两张旧会话表的读写，不含业务判断。
+会话支持分段读取较早的消息、收藏、反馈和导出。归档时保留阅读能力，恢复后可以继续写入。删除会话同时清理关联记录。所有私有操作复用问询模块的账号与访客归属校验，收藏和反馈沿用对应消息的会话访问权限。
 
-历史管理通过 `modules.chat.service` 复用 `chat/services/access.py` 的归属与可写校验，并通过 `modules.chat.repository` 读写获准访问的 `care_sessions` 和 `care_messages`。兼容问询通过 conversation 的业务入口写入旧会话转录。
+`service.py` 编排历史管理，复用 [对话与问询](../chat/README.md) 的访问校验和历史存储。模块内的 `repository.py` 保存兼容问询使用的旧会话转录。单个会话的问询、分级、资料和提醒由对话模块管理。
 
-分工边界：
-
-- **conversation**：跨会话的列表、检索、整理、导出、消息分页；
-- **chat**：单个会话内的对话回合、分级、行动卡、追问、资料、提醒、摘要。
-
-[后端说明](../../README.md) · [离线测试](../../tests/README.md)
+[项目接口](../../../docs/API.md) · [后端说明](../../README.md)
