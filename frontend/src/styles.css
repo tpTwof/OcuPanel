@@ -894,8 +894,53 @@ summary:active {
 
 .message-text {
   margin: 0;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* Markdown 渲染出来的块：气泡和摘要预览共用这一套排版。 */
+.markdown > :last-child {
+  margin-block-end: 0;
+}
+
+.markdown .md-heading {
+  font-weight: 700;
+}
+
+.markdown .md-heading[data-level='1'] {
+  font-size: var(--text-heading);
+}
+
+.markdown .md-heading[data-level='2'] {
+  font-size: 1.08rem;
+}
+
+.markdown code {
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: var(--color-paper-3);
+  font-size: 0.94em;
+}
+
+.markdown pre {
+  margin-block: 0 0.6em;
+  padding: 10px 12px;
+  overflow: auto;
+  border-radius: var(--radius-control);
+  background: var(--color-paper);
+}
+
+.markdown pre code {
+  padding: 0;
+  background: none;
+  font-size: 0.94em;
+}
+
+.markdown blockquote {
+  margin-block: 0 0.6em;
+  margin-inline: 0;
+  padding-inline-start: 12px;
+  border-inline-start: 3px solid var(--color-rule);
+  color: var(--color-muted);
 }
 
 .chat-welcome {
@@ -920,8 +965,9 @@ summary:active {
   font-size: var(--text-small);
 }
 
-/* 逐字输出时的光标：只提示还在写，不改变正文的字重和行距 */
-.chat-caret {
+/* 逐字输出时的光标：跟在最后一块正文后面，只提示还在写，不改变字重和行距 */
+.chat-streaming > :last-child::after {
+  content: '';
   display: inline-block;
   width: 2px;
   height: 1em;
@@ -936,16 +982,7 @@ summary:active {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .chat-caret { animation: none; opacity: 0.55; }
-}
-
-.chat-summary {
-  margin-block-start: 20px;
-}
-
-.chat-summary pre {
-  font: inherit;
-  font-size: var(--text-small);
+  .chat-streaming > :last-child::after { animation: none; opacity: 0.55; }
 }
 
 .chat-save-feedback,

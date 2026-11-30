@@ -9,8 +9,8 @@
 | `frontend/src/components/ProjectShell.jsx`、`routes.js` | 已实现 | 管理页面路由（含全站登录页 `/login` 与登录后的 `next` 回跳）。首页 `/` 打开 AI 医生，旧地址 `/ai-doctor` 回到首页。平台业务需要登录，契约见[账号与登录接口](业务拓展/账号与登录接口.md) |
 | `frontend/src/App.jsx`、`components/Sidebar.jsx` | 已实现 | 管理当前选中的 session_id。新建对话打开空白草稿，历史项恢复对应窗口。将每次请求和返回结果关联到发起时的会话 |
 | `frontend/src/components/WorkspaceSection.jsx` | 已实现 | 设置与就医工具共用左侧分类、右侧内容布局。从会话侧栏底部「⋯」打开，返回聊天时恢复当前会话 |
-| `frontend/src/components/patient/ConversationView.jsx` | 已实现 | 聊天首页与恢复窗口共用消息区和底部输入框。普通回复展示追问或解释，「给我建议」在普通消息中显示五段建议，可按消息保存摘要 |
-| `frontend/src/components/PersonalView.jsx` | 已实现 | 展示当前身份下的提醒和摘要，支持摘要预览和下载 |
+| `frontend/src/components/patient/ConversationView.jsx` | 已实现 | 聊天首页与恢复窗口共用消息区和底部输入框。普通回复展示追问或解释，「给我建议」在普通消息中显示五段建议，可按消息保存摘要；用户与 AI 消息统一按 Markdown 呈现 |
+| `frontend/src/components/PersonalView.jsx` | 已实现 | 展示当前身份下的提醒和摘要，摘要按 Markdown 预览并可下载 |
 | `frontend/src/components/eyeRecords/`、`VisitPrep.jsx` | 首轮试点功能 | 眼健康业务前端（成长册、档案、儿童随访计划）与就诊准备单的大字预览 |
 | `frontend/src/components/eyeRecords/`（档案部分） | 首轮试点功能 | 本人和儿童档案，负责录入与原文定位、检查时间线与对照、修订和打印 |
 | `frontend/src/api.js` | 已实现 | 封装消息、资料、身份凭据、错误处理和逐行 JSON 流 |

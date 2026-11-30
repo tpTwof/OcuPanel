@@ -23,10 +23,11 @@ npm.cmd --prefix frontend run dev
 | [`src/routes.js`](src/routes.js) · [`ProjectShell.jsx`](src/components/ProjectShell.jsx) | 定义路径与页面标题，处理站点导航、登录校验和回跳。 |
 | [`src/App.jsx`](src/App.jsx) | 管理问询草稿、当前会话与历史切换，协调请求进度、错误恢复以及账号状态。 |
 | [`src/api.js`](src/api.js) | 统一处理请求凭据、错误和流式响应，页面组件通过这里与后端通信。错误文案只在这里翻译一次。 |
+| [`src/markdown.js`](src/markdown.js) · [`src/components/Markdown.jsx`](src/components/Markdown.jsx) | 把消息与摘要按 Markdown 呈现：标题、列表、引用、代码块和粗体/斜体/行内代码。只渲染成 React 元素，输入里的标签当文字，不认 HTML 和链接。 |
 | [`src/uploads.js`](src/uploads.js) | 附件数量、大小上限与聊天入口接受的文件类型，页面与聊天栏共用一份。 |
 | [`src/useScrollIndicator.js`](src/useScrollIndicator.js) | 会话列表与对话区共用的滚动位置指示条：原生滑块只做拖动，可见部分是圆角指示条。 |
 | [`src/components/`](src/components/) | 负责页面和交互。工作区、侧栏及填写浮层提供通用布局，业务组件负责各自的表单、状态和展示。 |
-| [`src/patient/`](src/patient/) · [`src/visitPrep/`](src/visitPrep/) | 存放业务辅助逻辑，例如历史建议、摘要文本、时间格式、文件下载、日历文件生成、历史分组和准备单本机存储。 |
+| [`src/patient/`](src/patient/) · [`src/visitPrep/`](src/visitPrep/) | 存放业务辅助逻辑，例如历史建议、摘要文本、保存提示、时间格式、文件下载、日历文件生成、历史分组和准备单本机存储。 |
 | [`src/base.css`](src/base.css) · [`src/tokens.css`](src/tokens.css) · [`src/styles.css`](src/styles.css) · [`src/tools.css`](src/tools.css) | 管理基础样式、主题变量、聊天与工具布局，并支持窄屏和打印。 |
 
 页面按后端结果呈现紧急程度、行动和时限。紧急程度使用清晰的文字，颜色作为辅助。页面支持键盘操作，填写浮层统一处理焦点与关闭交互。[前端约定](AGENT.md)

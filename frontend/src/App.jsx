@@ -294,11 +294,9 @@ function DoctorWorkspace({ page, authenticatedUser, onLogin, onNavigate, onLeave
     return Boolean(data?.reminder)
   }
 
-  const handleSummary = async (adviceMessageId, onProgress) => {
+  const handleSummary = async (adviceMessageId) => {
     if (!current?.session?.session_id) return false
-    const data = await withBusy(() =>
-      saveSummary(current.session.session_id, adviceMessageId, onProgress),
-    )
+    const data = await withBusy(() => saveSummary(current.session.session_id, adviceMessageId))
     return Boolean(data?.summary_id)
   }
 

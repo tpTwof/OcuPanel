@@ -1,20 +1,23 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { newMessageId } from '../../api.js'
-import { formatSummary } from '../../patient/summary.js'
+import { SAVED_NOTICE_MS, saveNotice } from '../../patient/chatNotice.js'
 import { useScrollIndicator } from '../../useScrollIndicator.js'
 import AttachmentPicker from '../chat/AttachmentPicker.jsx'
+import Markdown from '../Markdown.jsx'
 import PatientHome from './PatientHome.jsx'
 import SessionPanel, { ReminderDialog } from './SessionPanel.jsx'
 
-const ADVICE_TEXT = '给我建议'
+const ADVICE_LABEL = '给我建议'
+// 没写正文就点按钮时，这一轮按这句话发出；后端保存的也是同一句。
+const ADVICE_REQUEST = '给我一份建议'
 
 export default function ConversationView({
   current, onMessage, onUpload, error, busy, hidden, onReminder, onSummary, onDelete, onPersonal
 }) {
   const [text, setText] = useState('')
   const [pending, setPending] = useState(null)
-  const [summaryPreview, setSummaryPreview] = useState(null)
+  const [summaryPending, setSummaryPending] = useState(false)
   const [managementOpen, setManagementOpen] = useState(false)
   const [reminderOpen, setReminderOpen] = useState(false)
   const [savedSection, setSavedSection] = useState(null)
@@ -22,18 +25,25 @@ export default function ConversationView({
   const sending = useRef(false)
   // 对话区：可滚动时常驻显示圆角位置指示条，停在最新消息处时贴在底边。
   const { area: scroll, content: scrollContent, thumb: scrollThumb } = useScrollIndicator()
-  const summaryPanel = useRef(null)
   const messages = current?.messages || []
   const files = current?.attachments || []
   const showWelcome = !messages.length && !files.length && !started
+  const notice = saveNotice({ pending: summaryPending, section: savedSection })
 
   useLayoutEffect(() => {
     if (!hidden && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight
   }, [messages.at(-1)?.id, pending, hidden])
 
-  useLayoutEffect(() => {
-    summaryPanel.current?.scrollIntoView({ block: 'nearest' })
-  }, [summaryPreview?.messageId])
+  // 换一段对话就别留着上一段的保存提示。
+  useEffect(() => {
+    setSavedSection(null)
+  }, [current?.session?.session_id])
+
+  useEffect(() => {
+    if (!savedSection) return undefined
+    const timer = setTimeout(() => setSavedSection(null), SAVED_NOTICE_MS)
+    return () => clearTimeout(timer)
+  }, [savedSection])
 
   const send = async (payload, label) => {
     if (busy || sending.current) return false
@@ -41,9 +51,12 @@ export default function ConversationView({
     setStarted(true)
     setPending({ label, text: '' })
     try {
-      return await onMessage({ ...payload, client_message_id: payload.client_message_id || newMessageId() }, (event) => {
+      const ok = await onMessage({ ...payload, client_message_id: payload.client_message_id || newMessageId() }, (event) => {
         if (event.type === 'delta') setPending((reply) => ({ ...reply, text: reply.text + event.text }))
       })
+      // 这一轮没发出去（比如输入被拒绝），退回欢迎页，别把用户留在空对话里。
+      if (!ok && showWelcome) setStarted(false)
+      return ok
     } finally {
       sending.current = false
       setPending(null)
@@ -53,19 +66,19 @@ export default function ConversationView({
   const submit = async (wantAdvice = false) => {
     const message = text.trim()
     if (!wantAdvice && !message) return
-    const ok = await send({ text: message, want_advice: wantAdvice }, message || ADVICE_TEXT)
+    const ok = await send({ text: message, want_advice: wantAdvice }, message || ADVICE_REQUEST)
     if (ok) setText('')
   }
 
   const saveSummary = async (messageId) => {
-    if (busy || sending.current) return
+    if (busy || sending.current || summaryPending) return
     setSavedSection(null)
-    setSummaryPreview({ messageId, data: null })
-    const saved = await onSummary(messageId, (event) => {
-      if (event.type === 'summary') setSummaryPreview((preview) => ({ ...preview, data: { ...preview.data, ...event.data } }))
-    })
-    if (saved) setSavedSection('summaries')
-    else setSummaryPreview(null)
+    setSummaryPending(true)
+    try {
+      if (await onSummary(messageId)) setSavedSection('summaries')
+    } finally {
+      setSummaryPending(false)
+    }
   }
 
   const saveReminder = async (payload) => {
@@ -92,7 +105,7 @@ export default function ConversationView({
         <div className="chat-input-toolbar">
           <div className="chat-shortcuts">
             <button type="button" className="chat-chip" disabled={busy}
-              onClick={() => submit(true)}><span>{ADVICE_TEXT}</span></button>
+              onClick={() => submit(true)}><span>{ADVICE_LABEL}</span></button>
           </div>
           <div className="chat-input-actions">
             <AttachmentPicker busy={busy} onUpload={onUpload} />
@@ -134,26 +147,19 @@ export default function ConversationView({
                 return <li className={`message message-${message.role}`} key={message.id}>
                   <span className="visually-hidden">{assistant ? 'AI 眼科助手' : '患者'}</span>
                   <div className="chat-bubble">
-                    {message.text ? <p className="message-text">{message.text}</p> : null}
+                    {message.text ? <Markdown className="message-text" text={message.text} /> : null}
                     {message.status === 'failed' ? <p className="error">本条消息处理失败。</p> : null}
                     {advice ? <button type="button" className="link-button" disabled={busy}
                       onClick={() => saveSummary(message.id)}>保存摘要</button> : null}
-                    {summaryPreview?.messageId === message.id ? <div className="chat-summary" ref={summaryPanel}>
-                      {summaryPreview.data ? <pre className="message-text" aria-live="off">
-                        {formatSummary(summaryPreview.data)}
-                      </pre> : <p role="status">正在生成摘要…</p>}
-                    </div> : null}
                   </div>
                 </li>
               })}
               {pending ? <>
                 <li className="message message-user"><div className="chat-bubble">
-                  <p className="message-text">{pending.label}</p>
+                  <Markdown className="message-text" text={pending.label} />
                 </div></li>
                 <li className="message message-assistant" aria-live="off"><div className="chat-bubble">
-                  {pending.text ? <p className="message-text">{pending.text}
-                    <span className="chat-caret" aria-hidden="true" />
-                  </p>
+                  {pending.text ? <Markdown className="message-text chat-streaming" text={pending.text} />
                     : <span className="chat-pending" role="status">
                       <span className="spinner" aria-hidden="true" />
                       正在生成回复…
@@ -172,12 +178,12 @@ export default function ConversationView({
       </div>
 
       <footer className="chat-footer">
-        {!showWelcome && savedSection ? <div className="chat-save-feedback">
-          <span role="status">{savedSection === 'summaries' ? '摘要已保存' : '提醒已保存'}</span>
-          <button type="button" className="link-button" onClick={() => {
-            onPersonal(savedSection)
+        {!showWelcome && notice ? <div className="chat-save-feedback">
+          <span role="status">{notice.text}</span>
+          {notice.section ? <button type="button" className="link-button" onClick={() => {
+            onPersonal(notice.section)
             setSavedSection(null)
-          }}>查看</button>
+          }}>查看</button> : null}
         </div> : null}
         {showWelcome ? null : composer()}
         <p className="chat-disclosure">回复由 AI 生成，仅供健康信息与就医准备。</p>

@@ -4,6 +4,7 @@ import { fetchPersonalRecords } from '../api.js'
 import { downloadBlob } from '../patient/download.js'
 import { formatDateTime } from '../patient/formatTime.js'
 import { formatSummary } from '../patient/summary.js'
+import Markdown from './Markdown.jsx'
 import ReminderCalendar from './patient/ReminderCalendar.jsx'
 
 const SECTION = {
@@ -48,7 +49,7 @@ function SummaryRecord({ item }) {
       </p>
       <details className="personal-preview">
         <summary>查看摘要</summary>
-        <pre className="summary-text">{formatSummary(item.payload)}</pre>
+        <Markdown className="summary-text" text={formatSummary(item.payload)} />
       </details>
       <button type="button" className="button" onClick={() => downloadSummary(item)}>下载摘要</button>
     </li>
