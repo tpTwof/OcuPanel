@@ -4,6 +4,7 @@ import {
   fetchEyeChildren, fetchEyeOverview, fetchEyeRecordsAvailability, getToken, newMessageId,
   subscribeToToken, updateEyeExam,
 } from '../../api.js'
+import ConfirmDialog from '../ConfirmDialog.jsx'
 import ToolDialog from '../ToolDialog.jsx'
 import ExamForm from './ExamForm.jsx'
 import ExamDetails, { ExamSource } from './ExamDetails.jsx'
@@ -101,6 +102,7 @@ function ChildTimeline({
   const [error, setError] = useState('')
   const [conflict, setConflict] = useState(false)
   const [hint, setHint] = useState('')
+  const [pendingDelete, setPendingDelete] = useState(null)
   const active = useRef(false)
   useEffect(() => {
     active.current = true
@@ -161,13 +163,7 @@ function ChildTimeline({
       }
     }
   })
-  const remove = (id) => {
-    if (!window.confirm('删除这条检查记录？删除后将从成长册和后续打印中移除。')) return
-    run(async () => {
-      await onDelete(id)
-      if (active.current) toggle(id, false)
-    })
-  }
+  const remove = (id) => setPendingDelete(id)
   const showSummary = () => run(async () => {
     const payload = { record_ids: selected }
     if (question.trim()) payload.question = question
@@ -293,6 +289,19 @@ function ChildTimeline({
         </>
       ) : null}
       {demo ? <p className="tool-note">虚构资料演练，改动只在本机，刷新后清空。</p> : null}
+      {pendingDelete ? (
+        <ConfirmDialog
+          title="删除这条检查记录"
+          detail="删除后将从成长册和后续打印中移除，无法恢复。"
+          confirmLabel="删除记录"
+          progressLabel="正在删除…"
+          busy={locked}
+          onConfirm={() => run(async () => {
+            await onDelete(pendingDelete)
+            if (active.current) toggle(pendingDelete, false)
+          })}
+          onClose={() => setPendingDelete(null)} />
+      ) : null}
     </section>
   )
 }
@@ -439,6 +448,7 @@ function AccountLibrary({ initialChildren, canWrite, onDemo }) {
   const [startAdding, setStartAdding] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [confirmDeleteChild, setConfirmDeleteChild] = useState(false)
   const child = view.kind === 'timeline' ? children.find((entry) => entry.id === view.childId) : null
 
   const run = async (action) => {
@@ -464,16 +474,7 @@ function AccountLibrary({ initialChildren, canWrite, onDemo }) {
     setStartAdding(false)
     setView({ kind: 'overview' })
   }
-  const removeChild = () => {
-    if (!window.confirm(`撤回同意并删除「${child.nickname}」的全部检查记录？此操作无法撤销。`)) return
-    run(async () => {
-      await deleteEyeChild(child.id)
-      setChildren(children.filter(({ id }) => id !== child.id))
-      setStartAdding(false)
-      setView({ kind: 'overview' })
-      setNotice(receipt(child.nickname))
-    })
-  }
+  const removeChild = () => setConfirmDeleteChild(true)
   return (
     <>
       <div className="tool-form-fields tool-no-print">
@@ -527,6 +528,24 @@ function AccountLibrary({ initialChildren, canWrite, onDemo }) {
               撤回同意并删除成长册
             </button>
           </div>
+          {confirmDeleteChild ? (
+            <ConfirmDialog
+              title="撤回同意并删除成长册"
+              subject={`「${child.nickname}」`}
+              detail="这个孩子的全部检查记录会从账号中删除，无法撤销；已经打印或另存的文件由你保管。"
+              confirmLabel="撤回并删除"
+              progressLabel="正在删除…"
+              busy={locked}
+              onConfirm={() => run(async () => {
+                await deleteEyeChild(child.id)
+                setChildren(children.filter(({ id }) => id !== child.id))
+                setStartAdding(false)
+                setConfirmDeleteChild(false)
+                setView({ kind: 'overview' })
+                setNotice(receipt(child.nickname))
+              })}
+              onClose={() => setConfirmDeleteChild(false)} />
+          ) : null}
         </>
       ) : null}
     </>

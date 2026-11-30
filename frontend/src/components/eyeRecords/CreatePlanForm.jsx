@@ -9,8 +9,9 @@ import { newMessageId } from '../../api.js'
 import { GROWTH_PATH } from '../../routes.js'
 import {
   MAX_ADVICE_QUOTE, MAX_BASIS_EXAMS, MAX_NOTE, PLAN_NOTICE_VERSION, VISIT_TYPES,
-  examSummary, isBlockedExam, sourceLabel, visibleRecords,
+  examSummary, isBlockedExam, sourceLabel,
 } from './planText.js'
+import { useExamBasis } from './useExamBasis.js'
 
 /**
  * 记住这次提交的幂等键：内容没变就沿用同一个 `request_id`
@@ -131,11 +132,7 @@ function ExamBasis({ records, picked, onToggle, quotes, onQuote, sources, onSour
 export default function CreatePlanForm({
   records, templates, closed, busy, signedIn, onCreate, onNavigate,
 }) {
-  const [picked, setPicked] = useState([])
-  // 勾选时的记录快照：401 被动登出会清空服务端数据，草稿里的编号与原文仍要看得见。
-  const [snapshots, setSnapshots] = useState({})
-  const [quotes, setQuotes] = useState({})
-  const [sources, setSources] = useState({})
+  const basis = useExamBasis(records)
   const [templateKey, setTemplateKey] = useState('')
   const [parentNote, setParentNote] = useState('')
   const [consent, setConsent] = useState(false)
@@ -146,17 +143,6 @@ export default function CreatePlanForm({
   const allPending = (templates || []).length > 0
     && (templates || []).every((item) => item.window?.pending_review)
   const pendingSchedule = template ? template.window?.pending_review : allPending
-  const resolve = (id) => records.find((exam) => exam.id === id) || snapshots[id] || null
-  const basisRecords = visibleRecords(records, picked, snapshots)
-  const toggle = (id) => {
-    const exam = records.find((item) => item.id === id)
-    if (exam) setSnapshots((previous) => ({ ...previous, [id]: exam }))
-    setPicked((previous) => (
-      previous.includes(id)
-        ? previous.filter((value) => value !== id)
-        : (previous.length >= MAX_BASIS_EXAMS ? previous : [...previous, id])
-    ))
-  }
 
   const submit = async (event) => {
     event.preventDefault()
@@ -165,7 +151,7 @@ export default function CreatePlanForm({
       setFormError('需要先登录。已填写的内容还在这一页。')
       return
     }
-    if (!picked.length) {
+    if (!basis.picked.length) {
       setFormError('请先勾选 1–5 条检查记录作为依据。')
       return
     }
@@ -177,18 +163,11 @@ export default function CreatePlanForm({
       setFormError('请先阅读并确认监护人同意说明。')
       return
     }
-    const advice = picked
-      .filter((id) => (quotes[id] || '').trim())
-      .map((id) => ({
-        exam_id: id,
-        quote: quotes[id].trim().slice(0, MAX_ADVICE_QUOTE),
-        source: sources[id] || resolve(id)?.source || 'clinic',
-      }))
     const body = {
       consent: { role: 'guardian', notice_version: PLAN_NOTICE_VERSION, confirmed: true },
       basis: {
-        exam_ids: picked,
-        advice,
+        exam_ids: basis.picked,
+        advice: basis.advice(),
         template_key: templateKey,
         parent_note: parentNote.trim() ? parentNote.trim().slice(0, MAX_NOTE) : null,
       },
@@ -199,10 +178,10 @@ export default function CreatePlanForm({
   return (
     <form className="tool-form cv-form" onSubmit={submit} autoComplete="off">
       <p className="tool-note">草稿需要逐项核对并激活，之后才会生成提醒。</p>
-      <ExamBasis records={basisRecords} picked={picked} onToggle={toggle} quotes={quotes} sources={sources}
-        onQuote={(id, value) => setQuotes((previous) => ({ ...previous, [id]: value }))}
-        onSource={(id, value) => setSources((previous) => ({ ...previous, [id]: value }))}
-        resolve={resolve} disabled={busy || closed} onNavigate={onNavigate} />
+      <ExamBasis records={basis.basisRecords} picked={basis.picked} onToggle={basis.toggle}
+        quotes={basis.quotes} sources={basis.sources} resolve={basis.resolve}
+        onQuote={basis.setQuote} onSource={basis.setSource}
+        disabled={busy || closed} onNavigate={onNavigate} />
 
       <fieldset className="tool-form-fields" disabled={busy || closed}>
         <h3>3. 选随访节奏</h3>
@@ -261,49 +240,28 @@ export default function CreatePlanForm({
  * @param {Function} props.onNavigate 站内跳转
  */
 export function ReplanForm({ records, closed, busy, onSubmit, onNavigate }) {
-  const [picked, setPicked] = useState([])
-  const [snapshots, setSnapshots] = useState({})
-  const [quotes, setQuotes] = useState({})
-  const [sources, setSources] = useState({})
+  const basis = useExamBasis(records)
   const [supersede, setSupersede] = useState(true)
   const [formError, setFormError] = useState('')
   const request = useRef({ fingerprint: '', id: '' })
-  const resolve = (id) => records.find((exam) => exam.id === id) || snapshots[id] || null
-  const basisRecords = visibleRecords(records, picked, snapshots)
-  const toggle = (id) => {
-    const exam = records.find((item) => item.id === id)
-    if (exam) setSnapshots((previous) => ({ ...previous, [id]: exam }))
-    setPicked((previous) => (
-      previous.includes(id)
-        ? previous.filter((value) => value !== id)
-        : (previous.length >= MAX_BASIS_EXAMS ? previous : [...previous, id])
-    ))
-  }
 
   const submit = async (event) => {
     event.preventDefault()
     setFormError('')
-    if (!picked.length) {
+    if (!basis.picked.length) {
       setFormError('请先勾选 1–5 条新的检查记录。')
       return
     }
-    const advice = picked
-      .filter((id) => (quotes[id] || '').trim())
-      .map((id) => ({
-        exam_id: id,
-        quote: quotes[id].trim().slice(0, MAX_ADVICE_QUOTE),
-        source: sources[id] || resolve(id)?.source || 'clinic',
-      }))
-    const body = { exam_ids: picked, advice, supersede_remaining: supersede }
+    const body = { exam_ids: basis.picked, advice: basis.advice(), supersede_remaining: supersede }
     await onSubmit({ request_id: requestIdFor(request, body), ...body })
   }
 
   return (
     <form className="tool-form cv-form" onSubmit={submit} autoComplete="off">
-      <ExamBasis records={basisRecords} picked={picked} onToggle={toggle} quotes={quotes} sources={sources}
-        onQuote={(id, value) => setQuotes((previous) => ({ ...previous, [id]: value }))}
-        onSource={(id, value) => setSources((previous) => ({ ...previous, [id]: value }))}
-        resolve={resolve} disabled={busy || closed} onNavigate={onNavigate} />
+      <ExamBasis records={basis.basisRecords} picked={basis.picked} onToggle={basis.toggle}
+        quotes={basis.quotes} sources={basis.sources} resolve={basis.resolve}
+        onQuote={basis.setQuote} onSource={basis.setSource}
+        disabled={busy || closed} onNavigate={onNavigate} />
       <fieldset className="tool-form-fields" disabled={busy || closed}>
         <label className="tool-check">
           <input type="checkbox" checked={supersede} onChange={(event) => setSupersede(event.target.checked)} />

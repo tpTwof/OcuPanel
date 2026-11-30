@@ -243,3 +243,20 @@ export function planStatusHint(status) {
   if (status === 'completed') return '计划已结束。已完成的节点仍留在打印件里。'
   return '计划已撤回。'
 }
+
+/**
+ * 把依据记录与抄录原文组装成接口要的 `advice`：只收写了原文的那些。
+ * @param {{picked: string[], quotes: Record<string, string>, sources: Record<string, string>,
+ *   resolve: (id: string) => object|null}} basis 依据状态
+ * @returns {Array<{exam_id: string, quote: string, source: string}>} advice
+ */
+export function buildAdvice({ picked, quotes, sources, resolve }) {
+  return (picked || [])
+    .filter((id) => (quotes?.[id] || '').trim())
+    .map((id) => ({
+      exam_id: id,
+      quote: quotes[id].trim().slice(0, MAX_ADVICE_QUOTE),
+      source: sources?.[id] || resolve(id)?.source || 'clinic',
+    }))
+}
+

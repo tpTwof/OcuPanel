@@ -133,7 +133,9 @@ export default function ArchiveForm({ record, busy, onSave, onCancel, onReadLate
       await onSave(record?.id, { ...form, request_id: retry.current.request_id })
     } catch (failure) {
       setError(failure.message)
-      if (record && failure.status === 409 && failure.message === '这条记录已被更新，请查看最新内容') {
+      // 这个接口只有一种 409：记录已被别处更新（版本号对不上）。
+      // 按状态码判断，不再依赖后端中文文案。
+      if (record && failure.status === 409) {
         try {
           const detail = await onReadLatest(record.id)
           if (detail) setLatest(detail.record)

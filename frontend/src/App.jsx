@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 
 import PersonalView from './components/PersonalView.jsx'
 import ProjectShell from './components/ProjectShell.jsx'
+import ConfirmDialog from './components/ConfirmDialog.jsx'
 import SessionActionDialog from './components/SessionActionDialog.jsx'
 import SettingsView from './components/SettingsView.jsx'
 import Sidebar from './components/Sidebar.jsx'
@@ -100,6 +101,7 @@ function DoctorWorkspace({ page, authenticatedUser, onLogin, onNavigate, onLeave
   const [busyScopes, setBusyScopes] = useState(() => new Set())
   const [error, setError] = useState('')
   const [sessionAction, setSessionAction] = useState(null)
+  const [confirmDialog, setConfirmDialog] = useState(null)
   const mainPanel = useRef(null)
   const toolHost = useRef(null)
   const workspaceContent = useRef(null)
@@ -423,30 +425,36 @@ function DoctorWorkspace({ page, authenticatedUser, onLogin, onNavigate, onLeave
     }
   }
 
-  const handleDeleteAll = async () => {
+  /** 打开「清空问询记录」确认框；真正的删除在 confirmDeleteAll 里做。 */
+  const requestDeleteAll = () => {
     const token = getToken()
     if (!token || !accountSessions.length || pendingScopes.current.has('settings')) return
     if (accountSessions.some((item) => pendingScopes.current.has(`change:${item.session_id}`))) {
       setError('有问询记录正在更新，请稍后重试。')
       return
     }
-    if (!window.confirm(`清空当前账号的 ${accountSessions.length} 条 AI 医生问询记录？相关资料、提醒和摘要会一起删除，无法恢复。`)) return
+    setError('')
+    setConfirmDialog({ kind: 'deleteAll', count: accountSessions.length })
+  }
+
+  // 用 runPending 而不是 withBusy：出错时让异常冒到确认框里显示原因，页面不重复报错。
+  const confirmDeleteAll = () => runPending('settings', async () => {
+    const token = getToken()
     const deleted = new Set()
-    const ok = await withBusy(async () => {
+    try {
       for (const item of accountSessions) {
         if (getToken() !== token) return false
         await deleteSession(item.session_id)
         deleted.add(item.session_id)
       }
-      return true
-    }, 'settings')
-    if (getToken() !== token) return
-    if (ok) {
       resetSession()
       setView('home')
-    } else if (deleted.size) forgetSessions(deleted)
-    reloadHistory()
-  }
+      return true
+    } finally {
+      if (deleted.size) forgetSessions(deleted)
+      reloadHistory()
+    }
+  })
 
   const handleOpenSession = async (sessionId) => {
     if (pendingScopes.current.has(`open:${sessionId}`) || pendingScopes.current.has(`change:${sessionId}`)
@@ -479,10 +487,14 @@ function DoctorWorkspace({ page, authenticatedUser, onLogin, onNavigate, onLeave
     setView(current ? 'session' : 'home')
   }
 
-  const handleLogout = async () => {
+  const requestLogout = () => {
+    if (!getToken() || loggingOut.current) return
+    setConfirmDialog({ kind: 'logout' })
+  }
+
+  const confirmLogout = async () => {
     const token = getToken()
-    if (!token || loggingOut.current) return
-    if (!window.confirm('退出登录？登录记录仍保存在服务端，重新登录后可以继续查看。')) return
+    if (!token || loggingOut.current) return true
     loggingOut.current = true
     try {
       await apiLogout()
@@ -491,9 +503,8 @@ function DoctorWorkspace({ page, authenticatedUser, onLogin, onNavigate, onLeave
     } finally {
       loggingOut.current = false
     }
-    if (getToken() === token) {
-      setToken('')
-    }
+    if (getToken() === token) setToken('')
+    return true
   }
 
   return (
@@ -529,7 +540,7 @@ function DoctorWorkspace({ page, authenticatedUser, onLogin, onNavigate, onLeave
           setView('settings')
         }}
         onLogin={onLogin}
-        onLogout={handleLogout}
+        onLogout={requestLogout}
       />}
       {!sectionOpen && narrow && sidebarOpen ? <button type="button" tabIndex={-1} className="sidebar-backdrop"
         aria-label="关闭侧边栏" onClick={toggleSidebar} /> : null}
@@ -572,11 +583,11 @@ function DoctorWorkspace({ page, authenticatedUser, onLogin, onNavigate, onLeave
           deleting={busy}
           deleteError={error}
           onLogin={onLogin}
-          onLogout={handleLogout}
+          onLogout={requestLogout}
           onProfileChange={setUser}
           onRestore={handleRestore}
           onDelete={(session) => requestSessionAction('delete', session)}
-          onDeleteAll={handleDeleteAll}
+          onDeleteAll={requestDeleteAll}
           onBack={returnToChat}
         />
       ) : null}
@@ -591,6 +602,26 @@ function DoctorWorkspace({ page, authenticatedUser, onLogin, onNavigate, onLeave
           onConfirm={() => sessionAction.action === 'archive'
             ? handleArchive(sessionAction.session, true) : handleDelete(sessionAction.session)}
           onClose={() => setSessionAction((current) => current === sessionAction ? null : current)} />
+      ) : null}
+      {confirmDialog?.kind === 'deleteAll' ? (
+        <ConfirmDialog
+          title="清空问询记录"
+          detail={`当前账号的 ${confirmDialog.count} 条 AI 医生问询记录会一起删除，相关资料、提醒和摘要无法恢复。`}
+          confirmLabel="确认清空"
+          progressLabel="正在清空…"
+          busy={busyScopes.has('settings')}
+          onConfirm={confirmDeleteAll}
+          onClose={() => setConfirmDialog(null)} />
+      ) : null}
+      {confirmDialog?.kind === 'logout' ? (
+        <ConfirmDialog
+          title="退出登录"
+          detail="登录记录仍保存在服务端，重新登录后可以继续查看。这一台设备会立即退出。"
+          confirmLabel="退出登录"
+          progressLabel="正在退出…"
+          danger={false}
+          onConfirm={confirmLogout}
+          onClose={() => setConfirmDialog(null)} />
       ) : null}
     </div>
   )

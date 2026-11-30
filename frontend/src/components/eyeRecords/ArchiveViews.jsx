@@ -42,8 +42,8 @@ function Context({ data }) {
       {data.project !== 'other' ? (
         <p className="archive-context">
           方法 {displayed(data.method)}
-          {data.project === 'acuity' ? ` · 矫正 ${CORRECTIONS[data.correction] ?? '未注明'}` : ''}
-          {data.project === 'refraction' ? ` · 散瞳 ${CYCLOPLEGIA[data.cycloplegia] ?? '未注明'}` : ''}
+          {data.project === 'acuity' ? ` · ${CORRECTIONS[data.correction] ?? '矫正状态未注明'}` : ''}
+          {data.project === 'refraction' ? ` · 散瞳情况 ${CYCLOPLEGIA[data.cycloplegia] ?? '未注明'}` : ''}
           {data.unit_note ? ` · ${data.unit_note}` : ''}
           {data.project === 'eye_pressure' && data.exam_date && !data.exam_time ? ' · 时间未注明' : ''}
         </p>

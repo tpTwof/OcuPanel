@@ -1,19 +1,19 @@
 // 成长册的中文标签、时间格式化、时间线排序与演练态数据。
 // 这里只放纯数据与纯函数：没有 React，没有请求，可被 `node --test` 直接导入。
 
+import {
+  CORRECTION, CYCLOPLEGIA, CYCLOPLEGIA_TITLE, EYES, REVIEW, SOURCES,
+} from './eyeLabels.js'
+
+// 标签只有一份（eyeLabels.js）；这里转出，保持既有引用路径不变。
+export { CORRECTION, CYCLOPLEGIA, CYCLOPLEGIA_TITLE, EYES, REVIEW, SOURCES }
+
 export const PROJECTS = {
   acuity: { label: '视力', unit: '视力记法', fields: { value: '视力' } },
   refraction: { label: '屈光', unit: '单位（球镜、柱镜及轴位）', fields: { sphere: '球镜', cylinder: '柱镜', axis: '轴位' } },
   axial_length: { label: '眼轴', unit: '长度单位', fields: { value: '长度' } },
 }
 
-export const SOURCES = { school: '学校筛查', clinic: '医疗机构检查', other: '其他来源' }
-export const EYES = { right: '右眼', left: '左眼' }
-export const REVIEW = { confirmed: '已核对原文', pending: '待核对', laterality_conflict: '眼别冲突，待核对原文' }
-export const CORRECTION = { uncorrected: '裸眼', corrected: '矫正' }
-export const CYCLOPLEGIA = { yes: '是', no: '否' }
-// 走势分组标题里的写法（与上面的问答式标签分开，避免出现「散瞳 是」这种半句话）。
-export const CYCLOPLEGIA_TITLE = { yes: '散瞳', no: '未散瞳' }
 
 const pad = (value) => String(value).padStart(2, '0')
 

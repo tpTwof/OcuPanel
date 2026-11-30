@@ -7,6 +7,7 @@
 // 3. 输出文本不含判定性词汇（「走势」只说原始数值）。
 
 import { CORRECTION, CYCLOPLEGIA_TITLE, EYES, PROJECTS } from './examDetails.js'
+import { PLACEHOLDERS } from './eyeLabels.js'
 
 export const EYE_ORDER = ['right', 'left']
 export const PROJECT_ORDER = { acuity: 0, refraction: 1, axial_length: 2 }
@@ -34,10 +35,8 @@ export const MISSING_REASONS = {
 
 const NUMERIC = /^[+-]?\d+(?:\.\d+)?$/
 
-// 家长手打的占位串：按「未载明」处理，算「没填」而不是「填了但读不懂」，
-// 因此既不画点也不进「未计入走势」清单（接口文档 §14.4 表）。这是一份固定清单，
-// 不做任何语义猜测：不在清单里的字符串一律走「无法解析」那条路。
-const PLACEHOLDERS = new Set(['未注明', '未填', '未载明', '未记录', '不详', '—', '-', '/', '／'])
+// 家长手打的占位串按「未载明」处理：既不画点也不进「未计入走势」清单
+// （接口文档 §14.4 表）。清单在 eyeLabels.js，与档案页共用一份。
 
 export function blank(value) {
   return value === null || value === undefined || String(value).trim() === ''

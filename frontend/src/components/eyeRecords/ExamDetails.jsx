@@ -37,7 +37,7 @@ export default function ExamDetails({ record, print = false }) {
           <p className="tool-note">
             {project.unit} {record.unit || '未注明'} / 方法 {record.method || '未注明'}
             {record.project === 'acuity' && ` / 矫正状态 ${CORRECTION[record.correction] || '未注明'}`}
-            {record.project === 'refraction' && ` / 散瞳 ${CYCLOPLEGIA[record.cycloplegia] || '未注明'}`}
+            {record.project === 'refraction' && ` / 散瞳情况 ${CYCLOPLEGIA[record.cycloplegia] || '未注明'}`}
           </p>
           <table className="exam-table">
             <thead><tr><th scope="col">眼别</th>{Object.values(project.fields).map((label) => <th key={label} scope="col">{label}</th>)}</tr></thead>

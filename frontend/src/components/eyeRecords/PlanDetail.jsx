@@ -7,6 +7,7 @@
 import { useState } from 'react'
 
 import { GROWTH_PATH } from '../../routes.js'
+import ConfirmDialog from '../ConfirmDialog.jsx'
 import ToolDialog from '../ToolDialog.jsx'
 import { MilestoneCard } from './PlanMilestones.jsx'
 import {
@@ -51,6 +52,7 @@ export default function PlanDetail({
   const [completedOn, setCompletedOn] = useState(todayISO)
   const [skipReason, setSkipReason] = useState(SKIP_REASONS[0].value)
   const [skipNote, setSkipNote] = useState('')
+  const [confirm, setConfirm] = useState(null)
 
   const pending = plan.milestones.filter((milestone) => milestone.status === 'pending')
   const unconfirmed = pending.filter((milestone) => !edits[milestone.id]?.confirmed)
@@ -143,16 +145,9 @@ export default function PlanDetail({
     if (ok) closeForm()
   }
 
-  const finishPlan = () => {
-    if (!window.confirm('结束这份计划？还没完成的节点会标为「已被新安排替代」，已完成的记录仍保留在打印件里。')) return
-    setFormError('')
-    onPatch({ expected_revision: plan.revision, action: 'complete_plan' })
-  }
+  const finishPlan = () => setConfirm('finish')
 
-  const removePlan = () => {
-    if (!window.confirm('撤回并删除这份计划？删除后无法恢复，已经打印或另存的文件由你保管。')) return
-    onDelete()
-  }
+  const removePlan = () => setConfirm('delete')
 
   return (
     <section className="cv-detail" aria-labelledby="cv-detail-title">
@@ -390,6 +385,35 @@ export default function PlanDetail({
           ) : null}
         </section>
       )}
+
+      {confirm === 'finish' ? (
+        <ConfirmDialog
+          title="结束这份计划"
+          detail="还没完成的节点会标为「已被新安排替代」，已完成的记录仍保留在打印件里。"
+          confirmLabel="结束计划"
+          progressLabel="正在结束…"
+          danger={false}
+          busy={busy}
+          onConfirm={async () => {
+            setFormError('')
+            await onPatch({ expected_revision: plan.revision, action: 'complete_plan' })
+            return true
+          }}
+          onClose={() => setConfirm(null)} />
+      ) : null}
+      {confirm === 'delete' ? (
+        <ConfirmDialog
+          title="撤回并删除这份计划"
+          detail="删除后无法恢复；已经打印或另存的文件由你保管。"
+          confirmLabel="撤回并删除"
+          progressLabel="正在删除…"
+          busy={busy}
+          onConfirm={async () => {
+            await onDelete()
+            return true
+          }}
+          onClose={() => setConfirm(null)} />
+      ) : null}
 
     </section>
   )

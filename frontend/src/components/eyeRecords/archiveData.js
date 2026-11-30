@@ -1,13 +1,15 @@
+import { CORRECTION, CYCLOPLEGIA, EYES, PLACEHOLDERS, REVIEW, SOURCES } from './eyeLabels.js'
+
+// 标签只有一份（eyeLabels.js）；这里转出，保持既有引用路径不变。
+export { CYCLOPLEGIA, EYES, SOURCES }
+export const REVIEWS = REVIEW
+export const CORRECTIONS = CORRECTION
+
 export const PROJECTS = {
   eye_pressure: '眼压', acuity: '视力', refraction: '屈光', axial_length: '眼轴', other: '其他项目',
 }
-export const EYES = { right: '右眼', left: '左眼' }
 export const METRICS = { value: '读数', sphere: '球镜', cylinder: '柱镜', axis: '轴位' }
-export const SOURCES = { school: '学校筛查', clinic: '门诊', other: '其他来源' }
 export const ENTRY_MODES = { manual: '个人抄录', paste: '粘贴原文', legacy: '录入方式未注明' }
-export const REVIEWS = { confirmed: '已核对', pending: '待核对', laterality_conflict: '眼别冲突，待核对' }
-export const CORRECTIONS = { uncorrected: '未矫正', corrected: '已矫正' }
-export const CYCLOPLEGIA = { yes: '已散瞳', no: '未散瞳' }
 export const REASONS = {
   project_mismatch: '检查项目不同', project_unsupported: '其他项目只保存原文',
   date_pending: '检查日期待核对', same_date: '两条记录是同一天', laterality_conflict: '眼别有冲突',
@@ -19,7 +21,8 @@ export const REASONS = {
   unit_unsupported: '眼压单位超出支持范围', value_unparsable: '原值无法读取为单个数字',
 }
 
-const ABSENT = new Set(['', '未注明', '未填', '未载明', '未记录', '不详', '—', '-', '/', '／'])
+// 空串也当作「没写」；其余占位串与走势图共用同一份白名单。
+const ABSENT = new Set(['', ...PLACEHOLDERS])
 export const sourceLines = (text) => text.split(/\r\n|\n|\r/)
 const browserNewlines = (text) => text.replace(/\r\n|\r/g, '\n')
 export const hasValue = (text) => !ABSENT.has((text ?? '').trim())
