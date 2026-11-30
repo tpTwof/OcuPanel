@@ -174,23 +174,37 @@ def main():
             opts["actions"].append((k, v))
         i += step
 
-    proc = subprocess.Popen(
-        [
-            CHROME, "--headless=new", "--disable-gpu", "--hide-scrollbars",
-            "--no-first-run", "--no-default-browser-check",
-            f"--remote-debugging-port={PORT}",
-            f"--user-data-dir={os.path.join(os.path.dirname(out) or '.', 'cdp-profile')}",
-            f"--window-size={opts['width']},{opts['height']}",
-            "--force-device-scale-factor=1.5",
-            "about:blank",
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    def launch(extra=()):
+        return subprocess.Popen(
+            [
+                CHROME, "--headless=new", "--disable-gpu", "--hide-scrollbars",
+                "--no-first-run", "--no-default-browser-check",
+                f"--remote-debugging-port={PORT}",
+                f"--user-data-dir={os.path.join(os.path.dirname(out) or '.', 'cdp-profile')}",
+                f"--window-size={opts['width']},{opts['height']}",
+                "--force-device-scale-factor=1.5",
+                *extra,
+                "about:blank",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+    proc = launch()
 
     try:
         ws_url = None
+        relaunched = False
         for _ in range(60):
+            # Chrome 自带沙箱在某些宿主（被套了 job object 的 Python 子进程）里会
+            # 以 0x80000003 直接崩掉，进程退出而端口永远不监听。检测到就换
+            # --no-sandbox 重来一次，否则这里会白等两分多钟才报「无法连接」。
+            if proc.poll() is not None:
+                if relaunched:
+                    break
+                print(f"Chrome 启动即退出（rc={proc.returncode:#x}），改用 --no-sandbox 重试")
+                relaunched = True
+                proc = launch(("--no-sandbox",))
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json/list", timeout=2) as r:
                     tabs = json.load(r)
@@ -202,7 +216,7 @@ def main():
                 pass
             time.sleep(0.3)
         if not ws_url:
-            print("无法连接到 Chrome 调试端口")
+            print("无法连接到 Chrome 调试端口" + ("（--no-sandbox 重试后仍失败）" if relaunched else ""))
             return 2
 
         page = Page(WS(ws_url))

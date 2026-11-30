@@ -1,0 +1,665 @@
+openapi: 3.1.0
+info:
+  title: OcuPanel 儿童视力规划 API
+  version: 0.1.0-draft
+  summary: 以医嘱原文与已发布规则为唯一依据，生成家长可确认、可打印的儿童视力随访计划。
+  description: |
+    **状态：后端已实现，页面尚未接入。**
+
+    后端已实现，代码位于 backend/modules/child_vision/。约定见 docs/业务拓展/儿童视力规划接口.md。
+    三条不可削弱的性质：急症入口不经计划与模型；无来源不出具体日期；跨账号与不存在统一 404。
+    全部响应 `Cache-Control: no-store`。
+  license:
+    name: 见仓库 LICENSE
+servers:
+  - url: http://127.0.0.1:8000
+    description: 本地开发
+tags:
+  - name: meta
+  - name: plans
+  - name: milestones
+  - name: reminders
+security:
+  - bearerAuth: []
+paths:
+  /api/child-vision/availability:
+    get:
+      tags: [meta]
+      summary: 收集开关与规则版本
+      security: []
+      responses:
+        "200":
+          description: 当前部署状态
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Availability" }
+  /api/child-vision/rules:
+    get:
+      tags: [meta]
+      summary: 可选模板与规则版本
+      security: []
+      responses:
+        "200":
+          description: 只含规则元信息
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Rules" }
+  /api/child-vision/children/{child_id}/plans:
+    parameters:
+      - $ref: "#/components/parameters/ChildId"
+    get:
+      tags: [plans]
+      summary: 该孩子的计划列表
+      parameters:
+        - name: status
+          in: query
+          description: 逗号分隔，取 draft|active|paused|completed
+          schema: { type: string }
+      responses:
+        "200":
+          description: 列表
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlanList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [plans]
+      summary: 创建计划草稿
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreatePlan" }
+      responses:
+        "201":
+          description: 草稿已创建
+          headers:
+            Location:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Plan" }
+        "200":
+          description: 同键同内容重试，返回首次结果
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Plan" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "410": { $ref: "#/components/responses/Gone" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "503": { $ref: "#/components/responses/CollectionDisabled" }
+  /api/child-vision/plans/{plan_id}:
+    parameters:
+      - $ref: "#/components/parameters/PlanId"
+    get:
+      tags: [plans]
+      summary: 计划详情
+      responses:
+        "200":
+          description: 含全部里程碑与依据
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Plan" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [plans]
+      summary: 激活、调整、暂停、恢复
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PatchPlan" }
+      responses:
+        "200":
+          description: 新版详情
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Plan" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "503": { $ref: "#/components/responses/CollectionDisabled" }
+    delete:
+      tags: [plans]
+      summary: 删除计划
+      responses:
+        "204": { description: 已删除 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/child-vision/plans/{plan_id}/milestones/{milestone_id}/complete:
+    parameters:
+      - $ref: "#/components/parameters/PlanId"
+      - $ref: "#/components/parameters/MilestoneId"
+    post:
+      tags: [milestones]
+      summary: 标记完成并关联一次检查
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CompleteMilestone" }
+      responses:
+        "200":
+          description: 更新后的计划
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Plan" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /api/child-vision/plans/{plan_id}/milestones/{milestone_id}/skip:
+    parameters:
+      - $ref: "#/components/parameters/PlanId"
+      - $ref: "#/components/parameters/MilestoneId"
+    post:
+      tags: [milestones]
+      summary: 记录未完成及原因
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SkipMilestone" }
+      responses:
+        "200":
+          description: 更新后的计划
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Plan" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /api/child-vision/plans/{plan_id}/replan:
+    parameters:
+      - $ref: "#/components/parameters/PlanId"
+    post:
+      tags: [plans]
+      summary: 基于新记录重新规划
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Replan" }
+      responses:
+        "200":
+          description: 新 revision 详情
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Plan" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "503": { $ref: "#/components/responses/CollectionDisabled" }
+  /api/child-vision/plans/{plan_id}/print:
+    parameters:
+      - $ref: "#/components/parameters/PlanId"
+    post:
+      tags: [plans]
+      summary: 打印用数据
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PrintRequest" }
+      responses:
+        "200":
+          description: 打印数据，不含账号与联系方式
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PrintData" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /api/child-vision/reminders:
+    get:
+      tags: [reminders]
+      summary: 跨孩子待办聚合
+      parameters:
+        - name: window_days
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 90, default: 30 }
+      responses:
+        "200":
+          description: 待办列表
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReminderList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  parameters:
+    ChildId:
+      name: child_id
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/ObjectId" }
+    PlanId:
+      name: plan_id
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/ObjectId" }
+    MilestoneId:
+      name: milestone_id
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/ObjectId" }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: 可选。32 位小写十六进制，提供时须与正文 request_id 一致，否则 422；服务端以正文为准。
+      schema: { $ref: "#/components/schemas/ObjectId" }
+  responses:
+    Unauthorized:
+      description: 缺少有效登录态
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: 不存在、属于其它账号、身份失效或只持匿名密钥，统一文案
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Conflict:
+      description: 版本过期、同键异内容、终态重复操作
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Gone:
+      description: 幂等窗口内重试已删除的计划
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    ValidationError:
+      description: 字段无效或业务前置条件不满足
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ValidationError" }
+    CollectionDisabled:
+      description: 收集开关关闭
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    ObjectId:
+      type: string
+      pattern: "^[a-f0-9]{32}$"
+    DateOnly:
+      type: string
+      format: date
+    Timestamp:
+      type: string
+      format: date-time
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: { type: string }
+    ValidationIssue:
+      type: object
+      required: [loc, msg, type]
+      properties:
+        loc:
+          type: array
+          items: { type: string }
+        msg: { type: string }
+        type: { type: string }
+    ValidationError:
+      type: object
+      required: [detail]
+      properties:
+        detail:
+          type: array
+          items: { $ref: "#/components/schemas/ValidationIssue" }
+    Availability:
+      type: object
+      required: [collection_enabled, rule_version, emergency_rule_version]
+      properties:
+        collection_enabled: { type: boolean }
+        rule_version: { type: string }
+        emergency_rule_version: { type: string }
+    RuleTemplate:
+      type: object
+      required: [key, label, applies, window, visit_type]
+      properties:
+        key: { type: string }
+        label: { type: string }
+        applies:
+          type: object
+          properties:
+            age_years:
+              type: array
+              items: { type: integer }
+            trigger: { type: string }
+        window:
+          type: object
+          required: [min_days, max_days, pending_review]
+          properties:
+            min_days:
+              type: [integer, "null"]
+            max_days:
+              type: [integer, "null"]
+            pending_review:
+              type: boolean
+              description: 为 true 时两个数值必须为 null，服务端不得生成日期
+        visit_type:
+          type: string
+          enum: [screening, eye_clinic, optometry]
+    Rules:
+      type: object
+      required: [rule_version, emergency_rule_version, templates, emergency_signals]
+      properties:
+        rule_version: { type: string }
+        emergency_rule_version: { type: string }
+        templates:
+          type: array
+          items: { $ref: "#/components/schemas/RuleTemplate" }
+        emergency_signals:
+          type: array
+          description: 命中即就医，不经过计划状态与模型
+          items: { type: string }
+    Consent:
+      type: object
+      required: [role, notice_version, confirmed]
+      properties:
+        role: { type: string, enum: [guardian] }
+        notice_version: { type: string }
+        confirmed:
+          type: boolean
+          const: true
+    Advice:
+      type: object
+      required: [exam_id, quote, source]
+      properties:
+        exam_id: { $ref: "#/components/schemas/ObjectId" }
+        quote:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: 医嘱原文摘录，不改写
+        written_on: { $ref: "#/components/schemas/DateOnly" }
+        source:
+          type: string
+          enum: [school, clinic, other]
+    Basis:
+      type: object
+      required: [exam_ids, template_key]
+      properties:
+        exam_ids:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items: { $ref: "#/components/schemas/ObjectId" }
+        advice:
+          type: array
+          items: { $ref: "#/components/schemas/Advice" }
+        template_key: { type: string }
+        parent_note:
+          type: [string, "null"]
+          maxLength: 200
+        conflict:
+          type: [string, "null"]
+          description: basis_conflict 时由服务端填充
+    CreatePlan:
+      type: object
+      required: [request_id, consent, basis]
+      additionalProperties: false
+      properties:
+        request_id: { $ref: "#/components/schemas/ObjectId" }
+        consent: { $ref: "#/components/schemas/Consent" }
+        basis: { $ref: "#/components/schemas/Basis" }
+    BringItem:
+      oneOf:
+        - type: object
+          required: [kind, exam_id]
+          properties:
+            kind: { type: string, const: exam }
+            exam_id: { $ref: "#/components/schemas/ObjectId" }
+        - type: object
+          required: [kind, text]
+          properties:
+            kind: { type: string, const: text }
+            text: { type: string, maxLength: 160 }
+    WatchItem:
+      type: object
+      required: [code, text]
+      properties:
+        code: { type: string }
+        text: { type: string }
+    Milestone:
+      type: object
+      required: [id, seq, visit_type, bring, ask, watch, basis_kind, basis_ref, status, confirmed]
+      properties:
+        id: { $ref: "#/components/schemas/ObjectId" }
+        seq: { type: integer, minimum: 1, maximum: 6 }
+        due_start:
+          type: [string, "null"]
+          format: date
+        due_end:
+          type: [string, "null"]
+          format: date
+        date_note:
+          type: [string, "null"]
+          description: 「按接诊机构安排」「按医嘱提前」等说明
+        visit_type:
+          type: string
+          enum: [screening, eye_clinic, optometry]
+        bring:
+          type: array
+          maxItems: 5
+          items: { $ref: "#/components/schemas/BringItem" }
+        ask:
+          type: array
+          maxItems: 3
+          items: { type: string, maxLength: 300 }
+        watch:
+          type: array
+          items: { $ref: "#/components/schemas/WatchItem" }
+        basis_kind:
+          type: string
+          enum: [advice, rule, parent]
+        basis_ref: { type: string }
+        status:
+          type: string
+          enum: [pending, done, skipped, superseded]
+        confirmed: { type: boolean }
+        done_exam_id:
+          type: [string, "null"]
+        done_on:
+          type: [string, "null"]
+          format: date
+        outside_window: { type: boolean }
+        basis_missing:
+          type: boolean
+          description: 引用的检查记录已删除，需重建计划
+    Plan:
+      type: object
+      required: [id, child_id, status, revision, rule_version, emergency_rule_version, basis, milestones]
+      properties:
+        id: { $ref: "#/components/schemas/ObjectId" }
+        child_id: { $ref: "#/components/schemas/ObjectId" }
+        status:
+          type: string
+          enum: [draft, active, paused, completed, revoked]
+        revision: { type: integer, minimum: 1 }
+        rule_version: { type: string }
+        emergency_rule_version: { type: string }
+        consent_version: { type: string }
+        basis: { $ref: "#/components/schemas/Basis" }
+        milestones:
+          type: array
+          maxItems: 6
+          items: { $ref: "#/components/schemas/Milestone" }
+        activated_at:
+          type: [string, "null"]
+          format: date-time
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+        updated_at: { $ref: "#/components/schemas/Timestamp" }
+        notices:
+          type: array
+          items: { type: string }
+        warning:
+          type: string
+          description: 如 outside_rule_window，仅提示不改级
+        suggest_replan:
+          type: boolean
+          description: 新检查原文出现复查或随访时提示家长重新规划，服务端不自动改期
+    PlanList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, status, revision, updated_at]
+            properties:
+              id: { $ref: "#/components/schemas/ObjectId" }
+              status:
+                type: string
+                enum: [draft, active, paused, completed]
+              revision: { type: integer }
+              rule_version: { type: string }
+              next_due:
+                type: [object, "null"]
+                properties:
+                  milestone_id: { $ref: "#/components/schemas/ObjectId" }
+                  due_start:
+                    type: [string, "null"]
+                    format: date
+                  due_end:
+                    type: [string, "null"]
+                    format: date
+              updated_at: { $ref: "#/components/schemas/Timestamp" }
+    MilestonePatch:
+      type: object
+      required: [id]
+      properties:
+        id: { $ref: "#/components/schemas/ObjectId" }
+        due_start:
+          type: [string, "null"]
+          format: date
+        due_end:
+          type: [string, "null"]
+          format: date
+        confirmed: { type: boolean }
+        bring:
+          type: array
+          maxItems: 5
+          items: { $ref: "#/components/schemas/BringItem" }
+        ask:
+          type: array
+          maxItems: 3
+          items: { type: string, maxLength: 300 }
+    PatchPlan:
+      type: object
+      required: [expected_revision, action]
+      additionalProperties: false
+      properties:
+        expected_revision: { type: integer, minimum: 1 }
+        action:
+          type: string
+          enum: [activate, adjust, pause, resume, complete_plan]
+        milestones:
+          type: array
+          maxItems: 6
+          items: { $ref: "#/components/schemas/MilestonePatch" }
+        note: { type: string, maxLength: 200 }
+    CompleteMilestone:
+      type: object
+      required: [exam_id, completed_on]
+      additionalProperties: false
+      properties:
+        exam_id: { $ref: "#/components/schemas/ObjectId" }
+        completed_on: { $ref: "#/components/schemas/DateOnly" }
+    SkipMilestone:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+          enum: [already_checked, no_time, cost, moved, other]
+        note:
+          type: [string, "null"]
+          maxLength: 200
+    Replan:
+      type: object
+      required: [request_id, exam_ids]
+      additionalProperties: false
+      properties:
+        request_id: { $ref: "#/components/schemas/ObjectId" }
+        exam_ids:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items: { $ref: "#/components/schemas/ObjectId" }
+        advice:
+          type: array
+          items: { $ref: "#/components/schemas/Advice" }
+        supersede_remaining:
+          type: boolean
+          default: true
+    PrintRequest:
+      type: object
+      properties:
+        milestone_ids:
+          type: array
+          maxItems: 6
+          items: { $ref: "#/components/schemas/ObjectId" }
+    PrintData:
+      type: object
+      required: [child_nickname, generated_at, rule_version, emergency_rule_version, milestones, notices]
+      properties:
+        child_nickname: { type: string }
+        generated_at: { $ref: "#/components/schemas/Timestamp" }
+        rule_version: { type: string }
+        emergency_rule_version: { type: string }
+        milestones:
+          type: array
+          items: { $ref: "#/components/schemas/Milestone" }
+        notices:
+          type: array
+          items: { type: string }
+    ReminderList:
+      type: object
+      required: [items, overdue_count]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [plan_id, child_id, child_nickname, milestone_id, visit_type, state]
+            properties:
+              plan_id: { $ref: "#/components/schemas/ObjectId" }
+              child_id: { $ref: "#/components/schemas/ObjectId" }
+              child_nickname: { type: string }
+              milestone_id: { $ref: "#/components/schemas/ObjectId" }
+              due_start:
+                type: [string, "null"]
+                format: date
+              due_end:
+                type: [string, "null"]
+                format: date
+              visit_type:
+                type: string
+                enum: [screening, eye_clinic, optometry]
+              state:
+                type: string
+                enum: [upcoming, due, overdue]
+        overdue_count: { type: integer, minimum: 0 }

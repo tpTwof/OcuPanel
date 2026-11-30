@@ -1,15 +1,15 @@
-"""账户接口：注册、登录、登出、个人 LLM 配置与用量。
+"""账户接口：注册、登录、登出与账号概览。
 
-只做 HTTP 参数绑定与响应构造，业务在 service.py。
+只做 HTTP 参数绑定与响应构造，业务在 service.py。患者自配模型的接口已下线。
 """
 
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 
 from common import deps as auth
 from modules.user import service
-from modules.user.schemas import LLMConfigRequest, LoginRequest, RegisterRequest
+from modules.user.schemas import LoginRequest, PasswordChangeRequest, ProfileUpdateRequest, RegisterRequest
 
 router = APIRouter()
 
@@ -30,28 +30,22 @@ async def logout(token: str = Depends(auth.raw_token)) -> dict[str, Any]:
 
 
 @router.get('/account/me')
-async def me(user: auth.CurrentUser) -> dict[str, Any]:
+async def me(user: auth.CurrentUser, response: Response) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
     return await service.me(user)
 
 
-@router.get('/account/llm-presets')
-async def llm_presets() -> dict[str, Any]:
-    return await service.llm_presets()
+@router.patch('/account/me')
+async def update_profile(body: ProfileUpdateRequest, user: auth.CurrentUser, response: Response) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    return await service.update_profile(user, body)
 
-
-@router.put('/account/llm')
-async def save_llm(user: auth.CurrentUser, body: LLMConfigRequest) -> dict[str, Any]:
-    return await service.save_llm(user, body)
-
-
-@router.delete('/account/llm')
-async def clear_llm(user: auth.CurrentUser) -> dict[str, Any]:
-    return await service.clear_llm(user)
-
-
-@router.post('/account/llm/test')
-async def test_llm(user: auth.CurrentUser, body: LLMConfigRequest) -> dict[str, Any]:
-    return await service.test_llm(user, body)
+#修改密码
+@router.post('/account/password')
+async def change_password(
+    body: PasswordChangeRequest, user: auth.CurrentUser, token: str = Depends(auth.raw_token)
+) -> dict[str, bool]:
+    return await service.change_password(user, token, body)
 
 
 @router.get('/account/usage')

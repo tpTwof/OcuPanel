@@ -2,36 +2,25 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [项目 README](../README.md) | 安装、启动、演示和贡献 |
-| [测试岗零基础速成](测试岗零基础速成.md) | 用项目实例学习测试概念、用例设计、接口检查、自动化与求职练习 |
-| [眼科业务升级路线图](眼科业务升级路线图.md) | 成人眼底阅片与转诊试点、青光眼方法替换、多病种判断指南与上线验收 |
-| [业务升级交接文档](交接文档.md) | 试点统一口径、启动会待定事项、责任分工与交付验收 |
+| [项目接口](API.md) | 会话、行动卡、附件、历史管理与导出 |
+| [就诊准备单接口](业务拓展/就诊准备单接口.md) | 已实现的账号接口、存量本机记录迁移和交互契约 |
+| [儿童视力成长册接口](业务拓展/儿童视力成长册接口.md) | 成长册本轮增量的编辑、复诊摘要、多孩子总览与趋势口径 |
+| [儿童视力规划接口](业务拓展/儿童视力规划接口.md) · [OpenAPI](业务拓展/儿童视力规划.openapi.yaml) | 随访计划的状态、提醒与打印 |
+| [眼健康档案接口](业务拓展/眼健康档案接口.md) · [实现与验收](业务拓展/眼健康档案实现与验收.md) | 本人和儿童档案契约、成长册记录复用及验收用例 |
+| [项目 README](../README.md) | 安装、启动、患者流程与合规边界 |
 | [架构说明](ARCHITECTURE.md) | 模块边界、请求流程和设计取舍 |
-| [报告生成与语料库改造方案](报告生成与语料库改造方案.md) | 按需检索、统一报告提示词与条款级语料元数据的第一版实施方案 |
-| [语料覆盖矩阵](语料覆盖矩阵.md) | 三病种 × 七个方面的条款覆盖、审核状态与缺口，由脚本生成 |
-| [报告流程基线](报告流程基线.md) | 旧/新流程的结构基线、评估病例集与验证口径 |
-| [数据对象](DATA_MODELS.md) | 数据结构、字段归属与兼容约定 |
-| [部署指南](DEPLOY.md) | Linux 部署、反向代理、运维与备份 |
-| [领域术语](../GLOSSARY.md) | 项目使用的眼科与工程术语 |
+| [数据对象](DATA_MODELS.md) | `PatientFact` / `CareDecision` / `PatientAction` 与存储表 |
+| [患者行动卡规则](患者行动卡规则.md) | 规则 ID、版本、来源、分级顺序与发布检查清单 |
+| [部署指南](DEPLOY.md) | Linux 部署、反向代理、存量数据、隐私与合规 |
+| [语料覆盖矩阵](语料覆盖矩阵.md) | 可检索条款的覆盖与缺口，由脚本生成 |
 | [后端 README](../backend/README.md) | API、配置、检索与后端模块索引 |
-| [前端 README](../frontend/README.md) | React 页面、开发模式和调试 |
-| [示例数据](../samples/README.md) | 眼底照片、临床记录、叠加图和报告样式 |
-| [开发工具](../tools/README.md) | 账号隔离自检与截图 |
+| [前端 README](../frontend/README.md) | React 页面、可访问性与开发模式 |
+| [示例数据](../samples/README.md) | 可粘贴的检查单文字示例 |
+| [开发工具](../tools/README.md) | 账号隔离检查、存量数据清理与截图 |
 
-`diagrams/` 保存历次设计的 SVG 和 Draw.io 源文件。其中的固定六角色流程属于上游设计；当前报告流程见[架构说明](ARCHITECTURE.md)。
+功能变更时同步维护对应模块的 README。
 
-## 历史方案与研究
-
-- 11 月 19 日的[业务模块盘点](research/业务模块说明.md)与[项目改进建议](research/项目改进建议.md)保留审阅时的现状，已落地的修改见[更新记录](../update/README.md)。
-
-- [眼科 Copilot 方案](SPEC-Ophthalmology-Copilot.md)记录早期计划，顶部列有当前实现对照。
-- [ADR-0001](adr/0001-analysis-pipeline-seam.md)记录旧视觉管线接口及其后续调整。
-- [眼科 VLM、GraphRAG 和多 Agent 研究](research/ophthalmology-vlm-graphrag-multiagent-research.md)记录调研时的外部方案和评估设想。
-
-- [彩色眼底照多病种模型选型](research/retinal-disease-model-selection.md)比较 FLAIR、RETFound 和 VisionFM 等眼底模型，记录现有 FLAIR 验证缺口。
-- [眼科 Copilot 文献、数据与测试准备](research/ophthalmology-copilot-evidence-and-evaluation.md)记录模型、诊疗资料、公开数据与评估草案。
-
-功能变更时同步维护对应模块的 README。历史方案中的外部模型能力、性能估计与时间表以其原始记录为准。
+其他业务见[接口索引](业务拓展/README.md)。
 
 ## 引用
 

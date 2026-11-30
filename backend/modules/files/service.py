@@ -1,0 +1,280 @@
+"""文件与附件编排：限制校验、占位识别、逐项确认与归属校验。
+
+绝不诊断、不填检查值、不改分级；未逐项确认的行不进入任何模型/规则输入。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import io
+import json
+from datetime import date, datetime, timedelta, timezone
+from typing import Any
+
+from core import db
+from core.exceptions import ApplicationError
+
+from . import repository
+from .models import Identity
+from .schemas import (
+    AttachmentResult, ConfirmRequest, ConfirmResult, ConfirmedLine,
+    Issue, PageResult, RetryResult, UploadResult,
+)
+
+MAX_BYTES = 10 * 1024 * 1024
+MAX_PAGES = 30
+MAX_TOTAL_CONFIRMED = 4000
+NOTICE = "机器识别，需人工核对；系统不自动诊断、不自动填写检查值、不改变分级。"
+CONFIRM_NOTICE = "机器识别，需人工核对。"
+USAGE_NOTE = "确认文字只整理为可复制内容，不自动诊断、不自动填写检查值、不改变分级。"
+RETRY_NOTICE = "已按原文件重新识别；上一轮原文与问题记录已保留。"
+RECOGNIZER_STATUS = "pending_review"  # 占位识别器的状态；库中映射为 needs_confirmation
+_ZONE = timezone(timedelta(hours=8))
+
+
+def guest_hash(patient_key: str) -> str:
+    return hashlib.sha256(patient_key.encode("utf-8")).hexdigest()
+
+
+def iso(timestamp: float | None) -> str | None:
+    if timestamp is None:
+        return None
+    return datetime.fromtimestamp(timestamp, _ZONE).isoformat(timespec="seconds")
+
+
+def placeholder_recognize(data: bytes, page_count: int) -> dict[str, Any]:
+    """占位识别器（纯函数）：不解析文件内容、不做真 OCR。
+
+    返回每页一条空行与 pending_review 状态；OCR 供应商待接入。
+    """
+    pages = [
+        {
+            "page": page,
+            "lines": [{"line": 1, "text": ""}],
+            "recognized_text": None,
+            "needs_review": True,
+            "issue_code": "no_text",
+        }
+        for page in range(1, page_count + 1)
+    ]
+    issues = [{"code": "no_text", "page": page} for page in range(1, page_count + 1)]
+    return {"status": RECOGNIZER_STATUS, "pages": pages, "issues": issues}
+
+
+def validate_file(data: bytes, file_name: str) -> int:
+    if len(data) > MAX_BYTES:
+        raise ApplicationError(413, "文件超过 10 MiB")
+    if data.startswith(b"%PDF-"):
+        try:
+            from pypdf import PdfReader
+
+            reader = PdfReader(io.BytesIO(data))
+            if reader.is_encrypted:
+                raise ApplicationError(422, "加密文件无法读取")
+            pages = len(reader.pages)
+        except ApplicationError:
+            raise
+        except Exception:
+            raise ApplicationError(422, "文件损坏或不可读") from None
+        if pages > MAX_PAGES:
+            raise ApplicationError(413, "PDF 超过 30 页")
+        if pages < 1:
+            raise ApplicationError(422, "文件损坏或不可读")
+        return pages
+    if data[:3] == b"\xff\xd8\xff" or data[:8] == b"\x89PNG\r\n\x1a\n":
+        try:
+            from PIL import Image
+
+            with Image.open(io.BytesIO(data)) as image:
+                image.verify()
+        except Exception:
+            raise ApplicationError(422, "文件损坏或不可读") from None
+        return 1
+    raise ApplicationError(415, "仅支持 PDF、JPEG 或 PNG 文件")
+
+
+def _authorize_session(identity: Identity, session_id: str) -> Any:
+    row = repository.get_session(session_id)
+    if row is None:
+        raise ApplicationError(404, "附件不存在")
+    if identity.user_id is not None:
+        if row["user_id"] != identity.user_id or row["guest_key_hash"] is not None:
+            raise ApplicationError(404, "附件不存在")
+    elif row["user_id"] is not None or not identity.guest_hash:
+        raise ApplicationError(404, "附件不存在")
+    elif not hmac.compare_digest(row["guest_key_hash"] or "", identity.guest_hash):
+        raise ApplicationError(404, "附件不存在")
+    if row["status"] == "archived":
+        raise ApplicationError(409, "会话已归档，不能新增附件")
+    return row
+
+
+def authorize_attachment(identity: Identity, attachment_id: str) -> Any:
+    row = repository.get_attachment(attachment_id)
+    if row is None:
+        raise ApplicationError(404, "附件不存在")
+    if identity.user_id is not None:
+        if row["owner_user_id"] != identity.user_id:
+            raise ApplicationError(404, "附件不存在")
+    elif row["owner_user_id"] is not None or not identity.guest_hash:
+        raise ApplicationError(404, "附件不存在")
+    elif not hmac.compare_digest(row["guest_key_hash"] or "", identity.guest_hash):
+        raise ApplicationError(404, "附件不存在")
+    return row
+
+
+def _retention(is_account: bool, now: float) -> str:
+    days = 365 if is_account else 30
+    return (datetime.fromtimestamp(now, _ZONE).date() + timedelta(days=days)).isoformat()
+
+
+def upload(
+    identity: Identity, session_id: str, file_name: str, data: bytes,
+) -> UploadResult:
+    _authorize_session(identity, session_id)
+    page_count = validate_file(data, file_name)
+    with db.transaction():
+        return store_attachment(identity, session_id, file_name, data, page_count)
+
+
+def store_attachment(identity: Identity, session_id: str, file_name: str, data: bytes,
+                     page_count: int) -> UploadResult:
+    """在调用方已授权的事务内保存校验后的附件。"""
+    now = db.now()
+    result = placeholder_recognize(data, page_count)
+    attachment_id = db.new_id()[:20]
+    owner_user_id = identity.user_id
+    guest_key_hash = None if owner_user_id else identity.guest_hash
+    # 原文与识别结果分别落列；占位阶段原文本身就是空行，不伪装为已识别内容。
+    original_pages = [{"page": p["page"], "lines": p["lines"]} for p in result["pages"]]
+    recognized_pages = [
+        {"page": p["page"], "recognized_text": p["recognized_text"],
+         "needs_review": p["needs_review"], "issue_code": p["issue_code"]}
+        for p in result["pages"]
+    ]
+    repository.insert_attachment(
+        attachment_id=attachment_id, session_id=session_id,
+        owner_user_id=owner_user_id, guest_key_hash=guest_key_hash,
+        file_name=file_name[:120], size_bytes=len(data), page_count=page_count,
+        status="needs_confirmation", attempt=1, file_blob=data,
+        original_pages=original_pages, recognized_pages=recognized_pages,
+        issues=result["issues"], extracted_at=now,
+        retention_until=_retention(owner_user_id is not None, now), now=now,
+    )
+    return UploadResult(
+        attachment_id=attachment_id, session_id=session_id, status="processing",
+        file_name=file_name[:120], size_bytes=len(data), page_count=page_count,
+        extracted_at=None, retention_until=_retention(owner_user_id is not None, now), notice=NOTICE,
+    )
+
+
+def get_result(identity: Identity, attachment_id: str) -> AttachmentResult:
+    row = authorize_attachment(identity, attachment_id)
+    original = {p["page"]: p.get("lines", []) for p in json.loads(row["original_pages"])}
+    recognized = json.loads(row["recognized_pages"])
+    pages = []
+    for entry in recognized:
+        page = entry["page"]
+        text = "\n".join(line.get("text", "") for line in original.get(page, []))
+        pages.append(PageResult(
+            page=page, original_text=text, recognized_text=entry.get("recognized_text"),
+            needs_review=entry.get("needs_review", True), issue_code=entry.get("issue_code"),
+        ))
+    return AttachmentResult(
+        attachment_id=attachment_id, session_id=row["session_id"], status=row["status"],
+        attempt=row["attempt"], pages=pages, issues=[Issue(**i) for i in json.loads(row["issues"])],
+        extracted_at=iso(row["extracted_at"]), retention_until=row["retention_until"], notice=CONFIRM_NOTICE,
+    )
+
+
+def retry(identity: Identity, attachment_id: str, mode: str) -> RetryResult:
+    row = authorize_attachment(identity, attachment_id)
+    if row["status"] in {"processing", "ready"}:
+        raise ApplicationError(409, "附件正在处理中或已完成确认")
+    now = db.now()
+    attempt = row["attempt"] + 1
+    result = placeholder_recognize(b"", row["page_count"])
+    recognized_pages = [
+        {"page": p["page"], "recognized_text": p["recognized_text"],
+         "needs_review": p["needs_review"], "issue_code": p["issue_code"]}
+        for p in result["pages"]
+    ]
+    with db.transaction():
+        repository.update_extraction(
+            attachment_id, "needs_confirmation", attempt, recognized_pages, result["issues"], now, now,
+        )
+    return RetryResult(
+        attachment_id=attachment_id, status="processing", attempt=attempt,
+        original_preserved=True, started_at=iso(now), notice=RETRY_NOTICE,
+    )
+
+
+def _confirm_result(attachment_id: str, rows: list[Any]) -> ConfirmResult:
+    return ConfirmResult(
+        attachment_id=attachment_id, status="ready",
+        confirmed_lines=[ConfirmedLine(
+            page=row["page"], line=row["line"], original_text=row["original_text"],
+            confirmed_text=row["confirmed_text"], confirmed_at=iso(row["confirmed_at"]),
+        ) for row in rows],
+        usage_note=USAGE_NOTE, notice=CONFIRM_NOTICE,
+    )
+
+
+def confirm(identity: Identity, attachment_id: str, form: ConfirmRequest) -> ConfirmResult:
+    row = authorize_attachment(identity, attachment_id)
+    if row["status"] not in {"needs_confirmation", "ready"}:
+        raise ApplicationError(409, "附件尚未完成识别")
+    requested = [(line.page, line.line, line.confirmed_text) for line in form.lines]
+    if sum(len(text) for _, _, text in requested) > MAX_TOTAL_CONFIRMED:
+        raise ApplicationError(422, "确认文字合并后超过 4000 字符")
+    original = {
+        (p["page"], line["line"]): line.get("text", "")
+        for p in json.loads(row["original_pages"]) for line in p.get("lines", [])
+    }
+    if len({(page, line) for page, line, _ in requested}) != len(requested):
+        raise ApplicationError(422, "行号重复")
+    if any((page, line) not in original for page, line, _ in requested):
+        raise ApplicationError(422, "行号不存在")
+
+    if form.client_token:
+        previous = repository.get_confirmation_by_token(attachment_id, form.client_token)
+        if previous:
+            old = {(r["page"], r["line"], r["confirmed_text"]) for r in previous}
+            if old != set(requested):
+                raise ApplicationError(409, "同键异内容重试")
+            return _confirm_result(attachment_id, previous)
+
+    now = db.now()
+    with db.transaction():
+        repository.save_confirmations(
+            attachment_id,
+            [(page, line, original[(page, line)], text, now) for page, line, text in requested],
+            form.client_token,
+        )
+        repository.set_status(attachment_id, "ready", now)
+    saved = [
+        {"page": p, "line": l, "original_text": original[(p, l)], "confirmed_text": t, "confirmed_at": iso(now)}
+        for p, l, t in requested
+    ]
+    return ConfirmResult(
+        attachment_id=attachment_id, status="ready",
+        confirmed_lines=[ConfirmedLine(**item) for item in saved],
+        usage_note=USAGE_NOTE, notice=CONFIRM_NOTICE,
+    )
+
+
+def model_input_lines(identity: Identity, attachment_id: str) -> list[Any]:
+    """下游模型/规则只能从这里取文字：未确认的行永远不在结果里。"""
+    authorize_attachment(identity, attachment_id)
+    return repository.confirmed_lines(attachment_id)
+
+
+def delete(identity: Identity, attachment_id: str) -> None:
+    authorize_attachment(identity, attachment_id)
+    with db.transaction():
+        repository.delete_attachment(attachment_id)
+
+
+def purge_expired() -> int:
+    return repository.purge_expired(date.today().isoformat())

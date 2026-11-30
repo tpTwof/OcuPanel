@@ -1,124 +1,170 @@
-function Icon({ name }) {
-  const paths = {
-    chat: 'M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v7a2.5 2.5 0 0 1-2.5 2.5H9l-4 3v-3.2A2.5 2.5 0 0 1 4 12.5z',
-    plus: 'M12 5v14M5 12h14',
-    user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-3.3 3.6-6 8-6s8 2.7 8 6'
-  }
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path d={paths[name]} stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
-}
+import { useEffect, useMemo, useRef, useState } from 'react'
 
-function formatTime(ts) {
-  const d = new Date(ts * 1000)
-  const p = (n) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
-}
+import { groupSessionHistory } from '../patient/sessionHistory.js'
+import { HOME_PATH } from '../routes.js'
+import AccountAvatar from './account/AccountAvatar.jsx'
+import HistorySessionItem from './HistorySessionItem.jsx'
 
 export default function Sidebar({
   user,
-  conversations,
+  sessions,
   activeId,
   view,
-  onNewChat,
-  onSelectConversation,
-  onDeleteConversation,
+  page,
+  busyScopes,
+  expanded,
+  narrow,
+  onToggle,
+  onNavigate,
+  onNew,
+  onPersonal,
+  onSelect,
+  onRename,
+  onPin,
+  onArchive,
+  onDelete,
+  onOpenTools,
   onOpenSettings,
-  onOpenScreening,
+  onLogin,
   onLogout
 }) {
+  const [actionSessionId, setActionSessionId] = useState(null)
+  const [moreOpen, setMoreOpen] = useState(false)
+  const [historyDate, setHistoryDate] = useState(() => new Date())
+  const historyGroups = useMemo(() => groupSessionHistory(sessions, historyDate), [sessions, historyDate])
+  const footer = useRef(null)
+  const moreButton = useRef(null)
+  const sidebarToggle = useRef(null)
+
+  useEffect(() => {
+    if (!expanded) return undefined
+
+    let resetAtMidnight
+    const refreshHistoryDate = () => {
+      window.clearTimeout(resetAtMidnight)
+      const now = new Date()
+      setHistoryDate(now)
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+      resetAtMidnight = window.setTimeout(refreshHistoryDate, midnight - now)
+    }
+
+    refreshHistoryDate()
+    window.addEventListener('focus', refreshHistoryDate)
+    return () => {
+      window.clearTimeout(resetAtMidnight)
+      window.removeEventListener('focus', refreshHistoryDate)
+    }
+  }, [expanded])
+
+  useEffect(() => {
+    if (!expanded || (!moreOpen && !narrow)) return undefined
+    const onPointer = (event) => {
+      if (!footer.current?.contains(event.target)) setMoreOpen(false)
+    }
+    const onKey = (event) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || actionSessionId || document.querySelector('dialog[open]')) return
+      if (moreOpen) {
+        setMoreOpen(false)
+        moreButton.current?.focus()
+      } else {
+        onToggle()
+        sidebarToggle.current?.focus()
+      }
+    }
+    document.addEventListener('pointerdown', onPointer)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onPointer)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [expanded, narrow, moreOpen, actionSessionId, onToggle])
+
+  const navigate = (action) => {
+    setMoreOpen(false)
+    setActionSessionId(null)
+    if (narrow && expanded) {
+      onToggle()
+      sidebarToggle.current?.focus()
+    }
+    action()
+  }
+
   return (
-    <aside className="sidebar-nav">
-      <div className="nav-brand">
-        <span className="nav-brand-logo">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <rect x="2" y="4" width="20" height="14" rx="4" stroke="currentColor" strokeWidth="1.6" />
-            <circle cx="9" cy="11" r="1.6" fill="currentColor" />
-            <circle cx="15" cy="11" r="1.6" fill="currentColor" />
-            <path d="M9 18v3M15 18v3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-          </svg>
-        </span>
-        OcuPanel
+    <nav className={`workspace-rail doctor-sidebar${expanded ? '' : ' doctor-sidebar-compact'}`}
+      aria-label="AI 医生导航">
+      <div className="doctor-sidebar-heading">
+        <a href={HOME_PATH} className="brand" aria-label="OcuPanel · AI 医生"
+          onClick={(event) => navigate(() => onNavigate(event))}>
+          {expanded ? <span className="brand-name">OcuPanel</span> : null}
+        </a>
+        <div className="doctor-sidebar-controls">
+          <button ref={sidebarToggle} type="button" className="nav-button sidebar-icon-button"
+            aria-label={expanded ? '收起侧边栏' : '展开侧边栏'}
+            title={expanded ? '收起侧边栏' : '展开侧边栏'} aria-expanded={expanded}
+            aria-controls="doctor-history" onClick={() => {
+              setActionSessionId(null)
+              setMoreOpen(false)
+              onToggle()
+            }}>
+            <svg className="sidebar-toggle-icon" viewBox="0 0 18 18" width="18" height="18"
+              fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"
+              strokeLinejoin="round" aria-hidden="true">
+              <rect x="1.5" y="2.5" width="15" height="13" rx="4.5" />
+              <path d="M6.5 2.5v13" />
+            </svg>
+          </button>
+          <button type="button" className={expanded ? 'nav-button doctor-new' : 'nav-button sidebar-icon-button'}
+            aria-label="新建对话" title={expanded ? undefined : '新建对话'} onClick={() => navigate(onNew)}>
+            {expanded ? '新建对话' : <span aria-hidden="true">+</span>}
+          </button>
+        </div>
       </div>
 
-      <button
-        type="button"
-        className={`nav-action${view === 'chat' && !activeId ? ' active' : ''}`}
-        onClick={onNewChat}
-      >
-        <Icon name="plus" />
-        新建对话
-      </button>
-
-      <div className="nav-divider" />
-      <button type="button" className={`nav-action${view === 'screening' ? ' active' : ''}`} onClick={onOpenScreening}>
-        <Icon name="chat" />病例工作台 · 合成演练
-      </button>
-
-      <div className="nav-section-title">最近对话</div>
-      <div className="conversation-list">
-        {conversations.length === 0 && <div className="conversation-empty">还没有对话</div>}
-        {conversations.map((c) => (
-          <div
-            key={c.id}
-            className={`conversation-item${c.id === activeId && view === 'chat' ? ' active' : ''}`}
-            onClick={() => onSelectConversation(c.id)}
-            role="button"
-            tabIndex={0}
-            onKeyDown={(e) => e.key === 'Enter' && onSelectConversation(c.id)}
-          >
-            <Icon name="chat" />
-            <div className="conversation-meta">
-              <div className="conversation-title">{c.title}</div>
-              <div className="conversation-time">{formatTime(c.updated_at)}</div>
-            </div>
-            <button
-              type="button"
-              className="conversation-delete"
-              title="删除会话"
-              onClick={(e) => {
-                e.stopPropagation()
-                onDeleteConversation(c.id)
-              }}
-            >
-              ×
-            </button>
+      <div className="doctor-history" id="doctor-history" hidden={!expanded}>
+        <h2 className="sidebar-title">对话记录</h2>
+        {historyGroups.length ? historyGroups.map((group) => (
+          <div className="history-group" key={group.label}>
+            <h3 className="history-group-title">{group.label}</h3>
+            <ul className="history-list">
+              {group.sessions.map((item) => {
+                const id = item.session_id
+                const openingDisabled = busyScopes.has(`change:${id}`) || busyScopes.has('settings')
+                return (
+                  <HistorySessionItem key={id} session={item} active={id === activeId && page === HOME_PATH}
+                    actionsOpen={id === actionSessionId} openingDisabled={openingDisabled}
+                    busy={openingDisabled || busyScopes.has(id) || busyScopes.has(`open:${id}`)}
+                    setOpenSessionId={setActionSessionId}
+                    onSelect={() => navigate(() => onSelect(id))} onRename={onRename}
+                    onPin={onPin} onArchive={onArchive} onDelete={onDelete} />
+                )
+              })}
+            </ul>
           </div>
-        ))}
+        )) : <p className="muted small">开始问询后，记录会出现在这里。</p>}
       </div>
 
-      <div className="nav-user">
-        <button
-          type="button"
-          className="nav-user-main"
-          onClick={onOpenSettings}
-          title="个人设置"
-        >
-          <span className="nav-user-avatar">
-            {(user.display_name || user.username || '?').slice(0, 1)}
-          </span>
-          <span className="nav-user-name">{user.display_name || user.username}</span>
+      <div className="sidebar-footer" ref={footer} hidden={!expanded}>
+        <button type="button" className="nav-button sidebar-account-toggle" ref={moreButton}
+          aria-label="更多工作区操作" title="更多工作区操作" aria-expanded={moreOpen}
+          aria-controls="doctor-sidebar-more" onClick={() => setMoreOpen((open) => !open)}>
+          <AccountAvatar user={user} />
+          <span aria-hidden="true">⋯</span>
         </button>
-        <button
-          type="button"
-          className="nav-user-logout"
-          onClick={onLogout}
-          title="退出登录"
-          aria-label="退出登录"
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path
-              d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 8l-4 4 4 4M6 12h9"
-              stroke="currentColor"
-              strokeWidth="1.7"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </button>
+        <div className="doctor-sidebar-links" id="doctor-sidebar-more" hidden={!moreOpen}>
+          <button type="button" className="nav-button" onClick={() => navigate(onOpenTools)}>就医工具</button>
+          <button type="button" className="nav-button"
+            aria-current={view === 'personal' && page === HOME_PATH ? 'page' : undefined}
+            onClick={() => navigate(onPersonal)}>
+            摘要与日历
+          </button>
+          <button type="button" className="nav-button" onClick={() => navigate(onOpenSettings)}>
+            设置与隐私
+          </button>
+          <button type="button" className="nav-button" onClick={() => navigate(user ? onLogout : onLogin)}>
+            {user ? '退出登录' : '登录或注册'}
+          </button>
+        </div>
       </div>
-    </aside>
+    </nav>
   )
 }

@@ -1,30 +1,42 @@
 import { useState } from 'react'
-import { login, register } from '../api.js'
 
-/** 登录 / 注册。同一张卡片切换，避免两个页面来回跳。 */
-export default function LoginPage({ onAuthed }) {
+import { getToken, login, register, setToken } from '../api.js'
+
+// 登录/注册。刻意做成可选步骤：急症问询与首次问诊都不需要登录。
+
+export default function LoginPage({
+  onAuthed, onClose,
+  description = '登录后可在不同设备查看问诊记录、眼健康档案、成长册与账号准备单。不登录也能问诊、查看急症指引、使用就诊准备单与虚构样例。',
+  closeLabel = '先不登录，返回',
+}) {
   const [mode, setMode] = useState('login')
-  const [username, setUsername] = useState('')
-  const [password, setPassword] = useState('')
-  const [displayName, setDisplayName] = useState('')
+  const [form, setForm] = useState({ username: '', password: '', confirmPassword: '', displayName: '' })
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
-  const isRegister = mode === 'register'
-
-  const submit = async (e) => {
-    e.preventDefault()
+  const submit = async (event) => {
+    event.preventDefault()
+    if (busy) return
     setError('')
-    if (!username.trim() || !password) {
-      setError('请填写用户名和密码')
+    const username = form.username.trim()
+    if (!username || (mode === 'register' && username.length < 3)) {
+      setError(mode === 'register' ? '用户名至少 3 个字符' : '请输入用户名')
       return
     }
+    if (mode === 'register' && form.password !== form.confirmPassword) {
+      setError('两次输入的密码不一致')
+      return
+    }
+    const token = getToken()
     setBusy(true)
     try {
-      const data = isRegister
-        ? await register(username.trim(), password, displayName.trim() || username.trim())
-        : await login(username.trim(), password)
-      onAuthed(data)
+      const data =
+        mode === 'login'
+          ? await login(username, form.password)
+          : await register(username, form.password, form.displayName.trim())
+      if (getToken() !== token) return
+      setToken(data.token)
+      await onAuthed(data)
     } catch (err) {
       setError(err?.message || String(err))
     } finally {
@@ -33,79 +45,81 @@ export default function LoginPage({ onAuthed }) {
   }
 
   return (
-    <div className="auth-page">
-      <div className="auth-card">
-        <div className="auth-brand">
-          <span className="auth-logo">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <rect x="2" y="4" width="20" height="14" rx="4" stroke="currentColor" strokeWidth="1.6" />
-              <circle cx="9" cy="11" r="1.6" fill="currentColor" />
-              <circle cx="15" cy="11" r="1.6" fill="currentColor" />
-              <path d="M9 18v3M15 18v3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-            </svg>
-          </span>
-          <span className="auth-brand-name">OcuPanel</span>
-        </div>
+    <div className="login">
+      <div className="login-card">
+        <h1 className="section-title">{mode === 'login' ? '登录' : '注册'}</h1>
+        <p className="muted">{description}</p>
 
-        <h1 className="auth-title">{isRegister ? '创建个人账户' : '登录你的账户'}</h1>
-        <p className="auth-sub">
-          {isRegister
-            ? '账户用于隔离你的对话记录与报告，仅你本人可见。'
-            : '登录后可继续之前的对话与报告。'}
-        </p>
-
-        <form onSubmit={submit} className="auth-form">
+        <form onSubmit={submit}>
           <label className="field">
             <span className="field-label">用户名</span>
             <input
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder="至少 3 个字符"
+              className="input"
+              name="username"
+              value={form.username}
+              onChange={(event) => setForm({ ...form, username: event.target.value })}
               autoComplete="username"
-              autoFocus
+              required
+              maxLength={mode === 'register' ? 32 : undefined}
+              disabled={busy}
             />
           </label>
-
-          {isRegister && (
-            <label className="field">
-              <span className="field-label">显示名称（可选）</span>
-              <input
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="界面上怎么称呼你"
-              />
-            </label>
-          )}
-
           <label className="field">
             <span className="field-label">密码</span>
             <input
+              className="input"
+              name="password"
               type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="至少 6 位"
-              autoComplete={isRegister ? 'new-password' : 'current-password'}
+              value={form.password}
+              onChange={(event) => setForm({ ...form, password: event.target.value })}
+              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+              required
+              minLength={mode === 'register' ? 6 : undefined}
+              maxLength={mode === 'register' ? 128 : undefined}
+              disabled={busy}
             />
           </label>
+          {mode === 'register' ? <>
+            <label className="field">
+              <span className="field-label">确认密码</span>
+              <input className="input" name="confirmPassword" type="password" autoComplete="new-password"
+                required minLength={6} maxLength={128} value={form.confirmPassword} disabled={busy}
+                onChange={(event) => setForm({ ...form, confirmPassword: event.target.value })} />
+            </label>
+            <label className="field">
+              <span className="field-label">昵称（可选）</span>
+              <input
+                className="input"
+                value={form.displayName}
+                maxLength={32}
+                onChange={(event) => setForm({ ...form, displayName: event.target.value })}
+                disabled={busy}
+              />
+            </label>
+          </> : null}
 
-          {error && <div className="auth-error">{error}</div>}
+          {error ? <p className="error" role="alert">{error}</p> : null}
 
-          <button type="submit" className="btn-primary auth-submit" disabled={busy}>
-            {busy ? '处理中…' : isRegister ? '注册并登录' : '登录'}
+          <button className="button primary block" type="submit" disabled={busy}>
+            {busy ? '请稍候…' : mode === 'login' ? '登录' : '注册并登录'}
           </button>
         </form>
 
-        <div className="auth-switch">
-          {isRegister ? '已有账户？' : '还没有账户？'}
+        <div className="login-links">
           <button
             type="button"
-            className="link-btn"
+            className="link-button"
+            disabled={busy}
             onClick={() => {
-              setMode(isRegister ? 'login' : 'register')
               setError('')
+              setForm({ ...form, password: '', confirmPassword: '' })
+              setMode(mode === 'login' ? 'register' : 'login')
             }}
           >
-            {isRegister ? '去登录' : '注册一个'}
+            {mode === 'login' ? '没有账号？注册' : '已有账号？登录'}
+          </button>
+          <button type="button" className="link-button" disabled={busy} onClick={onClose}>
+            {closeLabel}
           </button>
         </div>
       </div>

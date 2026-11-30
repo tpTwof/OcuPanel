@@ -6,15 +6,29 @@ import json
 from dataclasses import asdict
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from typing import Protocol
 from urllib.parse import urlsplit
 
 import networkx as nx
 
-from core.llm.models import LLMCall
 from modules.knowledge.corpus import evidence_chunks, load_guideline
 
+
+class LLMCall(Protocol):
+    """Turns a prompt into text; kept for callers of the former stub."""
+
+    def __call__(
+        self,
+        prompt: str,
+        /,
+        *,
+        reset: bool = True,
+        system: str | None = None,
+        temperature: float | None = None,
+    ) -> str: ...
+
 SEED_NAME = "ophthalmology-graph.json"
-from core.paths import CORPUS_DIR as DEFAULT_CORPUS
+from modules.knowledge.paths import CORPUS_DIR as DEFAULT_CORPUS
 
 
 def load_snapshot(data: dict) -> nx.DiGraph:

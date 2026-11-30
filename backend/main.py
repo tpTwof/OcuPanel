@@ -6,113 +6,80 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
-import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import AsyncIterator
 
 import uvicorn
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from common import deps as auth
-from core import config, paths
+from core import config
+from core import db
 from core.exceptions import ApplicationError
-from modules.user.router import router as account_router
+from database import init_db
+from modules.care_nav.router import router as care_nav_router
+from modules.clinic_guide.router import router as clinic_guide_router
 from modules.conversation.router import router as conversation_router
+from modules.files import service as files_service
+from modules.files.router import router as files_router
+from modules.eye_records import repository as eye_records_repository
+from modules.eye_records.router import (
+    PATH as eye_archive_path, archive_router as eye_archive_router, plan_router,
+    router as eye_records_router,
+)
+from modules.chat import repository as chat_repository
 from modules.chat.router import router as chat_router
-from modules.report.router import router as report_router
-from modules.report.utils.jobs import purge_stale_job_dirs
-from modules.screening.router import screening_router
-from core import storage
+from modules.user import sessions
+from modules.user.router import router as account_router
+from modules.visit_prep import repository as visit_prep_repository
+from modules.visit_prep.router import router as visit_prep_router
 
 load_dotenv()
 config.apply_hf_endpoint()
 
 logger = logging.getLogger("uvicorn")
+EYE_ARCHIVE_PREFIX = f"/api{eye_archive_path}"
+
+
+def is_eye_archive_path(path: str) -> bool:
+    return path == EYE_ARCHIVE_PREFIX or path.startswith(f"{EYE_ARCHIVE_PREFIX}/")
 
 
 @asynccontextmanager
 async def setup_cache(app: FastAPI) -> AsyncIterator[None]:
-    storage.init_db()
-    auth.init_sessions()
-    removed_sessions = storage.purge_expired_sessions()
+    init_db()
+    removed_files = files_service.purge_expired()
+    removed_sessions = sessions.purge_expired()
+    removed_guests = chat_repository.purge_guest_sessions(config.PATIENT_GUEST_RETENTION_DAYS)
+    visit_prep_repository.expire_creations(db.now())
+    eye_records_repository.expire_requests(db.now())
     logger.info(
-        "SQLite ready at %s（清理过期登录态 %d 条）", storage.DB_PATH, removed_sessions
+        "SQLite ready at %s（清理过期登录态 %d 条，过期匿名记录 %d 条）",
+        db.DB_PATH, removed_sessions, removed_guests,
     )
+    logger.info("文件附件启动清理 %d 条", removed_files)
+    if not config.PLATFORM_LLM_API_KEY:
+        logger.warning(
+            "未配置平台模型（PLATFORM_LLM_API_KEY）：行动卡仍按规则生成，"
+            "解释文字使用固定模板。急症指引不受影响。"
+        )
 
-    # 进程被强杀时，请求级临时目录（job_* / report_* / content_*）会留在 output/ 里。
-    # 启动时清一次，避免长期运行后越积越多。
-    removed = purge_stale_job_dirs()
-    if removed:
-        logger.info("Removed %d stale temp dirs from %s", removed, paths.OUTPUT_DIR)
-
-    # 门控阈值自检：RAG_LANG_GATE 是标定值，换 embedding 模型或语料大改后必须重标。
-    # 放到线程里跑（要加载向量模型，几秒到几十秒），不挡启动；失败只告警不影响服务。
-    # 副作用是好的：它会把向量模型与 Chroma 索引预热好，首个真实请求不用再等加载。
-    async def run_gate_selfcheck() -> None:
-        try:
-            from modules.knowledge import retrieval
-
-            report = await asyncio.to_thread(retrieval.selfcheck_gate)
-            if report.get("skipped"):
-                logger.info("RAG gate selfcheck skipped: %s", report.get("skipped"))
-            elif report.get("ok") and not report.get("thin"):
-                logger.info("RAG gate selfcheck ok: %s", report)
-            else:
-                logger.warning("RAG gate selfcheck needs attention: %s", report)
-        except Exception as exc:  # noqa: BLE001 - 自检不能挡住服务
-            logger.warning("RAG gate selfcheck crashed: %s", exc)
-
-    # 持有引用，否则任务可能被 GC 提前回收；关停时一并取消
-    gate_task = asyncio.create_task(run_gate_selfcheck()) if config.RAG_ENABLED else None
-
-    from modules.report import assets
-    from modules.report.queue import consume
-
-    retention_days = int(os.getenv("ORIGINAL_RETENTION_DAYS") or 0)
-    if retention_days < 0:
-        raise ValueError("ORIGINAL_RETENTION_DAYS must be nonnegative")
-    stop = asyncio.Event()
-
-    async def enforce_retention() -> None:
-        while not stop.is_set():
-            try:
-                removed_count = await asyncio.to_thread(
-                    assets.expire_originals, storage.DB_PATH,
-                    assets.ORIGINAL_STORE_DIR, retention_days, True,
-                )
-                logger.info("Expired %d archived originals", removed_count)
-            except Exception:
-                logger.exception("Original retention cleanup failed")
-            try:
-                await asyncio.wait_for(stop.wait(), timeout=86400)
-            except TimeoutError:
-                pass
-
-    worker = asyncio.create_task(consume(stop))
-    retention = asyncio.create_task(enforce_retention()) if retention_days else None
     try:
         yield
     finally:
-        stop.set()
-        await worker
-        if retention:
-            await retention
-
-    if gate_task and not gate_task.done():
-        gate_task.cancel()
-    logger.info("Shutting down.")
+        logger.info("Shutting down.")
 
 
 app = FastAPI(
     title="OcuPanel API",
-    description="Multi-disease fundus image analysis and ophthalmic report generation",
-    version="1.0.0",
+    description="24 小时 AI 眼科自助指引：症状事实、风险分级与行动卡",
+    version="2.0.0",
     lifespan=setup_cache,
 )
 
@@ -120,6 +87,17 @@ app = FastAPI(
 @app.exception_handler(ApplicationError)
 async def handle_application_error(request: Request, exc: ApplicationError) -> JSONResponse:
     return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+
+
+@app.exception_handler(RequestValidationError)
+async def handle_validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+    # Pydantic 的 input 和 ctx 可能含病历原文、登录凭据或匿名密钥。
+    private_archive = is_eye_archive_path(request.url.path)
+    errors = []
+    for error in exc.errors():
+        length = 1 if private_archive and error["type"] == "extra_forbidden" else 2
+        errors.append({"loc": error["loc"][:length], "msg": error["msg"], "type": error["type"]})
+    return JSONResponse(status_code=422, content={"detail": errors})
 
 
 # CORS：单服务模式下页面与 API 同源，不触发跨域；
@@ -133,10 +111,71 @@ app.add_middleware(
 )
 
 app.include_router(account_router, prefix="/api")
-app.include_router(report_router, prefix="/api")
 app.include_router(chat_router, prefix="/api")
 app.include_router(conversation_router, prefix="/api")
-app.include_router(screening_router, prefix="/api")
+app.include_router(eye_records_router, prefix="/api")
+app.include_router(eye_archive_router, prefix="/api")
+app.include_router(plan_router, prefix="/api")
+app.include_router(visit_prep_router, prefix="/api")
+app.include_router(care_nav_router, prefix="/api")
+app.include_router(clinic_guide_router, prefix="/api")
+app.include_router(files_router, prefix="/api")
+
+
+@app.middleware("http")
+async def visit_prep_cache_control(request: Request, call_next):
+    if not request.url.path.startswith("/api/visit-prep/"):
+        return await call_next(request)
+    try:
+        response = await call_next(request)
+    except Exception as exc:
+        logger.error("visit_prep_request_failed error_type=%s", type(exc).__name__)
+        response = JSONResponse(status_code=500, content={"detail": "暂时无法处理准备单，请重试"})
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.middleware("http")
+async def eye_archive_cache_control(request: Request, call_next):
+    if not is_eye_archive_path(request.url.path):
+        return await call_next(request)
+    try:
+        response = await call_next(request)
+    except Exception as exc:
+        logger.error("eye_archive_request_failed method=%s error_type=%s", request.method, type(exc).__name__)
+        response = JSONResponse(status_code=500, content={"detail": "暂时无法处理档案，请重试"})
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.middleware("http")
+async def extension_private_cache_control(request: Request, call_next):
+    path = request.url.path
+    private = path.startswith("/api/files/") or (
+        path.startswith("/api/clinic-guide/") and not path.startswith("/api/clinic-guide/public/")
+    )
+    if not private:
+        return await call_next(request)
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+# 已下线的接口统一回 410：旧客户端能立刻看出"这个功能没了"，而不是收到一个
+# 会被前端当成临时故障的 404/405。真实路由先注册，所以不影响现有接口。
+@app.api_route(
+    "/api/{rest:path}",
+    methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    include_in_schema=False,
+)
+async def retired_api(rest: str) -> JSONResponse:
+    raise HTTPException(
+        status_code=410,
+        detail=(
+            f"/api/{rest} 已下线。患者问询请使用 /api/patient/intake，"
+            "历史记录见 /api/patient/sessions。"
+        ),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -163,9 +202,11 @@ def _mount_frontend() -> bool:
     async def serve_spa(full_path: str) -> FileResponse:
         if full_path.startswith("api/"):
             raise HTTPException(status_code=404, detail="Not Found")
-        candidate = FRONTEND_DIST / full_path
-        if full_path and candidate.is_file():
-            return FileResponse(str(candidate))
+        relative = Path(full_path)
+        if full_path and not relative.anchor and ".." not in relative.parts:
+            candidate = (FRONTEND_DIST / relative).resolve()
+            if candidate.is_relative_to(FRONTEND_DIST.resolve()) and candidate.is_file():
+                return FileResponse(str(candidate))
         return FileResponse(str(FRONTEND_INDEX))
 
     logger.info("Serving frontend build from %s", FRONTEND_DIST)

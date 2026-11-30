@@ -80,7 +80,7 @@ class CorpusMetadataTests(unittest.TestCase):
         generic = {"source": "unregistered-source"}
         self.assertTrue(matches_case_disease(generic, "glaucoma"))
 
-    def test_patient_education_cannot_support_treatment_topic(self):
+    def test_chat_education_cannot_support_treatment_topic(self):
         education = {"id": "edu", "source": "nei-amd", "text": "患者教育内容",
                      "material_type": "patient_education"}
         guideline = {"id": "guide", "source": "cn-amd-2023", "text": "指南内容",

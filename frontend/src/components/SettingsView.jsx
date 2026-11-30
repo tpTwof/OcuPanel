@@ -1,251 +1,184 @@
-import { useEffect, useState } from 'react'
-import { clearLlmConfig, fetchLlmPresets, fetchUsage, saveLlmConfig, testLlmConfig } from '../api.js'
-import { canChoosePdfLocation, getPdfDownloadMode, setPdfDownloadMode } from '../pdfDownload.js'
+import { useRef, useState } from 'react'
 
-/**
- * 个人设置：管理自己的 LLM API。
- *
- * 两条产品规则：
- * 1. 已保存的 key 不在界面上回显明文，只给首尾片段；留空保存 = 沿用旧 key。
- * 2. 先「测试连通」再保存。配置错了如果直接存下来，每次生成都要失败一遍才知道。
- */
-export default function SettingsView({ user, llm, onSaved, onClose, onLogout }) {
-  const [apiKey, setApiKey] = useState('')
-  const [baseUrl, setBaseUrl] = useState(llm?.base_url || '')
-  const [model, setModel] = useState(llm?.model || '')
-  const [presets, setPresets] = useState([])
-  const [defaults, setDefaults] = useState({ base_url: '', model: '' })
-  const [usage, setUsage] = useState(null)
-  const [busy, setBusy] = useState(false)
-  const [msg, setMsg] = useState(null)
-  const [pdfMode, setPdfMode] = useState(() => getPdfDownloadMode(user.id))
-  const [pdfFeedback, setPdfFeedback] = useState(null)
-  const pickerAvailable = canChoosePdfLocation()
+import { exportAll, getToken } from '../api.js'
+import AccountSettings from './account/AccountSettings.jsx'
+import WorkspaceSection from './WorkspaceSection.jsx'
 
-  const changePdfMode = (mode) => {
+const SECTIONS = {
+  account: '账号',
+  data: '问询数据',
+  archived: '已归档对话',
+  privacy: '隐私与服务说明',
+}
+
+function formatDay(value) {
+  if (!value) return ''
+  const date = new Date(value)
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric', year: 'numeric' })
+}
+
+export default function SettingsView({
+  user, sessionCount, archivedSessions = [], busyScopes, deleting, deleteError,
+  onLogin, onLogout, onProfileChange, onDeleteAll, onRestore, onDelete, onBack,
+}) {
+  const [section, setSection] = useState('account')
+  const [exporting, setExporting] = useState(false)
+  const [exportError, setExportError] = useState('')
+  const panel = useRef(null)
+  const title = SECTIONS[section]
+  const navigation = (
+    <ul className="section-rail-list">
+      {Object.entries(SECTIONS).map(([id, label]) => (
+        <li key={id}>
+          <button type="button" className="nav-button" aria-current={section === id ? 'page' : undefined}
+            onClick={() => {
+              setSection(id)
+              panel.current?.scrollTo({ top: 0 })
+            }}>
+            {label}
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+
+  const download = async () => {
+    const token = getToken()
+    if (!token) return
+    setExportError('')
+    setExporting(true)
     try {
-      setPdfDownloadMode(user.id, mode)
-      setPdfMode(mode)
-      setPdfFeedback({ kind: 'ok', text: '下载偏好已保存在此浏览器。' })
-    } catch {
-      setPdfFeedback({ kind: 'err', text: '浏览器未允许保存下载偏好。' })
-    }
-  }
-
-  useEffect(() => {
-    fetchLlmPresets()
-      .then((d) => {
-        setPresets(d.presets || [])
-        setDefaults(d.defaults || {})
-        // 没填过就用服务器默认值预填，省一次手打
-        if (!llm?.base_url && d.defaults?.base_url) setBaseUrl(d.defaults.base_url)
-        if (!llm?.model && d.defaults?.model) setModel(d.defaults.model)
-      })
-      .catch(() => {})
-    fetchUsage().then(setUsage).catch(() => {})
-  }, [llm])
-
-  const body = () => ({ api_key: apiKey.trim(), base_url: baseUrl.trim(), model: model.trim() })
-
-  const doTest = async () => {
-    setBusy(true)
-    setMsg(null)
-    try {
-      const r = await testLlmConfig(body())
-      setMsg({
-        kind: 'ok',
-        text: `连通成功，模型回复「${r.reply || 'OK'}」${
-          r.prompt_tokens != null ? `（本次消耗 ${r.prompt_tokens + (r.completion_tokens || 0)} tokens）` : ''
-        }`
-      })
+      const text = await exportAll()
+      if (getToken() !== token) return
+      const blob = new Blob([text], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `ocupanel-export-${new Date().toISOString().slice(0, 10)}.json`
+      link.click()
+      URL.revokeObjectURL(url)
     } catch (err) {
-      setMsg({ kind: 'err', text: err?.message || String(err) })
+      setExportError(err?.message || String(err))
     } finally {
-      setBusy(false)
-    }
-  }
-
-  const doSave = async () => {
-    setBusy(true)
-    setMsg(null)
-    try {
-      const saved = await saveLlmConfig(body())
-      setApiKey('')
-      setMsg({ kind: 'ok', text: '已保存。之后的生成与追问都会使用这套配置。' })
-      onSaved(saved)
-    } catch (err) {
-      setMsg({ kind: 'err', text: err?.message || String(err) })
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const doClear = async () => {
-    if (!confirm('确定清除已保存的 API 配置？清除后需要重新填写才能生成报告。')) return
-    setBusy(true)
-    try {
-      await clearLlmConfig()
-      setApiKey('')
-      setMsg({ kind: 'ok', text: '已清除。' })
-      onSaved(null)
-    } catch (err) {
-      setMsg({ kind: 'err', text: err?.message || String(err) })
-    } finally {
-      setBusy(false)
+      setExporting(false)
     }
   }
 
   return (
-    <div className="settings-page">
-      <div className="chat-head">
-        <h2>个人设置</h2>
-        {onClose && (
-          <button type="button" className="btn-ghost" onClick={onClose}>
-            返回对话
-          </button>
-        )}
-      </div>
+    <WorkspaceSection title="设置与隐私" navigation={navigation} onBack={onBack}>
+      <main ref={panel} className="app-main settings-main" aria-labelledby="settings-section-title" tabIndex={0}>
+        <div className="settings-content" key={section}>
+          <h1 className="session-title" id="settings-section-title">{title}</h1>
+          {section === 'account' ? (
+            user ? (
+              <AccountSettings user={user} sessionCount={sessionCount} onProfileChange={onProfileChange}
+                onLogout={onLogout} />
+            ) : (
+              <div className="settings-rows">
+                <div className="settings-row">
+                  <p>当前是访客状态，可以直接问询。登录后可跨设备查看账号里的记录。</p>
+                  <button type="button" className="button primary" onClick={onLogin}>登录或注册</button>
+                </div>
+              </div>
+            )
+          ) : null}
 
-      <div className="settings-scroll">
-        <section className="settings-card" aria-labelledby="pdf-settings-title">
-          <h3 id="pdf-settings-title">报告下载</h3>
-          <fieldset className="settings-options">
-            <legend className="field-label">PDF 保存方式</legend>
-            <label className="settings-option">
-              <input type="radio" name="pdf-mode" value="choose" disabled={!pickerAvailable}
-                     checked={pickerAvailable && pdfMode === 'choose'} onChange={() => changePdfMode('choose')} />
-              <span><strong>每次选择保存位置</strong><small>下载前选择文件夹和文件名。</small></span>
-            </label>
-            <label className="settings-option">
-              <input type="radio" name="pdf-mode" value="browser"
-                     checked={!pickerAvailable || pdfMode === 'browser'} onChange={() => changePdfMode('browser')} />
-              <span><strong>使用浏览器下载设置</strong><small>由浏览器决定默认文件夹或是否询问保存位置。</small></span>
-            </label>
-          </fieldset>
-          {!pickerAvailable && <p className="settings-hint">当前页面由浏览器管理下载位置。可在浏览器的「下载」设置中更改文件夹或开启下载前询问。</p>}
-          {pdfFeedback && <div className={`settings-msg ${pdfFeedback.kind}`} role="status">{pdfFeedback.text}</div>}
-        </section>
+          {section === 'data' ? (
+            <>
+              <div className="settings-rows">
+                {user ? (
+                  <>
+                    <div className="settings-row">
+                      <p>下载当前账号的 AI 医生问询记录副本。</p>
+                      <button type="button" className="button" onClick={download} disabled={exporting || deleting}>
+                        {exporting ? '正在导出…' : '导出问询记录（JSON）'}
+                      </button>
+                    </div>
+                    <div className="settings-row">
+                      <p>删除当前账号的 AI 医生问询记录及关联资料。删除后无法恢复。</p>
+                      <button type="button" className="button danger"
+                        onClick={() => {
+                          setExportError('')
+                          onDeleteAll()
+                        }}
+                        disabled={exporting || deleting || sessionCount === 0}>
+                        {deleting ? '正在清空…' : '清空问询历史'}
+                      </button>
+                    </div>
+                  </>
+                ) : <div className="settings-row"><p>登录后可以导出或清空账号里的 AI 医生问询记录。</p></div>}
+              </div>
+              {exportError || deleteError ? <p className="error settings-error" role="alert">{exportError || deleteError}</p> : null}
+            </>
+          ) : null}
 
-        <section className="settings-card">
-          <h3>账户</h3>
-          <div className="kv">
-            <span className="kv-key">用户名</span>
-            <span className="kv-val">{user.username}</span>
-          </div>
-          <div className="kv">
-            <span className="kv-key">显示名称</span>
-            <span className="kv-val">{user.display_name || '—'}</span>
-          </div>
-          {usage && (
-            <div className="kv">
-              <span className="kv-key">使用情况</span>
-              <span className="kv-val">
-                {usage.conversations} 个对话 · {usage.reports} 份报告
-                {usage.rejected > 0 ? `（其中 ${usage.rejected} 次因校验未通过被拒答）` : ''}
-              </span>
+          {section === 'archived' ? (
+            <div className="settings-archived">
+              <p className="settings-hint">归档的对话不会出现在左侧记录里，但没有被删除。恢复后回到原来的位置；归档的对话仍可查看、导出与删除。</p>
+              {archivedSessions.length ? (
+                <ul className="settings-archive-list">
+                  {archivedSessions.map((item) => {
+                    const itemBusy = deleting || Boolean(busyScopes?.has(`change:${item.session_id}`))
+                    return (
+                      <li key={item.session_id} className="settings-archive-row">
+                        <div>
+                          <p>{item.title || '未命名问询'}</p>
+                          <p className="small">归档于 {formatDay(item.archived_at)} · 原更新时间 {formatDay(item.updated_at)}</p>
+                        </div>
+                        <div className="button-row">
+                          <button type="button" className="button" disabled={itemBusy}
+                            onClick={() => onRestore(item)}>恢复</button>
+                          <button type="button" className="button danger" aria-haspopup="dialog" disabled={itemBusy}
+                            onClick={() => onDelete(item)}>删除</button>
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+              ) : <p className="muted">还没有已归档的对话。</p>}
+              {!user ? <p className="small muted">访客记录按本机密钥认领，默认保留 30 天，清除浏览器数据会失去访问权限。</p> : null}
             </div>
-          )}
+          ) : null}
 
-          {onLogout && (
-            <div className="settings-logout">
-              <p className="settings-logout-hint">
-                退出只清除本机登录态，对话与报告仍保存在服务端，重新登录后还在。
-              </p>
-              <button type="button" className="btn-danger-ghost" onClick={onLogout}>
-                退出登录
-              </button>
-            </div>
-          )}
-        </section>
+          {section === 'privacy' ? <PrivacyAndServiceDetails /> : null}
+        </div>
+      </main>
+    </WorkspaceSection>
+  )
+}
 
-        <section className="settings-card">
-          <h3>LLM API 配置</h3>
-          <p className="settings-hint">
-            你自己的 API Key 只用于你的报告与问答，服务端加密存储，界面不会回显明文。
-            {llm?.has_key && (
-              <>
-                {' '}
-                当前已配置：<code>{llm.api_key_masked}</code>（{llm.model}）
-              </>
-            )}
-          </p>
-
-          <label className="field">
-            <span className="field-label">
-              API Key {llm?.has_key && <em className="field-em">留空则沿用已保存的 key</em>}
-            </span>
-            <input
-              type="password"
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-              placeholder={llm?.has_key ? llm.api_key_masked : 'sk-...'}
-              autoComplete="off"
-            />
-          </label>
-
-          <label className="field">
-            <span className="field-label">接口地址（Base URL）</span>
-            <input
-              value={baseUrl}
-              onChange={(e) => setBaseUrl(e.target.value)}
-              placeholder="https://api.deepseek.com"
-            />
-          </label>
-
-          {presets.length > 0 && (
-            <div className="preset-row">
-              {presets.map((p) => (
-                <button
-                  key={p.label}
-                  type="button"
-                  className="chip-btn"
-                  onClick={() => {
-                    setBaseUrl(p.base_url)
-                    if (p.models?.[0]) setModel(p.models[0])
-                  }}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-          )}
-
-          <label className="field">
-            <span className="field-label">模型</span>
-            <input
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              placeholder="deepseek-chat"
-              list="model-options"
-            />
-            <datalist id="model-options">
-              {presets.flatMap((p) => (p.models || []).map((m) => <option key={m} value={m} />))}
-            </datalist>
-          </label>
-
-          {msg && <div className={`settings-msg ${msg.kind}`} role="status">{msg.text}</div>}
-
-          <div className="settings-actions">
-            <button type="button" className="btn-secondary" onClick={doTest} disabled={busy}>
-              {busy ? '请稍候…' : '测试连通'}
-            </button>
-            <button type="button" className="btn-primary" onClick={doSave} disabled={busy}>
-              保存
-            </button>
-            {llm?.has_key && (
-              <button type="button" className="btn-danger-ghost" onClick={doClear} disabled={busy}>
-                清除配置
-              </button>
-            )}
-          </div>
-
-          {defaults.base_url && (
-            <p className="settings-foot">
-              服务端默认：{defaults.base_url} / {defaults.model || '未指定'}。不填时可点上方预设快速填。
-            </p>
-          )}
-        </section>
-      </div>
+function PrivacyAndServiceDetails() {
+  return (
+    <div className="settings-privacy">
+      <section>
+        <h2>数据如何使用</h2>
+        <ul className="plain-list">
+          <li>系统保存你描述的症状、追问答案、眼别与时间，用于判断紧急程度和给出行动指引。</li>
+          <li>你粘贴的检查单文字会按行保存，方便核对原文。</li>
+          <li>对话助手会向平台配置的模型发送当前消息、本窗口按本轮话题选取的历史聊天、术语解释与症状追问原话或摘录、已识别的症状和回答、规则级别以及当前和候选追问，用于选择下一步和核验文字回复。行动建议依据平台已发布的规则生成。</li>
+          <li>平台仅收集问询所需的信息，禁止将资料用于模型训练或广告投放。</li>
+        </ul>
+      </section>
+      <section>
+        <h2>记录如何保留与删除</h2>
+        <ul className="plain-list">
+          <li>未登录的记录凭当前浏览器的本机密钥找回。清除浏览器数据会失去访问权限。匿名记录默认保留 30 天，过期记录会在服务启动时清理。</li>
+          <li>账号问询记录可跨设备查看，也可以在「问询数据」中导出或清空。</li>
+          <li>删除单次记录时，在聊天输入框旁点「+」→「管理本次对话」→「删除这次记录」。相关资料、提醒和摘要会一起删除，无法恢复。</li>
+          <li>儿童检查资料可在「儿童视力成长册」中打印或删除。</li>
+        </ul>
+      </section>
+      <section>
+        <h2>AI 服务范围</h2>
+        <ul className="plain-list">
+          <li>AI 医生提供 24 小时自动化眼科自助指引。内容由 AI 生成，供自助指引与研究开发参考。人工接诊、病例派单、人工审核和签发均在服务范围之外。</li>
+          <li>互联网诊疗由医疗机构提供。确诊、排查严重疾病、开处方、调整剂量或疗程、停换药和签发正式医学报告，请联系医疗机构。</li>
+          <li>需要现场检查时，指引会给出就医方向，由你自行联系医疗机构。</li>
+          <li>模型或网络故障时，仍可查看固定的急症清单。</li>
+        </ul>
+      </section>
     </div>
   )
 }

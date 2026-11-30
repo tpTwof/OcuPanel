@@ -1,0 +1,159 @@
+// 一个随访节点的展示：复查窗口、去哪类机构、依据、携带资料、想问的问题、观察项。
+//
+// 安全边界在这里落地：观察项必须逐项选「没有」才出现「可以按计划观察」；
+// 任一未答或选了「有」，只给「尽快到眼科门诊」。不出现任何诊断或结论性判断。
+
+import { useId, useState } from 'react'
+
+import {
+  MILESTONE_STATUS, VISIT_TYPES, adviceOf, basisText, bringText, watchConclusion, windowSource, windowText,
+} from './planText.js'
+
+const WATCH_ANSWER = { none: 'none', has: 'has' }
+
+/**
+ * 逐项否认的观察清单。
+ * @param {{items: Array<{code: string, text: string}>, emergency: {href: string, onClick: Function}|null}} props
+ *   items 来自规则表的观察项；emergency 是急症指引入口（固定位置，另在页面顶部）。
+ */
+export function WatchCheck({ items, emergency }) {
+  const heading = useId()
+  const [answers, setAnswers] = useState({})
+  if (!items.length) return null
+  const { cleared, unanswered, reported } = watchConclusion(items, answers)
+  return (
+    <div className="cv-watch" role="group" aria-labelledby={heading}>
+      <h4 id={heading}>这段时间看什么变化</h4>
+      <ul className="cv-watch-items">
+        {items.map((item) => (
+          <li key={item.code}>
+            <p>{item.text}</p>
+            <div className="cv-choice" role="group" aria-label={`${item.text}，这段时间有没有出现`}>
+              <button type="button" className="cv-choice-button"
+                aria-pressed={answers[item.code] === WATCH_ANSWER.none}
+                onClick={() => setAnswers((previous) => ({ ...previous, [item.code]: WATCH_ANSWER.none }))}>
+                没有
+              </button>
+              <button type="button" className="cv-choice-button"
+                aria-pressed={answers[item.code] === WATCH_ANSWER.has}
+                onClick={() => setAnswers((previous) => ({ ...previous, [item.code]: WATCH_ANSWER.has }))}>
+                有
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+      {cleared ? (
+        <p className="cv-watch-result">每一项都选了「没有」：可以按计划观察，到上面写的窗口再去复查。</p>
+      ) : (
+        <p className="cv-watch-result cv-watch-result--act">
+          尽快到眼科门诊。
+          {unanswered ? `还有 ${unanswered} 项没有回答，逐项回答完再判断。` : ''}
+          {reported ? '你选了至少一项「有」。' : ''}
+        </p>
+      )}
+      {emergency ? (
+        <p className="tool-note">
+          出现突然看不清、眼痛或眼睛受伤，不要等复查日期，
+          <a href={emergency.href} onClick={emergency.onClick}>直接看急症指引</a>。
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
+/**
+ * 节点卡片。
+ * @param {object} props
+ * @param {object} props.milestone 后端返回的节点（含 due_start、bring、ask、watch 等）
+ * @param {object} props.plan 计划详情，用于取回医嘱原文
+ * @param {Map<string, object>} props.recordsById 孩子的检查记录，用于翻译携带资料
+ * @param {{href: string, onClick: Function}|null} props.emergency 急症指引入口
+ * @param {React.ReactNode} props.footer 节点下方的操作区
+ * @param {boolean} [props.showWatch] 是否显示逐项否认；已完成或已跳过的节点不显示
+ */
+export function MilestoneCard({ milestone, plan, recordsById, emergency, footer, showWatch = true }) {
+  const advice = adviceOf(plan, milestone)
+  const note = milestone.date_note
+  const quiet = milestone.status === 'superseded' || milestone.status === 'done'
+  return (
+    <li className={quiet ? 'cv-milestone cv-milestone--quiet' : 'cv-milestone'}>
+      <div className="tool-heading-row">
+        <h3>第 {milestone.seq} 项 · {VISIT_TYPES[milestone.visit_type] || '复查'}</h3>
+        <span className="cv-badge">{MILESTONE_STATUS[milestone.status] || milestone.status}</span>
+      </div>
+      <dl className="cv-facts">
+        <div>
+          <dt>复查窗口</dt>
+          <dd>
+            {windowText(milestone)}
+            <span className="cv-value-source">（{windowSource(milestone)}）</span>
+            {note && note !== windowText(milestone) ? <span className="cv-note">{note}</span> : null}
+          </dd>
+        </div>
+        <div>
+          <dt>去哪类机构</dt>
+          <dd>{VISIT_TYPES[milestone.visit_type] || '按接诊机构安排'}</dd>
+        </div>
+        <div>
+          <dt>依据</dt>
+          <dd>
+            {basisText(milestone)}
+            {advice ? (
+              <span className="cv-quote">
+                「{advice.quote}」
+                <span className="cv-value-source">
+                  （原件摘录 · 写在 {sourceOf(advice)}
+                  {advice.written_on ? ` · 书写日期 ${advice.written_on}` : ''}）
+                </span>
+              </span>
+            ) : null}
+          </dd>
+        </div>
+        <div>
+          <dt>携带资料</dt>
+          <dd>
+            {milestone.bring.length ? (
+              <ul className="cv-inline-list">
+                {milestone.bring.map((item) => <li key={bringKey(item)}>{bringText(item, recordsById)}</li>)}
+              </ul>
+            ) : '没有特别要带的资料。'}
+          </dd>
+        </div>
+        <div>
+          <dt>想问的问题</dt>
+          <dd>
+            {milestone.ask.length ? (
+              <ul className="cv-inline-list">{milestone.ask.map((text) => <li key={text}>{text}</li>)}</ul>
+            ) : '这次没有记下想问的问题。'}
+          </dd>
+        </div>
+      </dl>
+      {milestone.basis_missing ? (
+        <p className="cv-flag">依据的检查记录已被删除。日期与状态都保持原样，请对照原件或重新规划。</p>
+      ) : null}
+      {milestone.outside_window ? (
+        <p className="cv-flag">完成日期不在原窗口内。这里只记录实际日期，不会顺手改期。</p>
+      ) : null}
+      {milestone.status === 'skipped' ? (
+        <p className="cv-flag">这一次没去成。计划不降级，这个节点仍记为未完成。</p>
+      ) : null}
+      {showWatch && milestone.status === 'pending' && (plan.status === 'active' || plan.status === 'paused') ? (
+        <WatchCheck items={milestone.watch} emergency={emergency} />
+      ) : null}
+      {footer}
+    </li>
+  )
+}
+
+/** 携带项的唯一键：检查记录用 exam_id，补充文字用文本本身。 */
+function bringKey(item) {
+  return item.kind === 'text' ? `text:${item.text}` : `exam:${item.exam_id}`
+}
+
+/** 医嘱的来源写法，只用于标注，不改原文。 */
+function sourceOf(advice) {
+  if (advice.source === 'school') return '学校筛查单'
+  if (advice.source === 'other') return '其它来源'
+  return '医疗机构材料'
+}

@@ -1,146 +1,142 @@
-# 当前项目结构
+# OcuPanel 项目结构
 
-以仓库当前实现为准。历史 ADR 和升级规格描述的是当时方案，不代表尚未实现的功能已经可用。
+## 整改后的模块与数据归属
+
+下表列出当前目录分工与独立验收的附件阶段。完整 HTTP 路径、输入和响应见 [项目接口](API.md)。
+
+| 位置 | 状态 | 开发职责 |
+| --- | --- | --- |
+| `frontend/src/components/ProjectShell.jsx`、`routes.js` | 已实现 | 管理页面路由（含全站登录页 `/login` 与登录后的 `next` 回跳）。首页 `/` 打开 AI 医生，旧地址 `/ai-doctor` 回到首页。登录为可选能力，契约见[账号与登录接口](业务拓展/账号与登录接口.md) |
+| `frontend/src/App.jsx`、`components/Sidebar.jsx` | 已实现 | 管理当前选中的 session_id。新建对话打开空白草稿，历史项恢复对应窗口。将每次请求和返回结果关联到发起时的会话 |
+| `frontend/src/components/WorkspaceSection.jsx` | 已实现 | 设置与就医工具共用左侧分类、右侧内容布局。从会话侧栏底部「⋯」打开，返回聊天时恢复当前会话 |
+| `frontend/src/components/patient/ConversationView.jsx` | 已实现 | 聊天首页与恢复窗口共用消息区和底部输入框。普通回复展示追问或解释，「给出建议」在回复中展开建议正文，可按消息保存摘要 |
+| `frontend/src/components/PersonalView.jsx` | 已实现 | 展示当前身份下的提醒和摘要，支持摘要预览和下载 |
+| `frontend/src/components/eyeRecords/`、`VisitPrep.jsx` | 首轮试点功能 | 眼健康业务前端（成长册、档案、儿童随访计划）与就诊准备单的大字预览 |
+| `frontend/src/components/eyeRecords/`（档案部分） | 首轮试点功能 | 本人和儿童档案，负责录入与原文定位、检查时间线与对照、修订和打印 |
+| `frontend/src/api.js` | 已实现 | 封装消息、资料、身份凭据、错误处理和逐行 JSON 流 |
+| `backend/modules/chat/router.py`、`schemas.py`、`service.py` | 已实现 | 绑定并校验消息请求，核验会话及引用归属，协调追问、资料解释和规则评估 |
+| `backend/modules/chat/services/turns.py`、`streaming.py` | 已实现 | 预检、LangChain 流式进度、输入版本复核与事务保存。保存后发送聊天正文和建议章节 |
+| `backend/modules/chat/materials.py`、`attachments.py` | 文字已实现，文件属 P3 | `materials` 负责原文定位及核对。文件阶段将独立接入 PDF 文本、扫描页 OCR 与状态查询 |
+| `backend/modules/chat/utils/signals.py`、`triage.py`、`safety_rules.py`、`actions.py`、`narrative.py` | 现有，复用 | 分别负责事实提取、执行分级、定义规则、组装卡片和撰写解释。急症走规则卡，同次发作的风险只升不降 |
+| `backend/modules/chat/repositories/`、`backend/core/db.py` | 已实现 | 问询 SQL 按会话、消息、评估、个人记录和建库分组。消息与输入事件通过 `care_sessions` 关联，用户消息按会话和 client_message_id 去重 |
+| `backend/modules/conversation/router.py`、`service.py` | 已实现 | 历史会话管理：列表、搜索、标签、置顶、归档、改名、删除、导出与消息分页。归属校验复用 `chat.service`，路径仍是 `/api/patient/*` |
+| `backend/modules/eye_records/` | 首轮试点功能 | 管理本人和儿童检查摘录、附加修订、同眼同项目对照与打印选取，按账号和成员隔离 |
+| `backend/modules/eye_records/`（随访计划部分） | 已实现（后端） | 由医嘱原文与已发布规则生成随访节点；日期无来源即留空，未逐项确认不能激活 |
+| `backend/modules/visit_prep/` | 首轮试点功能 | 按账号管理就诊准备单、授权、版本和创建重试 |
+| `backend/tests/` | 已实现 | 覆盖连续追问、切换窗口、匿名恢复、重试去重、跨会话引用和诊单文字核对 |
+
+**一次对话如何运行。** 每条消息随所属窗口的 session_id 提交。服务端核对归属、提取症状并运行已发布规则。命中急症时，普通聊天回复立即给出就医提示。主动点击「给出建议」后，dialogue 整理当前规则评估，或在信息不足时先补问一项。前端逐行接收正文、建议章节及保存结果。纠正资料时会保留原文及更正。不同会话各自保存消息、资料、追问与评估。[数据模型](DATA_MODELS.md)
+
+## 当前仓库目录
+
+当前能力与运行入口见[项目 README](../README.md)。
 
 ```text
 backend/
   main.py                 应用组装、路由注册、生命周期与前端托管
-  core/                   全局配置、异常、资源路径、SQLite 与 LLM 客户端
-    config.py exceptions.py paths.py storage.py llm/
+  database.py             建库编排：按依赖顺序调用各模块 init_schema
+  core/                   全局配置、异常、路径与数据库连接基元
+    config.py exceptions.py paths.py db.py
   common/
-    deps.py               当前用户依赖与登录态
+    deps.py               登录态依赖（含可选登录）
   modules/
-    user/                 账号、个人 LLM 配置和用量
-    conversation/         会话、消息存储、模式和图检索偏好
-    chat/                 聊天生成、上下文选择、眼科问答引用校验
-    report/               报告任务、分析编排、存档和 PDF
-    agent/                专科、Director、Verifier 和受限工具
+    chat/                 对话与问询：agent、编排、资料、提醒、摘要
+      services/           授权、会话、回合、评估和记录
+      repositories/       SQLite 表结构和记录读写
+      utils/              消息输入、回复、信号、规则、分级和行动卡
+    conversation/         历史会话（患者记录与旧会话）的存储与读取
     knowledge/            语料读取、检索、向量存储与 graphrag/
-    vision/               青光眼与 DR/AMD 研究性影像分析
-    screening/            合成病例复核、版本、转诊和导入
-  knowledge/corpus/       可审阅语料数据（位置保持不变）
+    user/                 账号与会话归属
+  data/knowledge/corpus/  可审阅语料数据（与检索代码分开）
   tests/                  离线回归
+frontend/src/
+  patient/                本地兜底清单与摘要格式化
+  components/patient/     首页、急症短表单、行动卡、追问、资料与摘要
+  components/             侧栏、登录、个人记录、设置与隐私
+tools/                    账号隔离检查、存量数据清理、截图
 ```
 
-代码分层约定：`router` 只做 HTTP 绑定，`service` 承担业务，`repository` 只读写存储，
-`models` 放领域类型，`schemas` 放请求/响应结构。跨模块调用走对方的 `service`，
-不直接引 `repository`，避免绕过业务规则。
+代码分层约定见[后端约定](../backend/AGENT.md)。业务调用通过对方的 `service`，存储读写由 `repository` 提供。问询的业务与存储入口分别导出 `services/` 与 `repositories/` 中的实现。
 
-检索栈：LangChain 负责语料切分（Markdown 标题 + 段落/句子）与模型调用（ChatOpenAI），
-引用核查的控制流是 LangGraph 状态机（`backend/modules/agent/graphs/verify.py`）；
-向量由 `intfloat/multilingual-e5-small` 编码，存入 Chroma（`chroma_store.py`），
-库中每条记录同时保存向量、原文与出处元数据，语料变化时按 id 增量同步。
-chromadb 的 `PersistentClient` 在 Windows 上无法打开持久化路径，因此采用
-「Chroma 内存索引 + 本地快照（passages.json / vectors.npy）」的组合，重启复用快照。
+检索栈：LangChain 负责语料切分（Markdown 标题 + 段落/句子）与模型调用（ChatOpenAI）；向量由 `intfloat/multilingual-e5-small` 编码，存入 Chroma（`chroma_store.py`），库中每条记录同时保存向量、原文与出处元数据。chromadb 的 `PersistentClient` 在 Windows 上无法打开持久化路径，因此采用「Chroma 内存索引 + 本地快照（passages.json / vectors.npy）」的组合，重启复用快照。
 
 ## 请求如何进入业务
 
 入口是 `main.py`：它只做组装（中间件、路由注册、生命周期、前端托管），不含业务逻辑。
-有 HTTP 接口的业务模块按 `router → service → repository` 分层；领域类型放在 models.py，请求契约放在 schemas.py。按实际职责建立文件，纯分析模块无需空路由或存储层。聊天生成通过 conversation/service.py 访问会话和消息，通过 user/service.py 读取模型配置。现有通用 SQLite 实现仍在 core/storage.py，由业务仓储封装。
 
 ```mermaid
 flowchart TD
-  Browser[浏览器] --> Router[modules/*/router.py：HTTP 参数绑定]
-  Router --> Service[modules/*/service.py：应用业务]
-  Service --> Repo[modules/*/repository.py：只读写存储]
+  Browser[浏览器] --> Router[modules/chat/router.py：HTTP 绑定]
+  Router --> Service[modules/chat/service.py：问询入口]
+  Service --> Turns[services/turns.py：预检、版本复核、回合保存]
+  Turns --> Assessment[services/assessment.py：评估与行动卡]
+  Assessment --> Signals[utils/signals.py：读出症状、否定、时间、对象、眼别]
+  Assessment --> Triage[utils/triage.py：按已发布规则定级]
+  Assessment --> Card[utils/actions.py：组装行动卡]
+  Turns --> Reply[utils/reply.py：选择回复、追问与来源]
+  Turns --> Agent[chat/agent.py：LangChain 对话 Agent]
+  Agent --> LLM[chat/llm.py：平台模型]
+  Assessment --> Narrative[utils/narrative.py：兼容说明]
+  Turns --> Repo[repositories：会话、消息、评估与记录]
+  Assessment --> Repo
+  Assessment --> Conversation[modules/conversation：兼容会话转录]
+  Narrative --> LLM
   Repo --> DB[(SQLite)]
-  Service --> LLM[core/llm：LangChain ChatOpenAI]
-  Service --> Report[modules/report/generation.py]
-  Report --> Vision[modules/vision]
-  Report --> Facts[modules/report/case_facts.py：病例事实、缺失与冲突]
-  Facts --> Plan[modules/agent/planner.py：结构化检索计划]
-  Plan --> Knowledge[modules/knowledge：按问题检索、覆盖与补检]
-  Report --> Agent[modules/agent：专科 / Director / 核查状态机]
-  Agent --> Result[ReportResult：报告、受限摘要或拒答]
 ```
 
-跨模块调用只经过对方的 `service`，不直接引用其 `repository`，避免绕过业务规则。
+历史会话模块通过问询业务入口校验会话归属及可写状态，再通过问询存储入口访问已授权的记录。
 
-合成阅片协作由 `modules/screening/` 负责：`models.py` 定义逐眼任务，`schemas.py` 定义创建和操作请求，`router.py` 绑定接口，`service.py` 执行复核签发和转诊状态变更，`repository.py` 在同一事务中保存当前状态、不可变版本和幂等收据。`presentation.py` 提供版本绑定的释义和演练 PDF 正文，`evaluation.py` 计算新旧方法预先锁定决定的配对结果。此入口不调用原视觉报告管线。[模块约束](../backend/modules/screening/README.md)
+## 患者问询的边界
 
-## 上传参数的含义
+`modules/chat/` 处理症状事实、风险分级、规则与行动卡。成长册和就诊准备单独立整理资料。症状问询沿用以下分层：
 
-开发环境以 Python 3.13 为基线，本机 `.venv` 为 3.13.3；系统默认 Python 与项目解释器可能不同，详见[环境与启动](../README.md#安装指南)。报告页经持久任务 API 提交，按任务号轮询结果。后端按数据库串行消费，病例状态变更使用独立的版本化事务。
+- **`signals.py` 只负责读**：把原话归一成信号与事实，不做任何处置判断；
+- **`triage.py` 只负责分级**：对照 `safety_rules.py` 里的规则给出 `CareDecision`，模型与检索都没有入口把级别降下来；
+- **`chat/agent.py` 提供患者对话 Agent**。普通问询由 Agent 选择文字回复或候选追问，主动请求建议时可交付规则结果。询问病因时，Agent 可结合本地检索的科普资料解释相关可能性，在正文里自然追问，并附上实际引用的来源。`utils/narrative.py` 校验兼容接口的固定说明附句。
 
-`user: auth.CurrentUser` 由 Authorization 请求头中的 Bearer 令牌解析，客户端不能通过表单指定当前用户。`file` 是 multipart 的文件字段；`note` 和 `conversation_id` 是同一表单中的字符串字段。`parse_report_submission()` 将图片、备注、会话 ID 及所选病种组装成 ReportSubmission，通过 Depends 注入路由。路由仅接收 user 和 request 两个对象，再委托 report/service.py。
+急症规则命中后，聊天直接发送立即就医、就医去向和当下措施。提示依靠本地规则，匿名会话也可使用。
 
-普通 JSON 请求使用 modules/user/schemas.py、modules/conversation/schemas.py 中的 Pydantic 请求类。不能把上传文件直接改成普通 JSON 对象，否则会破坏现有 multipart 协议。
+旧的聊天、报告与人工工作台接口已整体下线，`/api/*` 中不存在的路径统一返回 **410 Gone** 并指向 `/api/patient/*`，不保留任何可以绕过患者安全规则的旁路。
+
+## 上传与资料
+
+患者版首期只接受粘贴的检查单文字（PDF 与 OCR 属于后续经验收的能力）。资料按行保留原文并标出行号，能读到的数值、单位、眼别和日期单独列出，读不到的显式标成缺失；原件没写的诊断、用法、频次和复诊日期保持空缺。
+
+眼别冲突的处理原则：同一份报告分别写左右眼属于正常记录；只有当"资料的说法"和"视觉标记"同时出现左右眼矛盾，或资料只写了另一只眼、与主诉对不上时，才记为冲突。冲突时不合并眼别、不据此判断哪只眼有问题，并请患者核对原件。
 
 ## 开发约定
 
-- 每个业务模块的 router.py 只声明路由、HTTP 输入绑定和响应构造，不写模型推理、数据库操作和报告生成。
-- service.py 接收已命名的数据对象，负责业务和资源生命周期；通过 ApplicationError 表达可预期错误，main.py 统一映射为 HTTP。
-- repository.py 只做存储读写：本模块的 SQL 或底层调用集中在这里，service 不直接拼 SQL。
-- models.py 放领域类型，schemas.py 放请求/响应结构。跨模块使用时直接导入拥有方，不复制定义。配置实例放在所属模块，例如 modules/agent/roles.py、modules/report/settings.py。
-- 实现类留在业务模块；models.py 只保存数据契约，不保存执行逻辑。
-- 公共接口标注参数与返回类型。异构 JSON 用 dict[str, Any]，已有明确结构时使用命名模型。
-- 文件名体现实际职责：generation、context、retrieval、pdf、roles；不使用缺少含义的 workflow 或万能业务工具模块。
-- core 只收全局能力（配置、路径、错误、持久化、模型连接），common 只收跨模块的公共依赖（认证）；领域工具放在领域内部的 tools/ 或 utils/。
-- 前端 URL、multipart 字段和 JSON 字段保持兼容；重构后用路由和业务回归测试验证。
+- 每个业务模块的 `router.py` 只声明路由、HTTP 输入绑定和响应构造，不写分级、检索或数据库操作。
+- `service.py` 接收已命名的数据对象，负责业务和资源生命周期；通过 `ApplicationError` 表达可预期错误，`main.py` 统一映射为 HTTP。
+- `repository.py` 只做存储读写：本模块的 SQL 或底层调用集中在这里，`service` 不直接拼 SQL。
+- `models.py` 放领域类型，`schemas.py` 放请求/响应结构。跨模块使用时直接导入拥有方，不复制定义。
+- 公共接口标注参数与返回类型。异构 JSON 用 `dict[str, Any]`，已有明确结构时使用命名模型。
+- 文件名体现实际职责：`signals`、`triage`、`actions`、`narrative`、`materials`；不使用缺少含义的 `workflow` 或万能业务工具模块。
+- `core` 只收全局能力（配置、路径、错误、持久化），`common` 只收跨模块的公共依赖（认证）；领域工具放在领域内部。模型接入是业务能力，不在 `core`：平台模型的构造、调用与降级在 `chat/llm.py`，只有一个消费者时不另立共享层。
+- 前端 URL、JSON 字段保持兼容；重构后用路由和业务回归测试验证。
 
 ## 当前能力与限制
 
-眼科分析入口可选择青光眼、糖尿病视网膜病变（DR）及年龄相关性黄斑变性（AMD）。青光眼采用专用分类与视盘视杯分割，DR 和 AMD 共用一次 FLAIR 眼底图像编码，逐病种比较提示词。所选病种决定参与报告的专科。单病种由专科成稿，多病种由 Director 综合。Verifier 核查正文引用，页面和 PDF 单独展示结构化影像结果。CDR 和分割叠加图用于青光眼。[视觉模块与启用方式](../backend/modules/vision/README.md)
+- **已实现**连续分轮问询、急症短表单、自动分级、版本化行动卡、检查单逐行核对与更正、术语来源、提醒、摘要、导出及历史管理。
+- **不能做的**：确诊、排除严重疾病、处方、新的剂量或疗程、代办停换药、签发医学报告；不接受图片上传与 PDF/OCR 判读；不做地区性就医导航（`region` 字段已预留）。
+- **分级来源**：全部来自 `modules/chat/utils/safety_rules.py` 的规则，规则有稳定 ID、版本与来源，清单见 [患者行动卡规则](患者行动卡规则.md)。
+- **模型的作用**是在患者对话中选择文字回复、规则追问或交付建议，在兼容接口中选择说明附句。不可用时按已知信息交付规则建议。兼容接口的说明回退会标记 `degraded`。
 
-报告流程由 `REPORT_PIPELINE` 选择。默认 `v2` 先按来源整理病例事实（`report/case_facts.py`，稳定 ID、眼别、原始位置、缺失与冲突），再由 `agent/planner.py` 产出结构化检索计划（是否需要检索、问题主题、触发事实、病种/人群/阶段/来源类型筛选、缺失信息），代码校验后交给 `knowledge/question_retrieval.py` 按问题检索、检查覆盖并最多补检一次，最后用统一提示词撰稿并核查。`legacy` 保留旧的逐病种固定四主题检索，用于对比与回退。两条路径共用影像分析、专科、Director、Verifier 与交付状态。检索预算由 `RETRIEVAL_*` 控制，所有查询、缺口与故障写入 `verification.retrieval`。
+## 校验与降级的取舍
 
-语料条款可携带材料类型、审核状态、主题与适用条件（`knowledge/metadata.py`）。诊疗主题只接受指南/共识/综述类条款，患者教育材料只支撑解释，缺失的审核状态或适用条件保持 unknown，不自动当作已审核或已满足。三病种覆盖与缺口由 `backend/tools/corpus_coverage.py` 生成[语料覆盖矩阵](语料覆盖矩阵.md)，评估病例集见 [`backend/tests/fixtures/report_eval_cases.json`](../backend/tests/fixtures/report_eval_cases.json)，基线与评估口径见[报告流程基线](报告流程基线.md)。
+旧的引用核查链路（LangGraph 状态机、grounding、标注与改写）随报告流程一并下线。患者端不生成需要逐句核验的长篇结论，因此改为三道更窄的检查：
 
-## 工具响应与校验失败处理
+1. **规则决定内容**：时限、去向、自护措施和升级条件都来自规则，模型无法新增；
+2. **结构化选择**只接收当前允许的补问键或说明 ID。其他返回值触发本地模板。
+3. **兼容说明降级可见**。兼容接口回退时标出 `degraded`，页面显示使用固定说明。
 
-专科 Agent 支持普通报告文本、完整 JSON 对象及包裹在 JSON Markdown 代码块中的操作。损坏的结构化操作不能作为报告返回。最终草稿生成后，Verifier 将代码检测到的未知引用编号和模型识别的语义问题合并，执行修订、复核或拒答。未知编号不会因为模型漏检而通过；关闭 LLM 校验时也不允许未知编号进入输出。
+## 会话与历史
 
-v2 流程另在模型核查之外执行确定性检查：正文中的计量数值必须能回溯到病例输入或检索资料、左右眼数值不得错位、引用条款的病种必须与本次分析一致；命中按核心问题处理。检索计划、覆盖缺口、失败记录、材料类型与审核状态写入 `verification.retrieval`、`knowledge_gaps` 与 `applicability`，与引用核查结果分开保存。
+患者自己的记录以 `care_sessions` 为主。新评估生成一版 `care_cards` 与关联的 `care_decisions`，消息引用当时的版本。会话内危险级别、事件、资料和引用用于回溯。建议卡交付后的文字解释引用已有卡片和决定。有新风险信息时按原规则评估并写入新版本。
 
-旧 ANALYSIS_PIPELINE/VLM_MODEL/VLM_BACKEND 已不再作为可用配置。迁移时删除这些旧设置；若仍指定非默认 ANALYSIS_PIPELINE 值，启动会明确拒绝，以避免静默使用不同模型。历史 ADR、规格与研究文档已标记为历史记录，不是当前能力清单。
+## 隐私与日志
 
-## 校验链路的容错与降级
-
-校验链路本身不应成为失败源。此前 grounding 漏列某个引用会让整次核查报 `invalid_claims`，
-用户看到的是「校验故障」而不是「这句没核实」。现在改为逐句返回缺出处的分句，
-作为普通问题进入修订轮次；模型改写引文导致定位失败时，先对齐到最接近的正文原句
-（`snap_to_sentence`），对不上才按格式错误重试。
-
-问题按成因分两类处置：
-
-**必须改对（修订轮数用尽仍存在则拒答）**
-- 引用不存在的编号（`citation_control`）；
-- 资料中的数值与正文冲突，如资料写 5–6 个月、正文写 2 个月；
-- 整句无依据的具体处置（剂量、时限、复查频率、手术用药）；
-- 标为病例复述却凭空给出检查数值——编造患者数据；
-- `partial` 且既不能归因为引用不当，也不属于收窄结论的表述。
-
-**可标注交付**（`VERIFY_SOFT_DELIVERY`，默认开启）
-- 资料恰好没写到的断言（`uncited`/`unsupported`）；
-- 引文被模型改写导致查无实据（`source_audit`）、grounding 未给出处
-  （`grounding_gap`）——去掉该编号后就地标注；
-- 保守表述、指南适用性说明、带有效引用的 `partial` 条款。
-
-标注为句末〔未获资料支持〕，并逐条记入 `verification.annotations`，页面单独列出。
-
-判据刻意不看 `impact` 字段：提示词写着「无法判断影响时也用 core」、
-「不要把个体诊断或治疗建议标成 local」，模型因此几乎总标 core。
-以它作判据时降级交付形同虚设（实测交付率不足 1/4）。
-
-实测（青光眼单病种，`deepseek-flash`，关闭推理）：交付率 5/6，
-单份报告 38–74 秒，平均 58 秒。
-
-报告任务在 `report_jobs.progress` 中记录当前阶段（影像分析 / 撰稿与核查），
-供前端显示进度。刻意不推送正文片段：流式输出正文后若最终核查判定不可交付，
-用户已读到的内容被撤回反而更难处理。
-
-推理关闭（`LLM_DISABLE_THINKING`，默认开启）是耗时的主要来源：实测同一道核查题
-开启思考 1.6 秒 / 128 输出 token（其中 96 个是 reasoning），关闭后 0.7 秒 / 34 token，
-判断结论一致且更少误判保守表述。报告生成要做 8–10 次调用，累计即数分钟差距。
-
-## 两种会话形态
-
-初次进入与新建会话默认为普通聊天，可在欢迎页或聊天页切换为眼科助手。模式按会话保存，重新打开会话会恢复。普通聊天不注入眼科系统提示词；眼科助手使用 chat/prompts.py 的业务指令。
-
-普通聊天和眼科助手均可通过提问栏左侧「+」打开「眼科影像分析」，欢迎页保留直接入口。上传图片与医疗报告/临床记录并提交后，进入当前聊天，自动切为眼科助手，显示生成状态和报告回复，随后可继续追问。未提交分析时只切换形态，不执行视觉模型、Agents 或产生报告费用。切回普通聊天保留已有消息。
-
-后端的 PATCH /api/chat/conversations/{id}/mode 负责持久化形态；旧数据库在启动时迁移，旧报告会话保留眼科助手语义。详细规则见 backend/modules/chat/README.md。llm/ 不再包含眼科提示词，分析 Agent 与聊天各自管理指令。
-
-## 上下文窗口
-
-chat/context.py 在聊天业务层选择发送给模型的消息窗口，保留数据库完整记录。输入同时受历史条数与正文字符预算限制；眼科形态固定最近报告并标记长报告节选。输出预算由 CHAT_MAX_OUTPUT_TOKENS 控制，仅作用于 chat_with_history。限制及遗忘行为详见 backend/modules/chat/README.md，字符数不冒充精确 token 数。
+- 日志只记录会话 id、级别、条数等结构化信息，不写患者原文、资料内容或任何敏感字段。
+- 未登录记录用 `guest_key`（本机生成）认领，服务端只存它的哈希；默认 30 天后清理。
+- 登录记录随账号保存，患者可在单条记录里删除、在设置里整份导出。
+- 真实数据启用前按 [部署指南](DEPLOY.md#隐私与合规) 核对处理依据与告知要求。

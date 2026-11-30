@@ -1,19 +1,17 @@
 {
   "name": "ocupanel-frontend",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "type": "module",
-  "description": "OcuPanel React frontend - multi-agent ophthalmic report system with citation verification",
+  "description": "OcuPanel patient frontend - AI eye care self-service triage and action cards",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview",
-    "test:screening": "node --test tests/screening-form.test.js"
+    "preview": "vite preview"
   },
   "dependencies": {
     "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "showdown": "^2.1.0"
+    "react-dom": "^18.3.1"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.4",

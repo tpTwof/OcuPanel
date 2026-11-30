@@ -2,10 +2,8 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| [fundus_right_eye.png](fundus_right_eye.png) | 用于上传演示的右眼彩色眼底照，含 AI 生成水印 |
-| [clinical_note.txt](clinical_note.txt) | 可复制到「眼科分析」的示例临床记录 |
-| [segmentation_overlay.png](segmentation_overlay.png) | 视杯、视盘分割叠加图的样式示例 |
-| [report_sample_zh.pdf](report_sample_zh.pdf) | 历史中文 PDF 样式示例 |
-| [report_sample_en.md](report_sample_en.md) | 历史英文报告样式示例 |
+| [clinical_note.txt](clinical_note.txt) | 可粘贴到「读检查单」的示例门诊记录文字 |
 
-运行项目后，在「眼科分析」上传眼底照并粘贴临床记录即可体验报告流程。生成内容随模型、配置和校验结果变化。上述文件用于演示流程和输出样式，临床准确度需使用独立验证数据评估。 [项目使用说明](../README.md#使用说明)
+患者版首期只接受粘贴的检查单/门诊记录文字，所以示例也只是一段纯文本：首页切到「读检查单」，把内容粘进去即可看到逐行核对与眼别冲突提示。影像示例（眼底照、分割叠加图、旧报告 PDF）随研究性影像与诊疗报告一起退出了患者主线，需要时从版本历史取回。
+
+示例文本用于演示流程与输出结构，不构成临床结论。 [项目使用说明](../README.md#使用说明)

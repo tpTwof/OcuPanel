@@ -1,0 +1,827 @@
+.tool-page {
+  display: grid;
+  gap: 24px;
+  max-width: 54rem;
+  padding-block: clamp(24px, 5vw, 56px);
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+
+.tool-header h1 {
+  font-size: var(--text-page);
+  margin-block-end: 8px;
+  text-wrap: balance;
+}
+
+.tool-header p {
+  margin-block-end: 6px;
+}
+
+.tool-form,
+.tool-form-fields,
+.tool-fields {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.tool-form {
+  padding-block: 16px;
+  border-block-start: 1px solid var(--color-rule);
+}
+
+.tool-dialog {
+  width: min(calc(100% - 24px), var(--tool-dialog-width, 46rem));
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  overflow: visible;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--dialog-radius);
+  background: var(--color-paper);
+  color: var(--color-ink);
+  box-shadow: 0 16px 48px rgb(0 0 0 / 16%);
+}
+
+.tool-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.tool-dialog-compact {
+  --tool-dialog-width: 30rem;
+}
+
+.tool-dialog::backdrop {
+  background: rgb(0 0 0 / 32%);
+}
+
+.tool-dialog-header,
+.tool-dialog-footer,
+.tool-dialog-body {
+  padding-inline: clamp(12px, 3vw, 24px);
+}
+
+.tool-dialog-header,
+.tool-dialog-footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding-block: 6px;
+}
+
+.tool-dialog-header {
+  justify-content: space-between;
+}
+
+.tool-dialog-header h2 {
+  font-size: var(--text-heading);
+}
+
+.tool-dialog-body {
+  display: grid;
+  min-height: 0;
+  align-content: start;
+  gap: 12px;
+  padding-block: 16px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.tool-dialog-body > .tool-form {
+  border-block-start: 0;
+  padding-block: 0;
+}
+
+.tool-dialog-footer {
+  justify-content: flex-end;
+}
+
+.tool-dialog-shortcut {
+  margin-inline-end: auto;
+  font-size: var(--text-small);
+}
+
+.tool-dialog-icon {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: var(--hit-area);
+  min-height: var(--hit-area);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--color-clear);
+  color: var(--color-ink-2);
+  font-size: 1.375rem;
+  line-height: 1;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tool-dialog-icon:hover,
+.tool-dialog-help-button {
+  background: var(--color-paper-2);
+}
+
+.tool-dialog-help-button[aria-expanded="true"] {
+  background: var(--color-paper-3);
+}
+
+.tool-dialog-help {
+  position: relative;
+}
+
+.tool-dialog-help-panel {
+  position: absolute;
+  z-index: 1;
+  inset-inline-end: 0;
+  inset-block-end: 100%;
+  width: min(21rem, calc(100vw - 56px));
+  max-height: min(40dvh, 14rem);
+  padding: 12px 14px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-panel);
+  background: var(--color-paper);
+  color: var(--color-ink-2);
+  box-shadow: var(--shadow-menu);
+  font-size: var(--text-small);
+}
+
+.tool-dialog-help-panel > :last-child {
+  margin-block-end: 0;
+}
+
+@media (hover: none) {
+  .tool-dialog-footer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 0;
+  }
+
+  .tool-dialog-help {
+    display: contents;
+  }
+
+  .tool-dialog-shortcut,
+  .tool-dialog-help-button {
+    grid-row: 2;
+  }
+
+  .tool-dialog-help-button {
+    grid-column: 2;
+  }
+
+  .tool-dialog-help-panel {
+    position: static;
+    grid-area: 1 / 1 / 2 / -1;
+    justify-self: end;
+    width: min(100%, 21rem);
+    margin-block-end: 8px;
+  }
+}
+
+.tool-form-fields {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  justify-items: stretch;
+}
+
+.tool-form-fields > .button {
+  justify-self: start;
+}
+
+.tool-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.tool-form label,
+.tool-form-fields > label,
+.visit-add label {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.tool-page input:not([type="checkbox"], [type="radio"]),
+.tool-page select,
+.tool-page textarea {
+  display: block;
+  width: 100%;
+  min-height: var(--hit-area);
+  min-width: 0;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-control);
+  padding: 8px 12px;
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+}
+
+.tool-page textarea {
+  resize: vertical;
+}
+
+.tool-page .tool-inline-label,
+.tool-page .tool-check,
+.tool-actions,
+.tool-heading-row,
+.visit-items > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.tool-inline-label {
+  justify-self: start;
+}
+
+.tool-page .tool-inline-label select {
+  width: auto;
+  max-width: 100%;
+}
+
+.tool-page .button {
+  white-space: normal;
+}
+
+.tool-page .button:not(.tool-secondary) {
+  background: var(--color-field);
+  color: var(--color-field-ink);
+  text-decoration: none;
+}
+
+@media (hover: hover) {
+  .tool-page .button:not(.tool-secondary, [aria-pressed="true"], :disabled):hover {
+    background: var(--color-ink-2);
+  }
+}
+
+.tool-page .button:disabled {
+  background: var(--color-paper-2);
+  color: var(--color-muted);
+  cursor: not-allowed;
+  opacity: 1;
+}
+
+.tool-check {
+  min-height: var(--hit-area);
+  cursor: pointer;
+}
+
+.tool-check input {
+  margin: 0;
+  inline-size: 1.2rem;
+  block-size: 1.2rem;
+  accent-color: var(--color-field);
+}
+
+.tool-heading-row,
+.visit-items > li {
+  justify-content: space-between;
+}
+
+.tool-note {
+  color: var(--color-muted);
+  font-size: var(--text-small);
+  margin: 0;
+}
+
+.tool-error,
+.tool-delete .button {
+  color: var(--color-danger);
+}
+
+.tool-eye {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 12px 12px;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-panel);
+}
+
+.exam-list,
+.visit-items,
+.visit-print-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.exam-list > li {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  border-block-start: 1px solid var(--color-rule);
+  padding-block: 16px;
+}
+
+.exam-list .tool-heading-row {
+  width: 100%;
+}
+
+.exam-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  text-align: start;
+}
+
+.exam-table th,
+.exam-table td {
+  text-align: start;
+  border-block-end: 1px solid var(--color-rule);
+  padding: 8px;
+  vertical-align: top;
+}
+
+.exam-table thead {
+  background: var(--color-paper-2);
+}
+
+.tool-source,
+.tool-original {
+  width: 100%;
+}
+
+.tool-source summary {
+  color: var(--color-field);
+  padding-block: 8px;
+  cursor: pointer;
+}
+
+.tool-original {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.tool-preview {
+  display: grid;
+  gap: 16px;
+}
+
+.tool-page:has(.tool-preview) > .tool-no-print {
+  display: none;
+}
+
+.tool-preview [tabindex="-1"]:focus,
+.visit-prep h1[tabindex="-1"]:focus {
+  outline: none;
+}
+
+.tool-print-record {
+  display: grid;
+  gap: 8px;
+  border-block-start: 1px solid var(--color-rule);
+  padding-block-start: 12px;
+}
+
+.visit-add {
+  align-items: end;
+}
+
+.visit-add label {
+  flex: 1 1 14rem;
+}
+
+.visit-location {
+  grid-column: 1 / -1;
+}
+
+.visit-list,
+.visit-status {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+}
+
+.visit-list-title {
+  font-weight: 700;
+  min-block-size: var(--hit-area);
+  align-content: center;
+}
+
+.visit-list li > span,
+.visit-print h1,
+.visit-details dd,
+.visit-print li {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.visit-print > h1 {
+  font-size: var(--text-page);
+}
+
+.visit-print {
+  font-size: clamp(1.125rem, 2vw, 1.375rem);
+  line-height: 1.55;
+}
+
+.visit-delete {
+  color: var(--color-danger);
+}
+
+.visit-details {
+  margin: 0;
+}
+
+.visit-details div {
+  margin-block-end: 6px;
+}
+
+.visit-details dt,
+.visit-details dd {
+  display: inline;
+  margin: 0 0.5em 0 0;
+}
+
+.visit-details dt {
+  font-weight: 700;
+}
+
+/* ---------------------------------------------------------------------------
+   成长册：多孩子总览
+--------------------------------------------------------------------------- */
+.tool-overview {
+  display: grid;
+  gap: 12px;
+}
+
+.tool-overview-list {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tool-overview-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  border-block-start: 1px solid var(--color-rule);
+  padding-block: 16px;
+}
+
+.tool-overview-main {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+
+.tool-overview-main h3 {
+  font-size: var(--text-heading);
+  margin: 0;
+}
+
+/* ---------------------------------------------------------------------------
+   成长册：同类检查的走势（手写 SVG，单色）
+--------------------------------------------------------------------------- */
+.tool-trend {
+  display: grid;
+  gap: 12px;
+  border-block-start: 1px solid var(--color-rule);
+  padding-block-start: 16px;
+}
+
+.tool-trend h2 {
+  font-size: var(--text-heading);
+  margin: 0;
+}
+
+.tool-trend-group {
+  border: 1px solid var(--color-rule);
+  padding: 8px 12px 12px;
+}
+
+.tool-trend-group > summary {
+  cursor: pointer;
+  font-weight: 700;
+  min-block-size: var(--hit-area);
+  align-content: center;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tool-trend-svg {
+  display: block;
+  width: 100%;
+  max-height: 60vh;
+  color: var(--color-ink-2);
+  overflow: visible;
+}
+
+.tool-trend-grid line {
+  stroke: var(--color-rule);
+  stroke-width: 1;
+}
+
+.tool-trend-grid text,
+.tool-trend-axis text {
+  fill: var(--color-muted);
+  font-size: 9px;
+}
+
+.tool-trend-lines polyline {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.tool-trend-dot {
+  fill: currentColor;
+  stroke: none;
+}
+
+.tool-trend-ring {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+
+.tool-trend-points g {
+  cursor: pointer;
+}
+
+.tool-trend-points g.is-active .tool-trend-dot,
+.tool-trend-points g.is-active .tool-trend-ring {
+  r: 6;
+}
+
+.tool-trend-hit {
+  fill: transparent;
+  stroke: none;
+}
+
+.tool-trend-points g:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.tool-trend-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tool-trend-list .button {
+  width: 100%;
+  justify-content: flex-start;
+  min-block-size: var(--hit-area);
+}
+
+.tool-trend-detail {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: var(--color-paper-2);
+}
+
+.tool-trend-detail p {
+  margin: 0;
+}
+
+.tool-trend-table caption {
+  caption-side: top;
+  text-align: start;
+  padding-block-end: 6px;
+}
+
+.tool-trend-excluded {
+  display: grid;
+  gap: 6px;
+}
+
+.tool-trend-excluded h4 {
+  font-size: var(--text-body);
+  margin: 0;
+}
+
+.tool-trend-excluded ul {
+  margin: 0;
+  padding-inline-start: 20px;
+}
+
+/* ---------------------------------------------------------------------------
+   成长册：复诊摘要
+--------------------------------------------------------------------------- */
+.tool-summary {
+  display: grid;
+  gap: 16px;
+}
+
+/* 打印时用固定定位重复绘制到每一页，让每页都能认出是谁的资料 */
+.tool-running-head {
+  display: none;
+  margin: 0;
+  font-size: var(--text-small);
+  color: var(--color-muted);
+}
+
+.tool-summary-missing {
+  display: grid;
+  gap: 8px;
+  border-block-start: 1px solid var(--color-rule);
+  padding-block-start: 12px;
+  break-inside: avoid;
+}
+
+.tool-summary-missing ul {
+  margin: 4px 0 0;
+  padding-inline-start: 20px;
+}
+
+@media (max-width: 38rem) {
+  .tool-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tool-overview-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .tool-overview-row .tool-actions {
+    flex-wrap: wrap;
+  }
+
+  .tool-trend-svg {
+    max-height: 60vh;
+  }
+}
+
+@media print {
+  .tool-no-print,
+  .tool-page:not(:has(.tool-preview)) {
+    display: none;
+  }
+
+  .tool-page,
+  .tool-preview,
+  .tool-print-record {
+    display: block;
+    max-width: none;
+    padding: 0;
+  }
+
+  .tool-preview h2,
+  .tool-preview h3 {
+    break-after: avoid;
+  }
+
+  /* 每页都带孩子在场的标识：Chrome/Edge 会把固定定位元素重复绘制到每一页 */
+  .tool-running-head {
+    display: block;
+    position: fixed;
+    top: 0;
+    inset-inline: 0;
+    font-size: 9pt;
+  }
+
+  .tool-summary {
+    padding-block-start: 18pt;
+  }
+
+  .tool-preview .tool-note {
+    color: var(--color-ink);
+  }
+
+  .tool-preview section,
+  .tool-preview .exam-table {
+    margin-block: 8pt;
+  }
+
+  .tool-preview tr,
+  .visit-print-items li {
+    break-inside: avoid;
+  }
+
+  .visit-print {
+    page: visit-prep-checklist;
+    font-size: 16pt;
+    line-height: 1.55;
+  }
+
+  .visit-saved-print:not([data-print-allowed]) {
+    display: none;
+  }
+}
+
+@page visit-prep-checklist {
+  size: A4;
+  margin: 15mm;
+}
+
+/* ---------------------------------------------------------------------------
+   拓展业务：就医导航 / 门诊宣教与复查服务 / 文件与附件
+   只使用现有变量与工具类；状态一律用文字，不靠红绿表达。
+--------------------------------------------------------------------------- */
+.ext-emergency {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-panel);
+  padding: 12px;
+}
+
+.back-link {
+  justify-self: start;
+  color: var(--color-ink-2);
+  font-size: var(--text-small);
+  text-decoration: none;
+}
+
+.back-link:hover {
+  text-decoration: underline;
+}
+
+.ext-block {
+  display: grid;
+  gap: 12px;
+  border-block-start: 1px solid var(--color-rule);
+  padding-block-start: 16px;
+}
+
+.ext-block h2,
+.ext-block h3 {
+  margin: 0;
+  font-size: var(--text-heading);
+}
+
+.ext-block h4 {
+  margin: 0;
+  font-size: var(--text-body);
+}
+
+.ext-state {
+  font-size: var(--text-small);
+  font-weight: 700;
+  color: var(--color-ink-2);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-pill);
+  padding: 2px 8px;
+}
+
+.ext-fact {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ext-notice {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-panel);
+  background: var(--color-paper-2);
+  padding: 16px;
+}
+
+.ext-item {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-panel);
+  padding: 12px;
+}
+
+.ext-confirm-line {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ext-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+@media (max-width: 38rem) {
+  .ext-two-col {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ext-emergency {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

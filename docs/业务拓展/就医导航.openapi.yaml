@@ -1,0 +1,287 @@
+openapi: 3.1.0
+info:
+  title: OcuPanel 就医导航 API
+  version: 0.1.0-draft
+  summary: 匿名可查的院区事实导航：哪个院区、从哪进、官方预约渠道、地址电话。
+  description: |
+    **状态：契约已定稿，实现未开工。**
+
+    约定见 docs/业务拓展/就医导航接口.md。本批路径尚未注册，当前后端兜底路由返回 410（不是 404）。
+    全部端点匿名可用；只处理院区事实，不做分级、不改写行动卡时限与去向。
+    每个公开字段带出处、核实日期与有效期；过期项值置 null，不得展示为「已核实」。
+    外跳链接只含公开页面标识，跳转前展示目标机构与网址；预约状态以官方渠道为准。
+    急症入口始终独立可用，走 GET /api/patient/safety，不受本业务影响。
+  license:
+    name: 见仓库 LICENSE
+servers:
+  - url: http://127.0.0.1:8000
+    description: 本地开发
+tags:
+  - name: meta
+  - name: campuses
+  - name: corrections
+paths:
+  /api/care-nav/cities:
+    get:
+      tags: [meta]
+      summary: 覆盖城市与数据版本
+      description: 返回已建档城市、各城市医院数与资料整体更新时间。匿名可读。
+      security: []
+      responses:
+        "200":
+          description: 覆盖城市列表
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Cities" }
+        "410": { $ref: "#/components/responses/Gone" }
+  /api/care-nav/campuses:
+    get:
+      tags: [campuses]
+      summary: 搜索院区
+      description: 按医院名、曾用名或院区名返回候选院区，同名院区并列展示全称与地址。
+      security: []
+      parameters:
+        - name: city
+          in: query
+          required: true
+          schema: { type: string }
+          description: 城市名，取 /cities 返回的城市之一
+        - name: q
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 60 }
+          description: 医院名、曾用名或院区名；省略时返回该城市全部院区
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: 候选院区列表
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CampusSearch" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "410": { $ref: "#/components/responses/Gone" }
+  /api/care-nav/campuses/{campus_id}:
+    parameters:
+      - $ref: "#/components/parameters/CampusId"
+    get:
+      tags: [campuses]
+      summary: 读取院区详情
+      description: 逐项事实带出处、核实日期与有效期；过期或撤下项值为 null，不得展示为已核实。
+      security: []
+      responses:
+        "200":
+          description: 院区详情
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CampusDetail" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "410": { $ref: "#/components/responses/Gone" }
+  /api/care-nav/corrections:
+    post:
+      tags: [corrections]
+      summary: 提交字段纠错
+      description: 匿名提交有误字段与公开来源，不写入患者身份。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CorrectionCreate" }
+      responses:
+        "202":
+          description: 纠错已受理
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Correction" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "429":
+          description: 超过每小时 20 次的提交限流
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "410": { $ref: "#/components/responses/Gone" }
+components:
+  parameters:
+    CampusId:
+      name: campus_id
+      in: path
+      required: true
+      schema: { type: string }
+      description: 院区 ID
+    Limit:
+      name: limit
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+    Offset:
+      name: offset
+      in: query
+      required: false
+      schema: { type: integer, minimum: 0, default: 0 }
+  responses:
+    NotFound:
+      description: 院区不存在或已撤下，任何身份同一结果
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    ValidationError:
+      description: 请求字段校验失败
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ValidationError" }
+    Gone:
+      description: 实现未开工期间由兜底路由返回，不是 404
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: { type: string }
+    ValidationIssue:
+      type: object
+      required: [loc, msg, type]
+      properties:
+        loc: { type: array, items: { type: string } }
+        msg: { type: string }
+        type: { type: string }
+    ValidationError:
+      type: object
+      required: [detail]
+      properties:
+        detail:
+          type: array
+          items: { $ref: "#/components/schemas/ValidationIssue" }
+    VerificationState:
+      type: string
+      enum: [verified, pending_review, expired, withdrawn]
+      description: expired / withdrawn 时值必须为 null，不得展示为已核实
+    Cities:
+      type: object
+      required: [cities, source_label, updated_at, rule_version]
+      properties:
+        cities:
+          type: array
+          items:
+            type: object
+            required: [city, hospital_count]
+            properties:
+              city: { type: string }
+              hospital_count: { type: integer, minimum: 0 }
+        source_label: { type: string }
+        updated_at: { type: string, format: date-time }
+        rule_version: { type: string }
+    CampusSearch:
+      type: object
+      required: [items, total, updated_at, notice]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [campus_id, hospital_name, campus_name, city, address, verification_state]
+            properties:
+              campus_id: { type: string }
+              hospital_name: { type: string }
+              campus_name: { type: string }
+              city: { type: string }
+              address: { type: [string, "null"] }
+              verification_state:
+                type: string
+                enum: [verified, pending_review, withdrawn]
+        total: { type: integer, minimum: 0 }
+        updated_at: { type: string, format: date-time }
+        notice: { type: string }
+    FactField:
+      type: object
+      required: [key, label, value, source_label, verified_at, valid_until, verification_state, pending_text]
+      properties:
+        key: { type: string }
+        label: { type: string }
+        value: { type: [string, "null"] }
+        source_label: { type: string }
+        verified_at: { type: string, format: date }
+        valid_until: { type: [string, "null"], format: date }
+        verification_state: { $ref: "#/components/schemas/VerificationState" }
+        pending_text: { type: [string, "null"] }
+    OfficialLink:
+      type: object
+      required: [label, link_kind, target_org, url, applies_to, verified_at, valid_until, verification_state]
+      description: url 只含公开页面标识；target_org 与 url 必须在跳转前展示；非 verified 不得跳转
+      properties:
+        label: { type: string }
+        link_kind: { type: string, enum: [booking, notice, contact] }
+        target_org: { type: string }
+        url: { type: string, format: uri }
+        applies_to: { type: string }
+        verified_at: { type: string, format: date }
+        valid_until: { type: [string, "null"], format: date }
+        verification_state: { $ref: "#/components/schemas/VerificationState" }
+    Phone:
+      type: object
+      required: [label, phone_kind, number, source_label, verification_state]
+      properties:
+        label: { type: string }
+        phone_kind: { type: string, enum: [campus, general] }
+        number: { type: [string, "null"] }
+        source_label: { type: string }
+        verification_state: { $ref: "#/components/schemas/VerificationState" }
+    Accessibility:
+      type: object
+      required: [label, detail, source_label, verification_state]
+      properties:
+        label: { type: string }
+        detail: { type: [string, "null"] }
+        source_label: { type: string }
+        verification_state: { $ref: "#/components/schemas/VerificationState" }
+    CampusDetail:
+      type: object
+      required: [campus_id, hospital_name, campus_name, city, status, fields, official_links, phones, accessibility, maintainer_label, review_due_at, data_updated_at, disclaimer, emergency_note, notice]
+      properties:
+        campus_id: { type: string }
+        hospital_name: { type: string }
+        campus_name: { type: string }
+        city: { type: string }
+        status: { type: string, enum: [active, withdrawn] }
+        fields:
+          type: array
+          items: { $ref: "#/components/schemas/FactField" }
+        official_links:
+          type: array
+          items: { $ref: "#/components/schemas/OfficialLink" }
+        phones:
+          type: array
+          items: { $ref: "#/components/schemas/Phone" }
+        accessibility:
+          type: array
+          items: { $ref: "#/components/schemas/Accessibility" }
+        maintainer_label: { type: string }
+        review_due_at: { type: string, format: date }
+        data_updated_at: { type: string, format: date-time }
+        disclaimer: { type: string, description: 预约状态以官方渠道为准 }
+        emergency_note: { type: string, description: 急症入口始终可直接打开 }
+        notice: { type: string }
+    CorrectionCreate:
+      type: object
+      required: [campus_id, field_key, suggested_text]
+      additionalProperties: false
+      properties:
+        campus_id: { type: string }
+        field_key: { type: string }
+        suggested_text: { type: string, minLength: 1, maxLength: 500 }
+        source_url: { type: [string, "null"], format: uri }
+    Correction:
+      type: object
+      required: [correction_id, campus_id, field_key, state, accepted_at, review_due_at, notice]
+      properties:
+        correction_id: { type: string }
+        campus_id: { type: string }
+        field_key: { type: string }
+        state: { type: string, const: submitted }
+        accepted_at: { type: string, format: date-time }
+        review_due_at: { type: string, format: date }
+        notice: { type: string }

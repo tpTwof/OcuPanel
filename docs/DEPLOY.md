@@ -1,36 +1,24 @@
-# OcuPanel 云服务器部署指南
+# OcuPanel 部署指南
 
-本指南给出 Linux 单进程部署步骤。当前实际验证环境是 Windows 项目 Python 3.13.3、Node 24.15.0 / npm 11.12.1；Linux 的 Python 3.13 安装与依赖仍需在目标机器验证，不应直接采用发行版默认 Python 并假定兼容。
+本指南给出 Linux 单进程部署步骤。当前实际验证环境是 Windows + Python 3.13.3、Node 24.15.0 / npm 11.12.1；Linux 的 Python 3.13 安装与依赖仍需在目标机器验证，不应直接采用发行版默认 Python 并假定兼容。
 
-整体形态：**Nginx（443/80）→ Uvicorn（127.0.0.1:8000）→ 单进程同时托管 API 与前端页面**。
-前端构建产物由 FastAPI 自己托管，所以线上只需要跑一个进程，不需要 Node 常驻。
+整体形态：**Nginx（443/80）→ Uvicorn（127.0.0.1:8000）→ 单进程同时托管 API 与前端页面**。前端构建产物由 FastAPI 自己托管，线上只需要跑一个进程，不需要 Node 常驻。
 
 ---
 
-## 0. 先确定四件事
+## 0. 先确定五件事
 
 | 决策项 | 建议 | 原因 |
-|---|---|---|
-| 服务器配置 | **2 核 4G 起步**，磁盘 20G+ | 容量需在目标环境测量；旧版本内存数字不能作为当前保证，见 0.5 节 |
-| GPU | **可选** | 视觉模型默认选择 CUDA → MPS → CPU；需安装对应 PyTorch 构建。CPU 版也可运行 |
-| 出网 | 能访问 `huggingface.co` 或 `hf-mirror.com` | 默认配置涉及两个视觉模型和一个向量模型；下载大小与缓存、版本有关 |
+| --- | --- | --- |
+| 服务器配置 | **2 核 4G 起步**，磁盘 20G+ | 容量需在目标环境测量 |
+| GPU | **不需要** | 患者版使用规则分级和固定术语说明 |
+| 出网 | 患者网页可离线运行 | 离线评估使用向量检索时才下载权重 |
+| 平台模型 | 一个可用的 OpenAI 兼容端点与 Key | 旧版非急症问询接口的可选说明附句 |
 | 域名 | 想要 HTTPS 就需要；国内服务器还需**先备案**才能用 80/443 | 没备案可先用高位端口 + IP 访问，但浏览器会报不安全 |
 
-> 专科阶段六角色并发，之后 Director 与 Verifier 顺序执行；专科工具循环、校验修订和重生成会增加模型调用。报告页提交持久任务并轮询，旧同步 API 仍需按实测耗时配置代理超时。
+患者网页通过 HTTP 流接收聊天、建议和摘要。部署验收要测量规则处理、事务并发和首次收到回复正文的耗时。
 
 ---
-
-## 0.5 小内存部署与并发
-
-旧版本逐次加载模型得到的 550MB 常驻、1.3GB 峰值等数字不再作为当前版本的容量指标。当前视觉模型由 `backend/modules/vision/utils/runtime.py` 按设备缓存，加载和推理共用进程内锁，多个请求复用权重；每个 Uvicorn worker 仍各自持有一份缓存。
-
-- 建议先运行单个 worker，在目标硬件上分别测量冷启动、首次推理、重复请求和多用户请求的内存峰值。
-- 视觉锁只限制模型加载和推理，不限制整个报告任务。上传解码、知识检索、并发 LLM 调用和 PDF 仍会消耗资源。
-- 报告任务按数据库串行消费。根据实测排队时间、磁盘空间和到达率设置部署侧请求限额。
-- CPU 小机器可在 systemd 设置 `OMP_NUM_THREADS=2`、`MKL_NUM_THREADS=2`；分配器与 swap 是否调整应结合实际操作系统和测量结果。
-- 在 2GB 机器上不能仅凭代码缓存就承诺安全运行，优先测量后再决定容量。
-
-本地单张样本的 CPU 推理验证见 `backend/modules/vision/README.md`；它验证执行和输出结构，不是生产容量测试或临床验证。
 
 ## 1. 服务器初始化
 
@@ -38,445 +26,196 @@
 # 以 root 登录后
 apt update && apt upgrade -y
 
-# 建一个专用运行账号（不要用 root 跑服务）
-adduser --disabled-password --gecos "" ocupanel
-mkdir -p /opt/ocupanel && chown ocupanel:ocupanel /opt/ocupanel
-
-# 基础工具 + Python + 中文字体（PDF 要用，缺了中文会变空框）
-apt install -y git curl build-essential python3 python3-venv python3-pip \
-               sqlite3 nginx fonts-noto-cjk fonts-wqy-microhei
-
-# 防火墙
-ufw allow OpenSSH && ufw allow 'Nginx Full' && ufw --force enable
+# 安装基础工具与 Python 3.13
+apt install -y git curl nginx build-essential python3.13 python3.13-venv python3.13-dev
+node -v   # 需要 Node 20+ 来构建前端；也可以在本机构建后只上传 dist
 ```
 
-**云厂商控制台的安全组也要放行 22 / 80 / 443**，`ufw` 只管系统内部，两层都要开。
-
----
-
-## 2. 把代码拉下来（私有仓库）
-
-公开仓库可以使用 HTTPS 克隆；私有仓库或使用 SSH 地址时需配置认证。下面给出只读 Deploy Key 示例，按实际仓库权限选择。
+创建运行账号：
 
 ```bash
-sudo -u ocupanel -H bash
-cd /opt/ocupanel
-
-# 生成只读部署密钥
-ssh-keygen -t ed25519 -C "ocupanel-deploy" -f ~/.ssh/ocupanel_deploy -N ""
-cat ~/.ssh/ocupanel_deploy.pub
+useradd -m -s /bin/bash ocu
 ```
 
-把这行公钥贴到 GitHub：`仓库 → Settings → Deploy keys → Add deploy key`（**不要**勾选 Allow write access）。
+## 2. 部署代码
 
 ```bash
-# 告诉 ssh 用这把钥匙访问 github.com
-cat >> ~/.ssh/config <<'EOF'
-Host github.com
-  IdentityFile ~/.ssh/ocupanel_deploy
-  IdentitiesOnly yes
-EOF
-chmod 600 ~/.ssh/config
+su - ocu
+git clone https://github.com/tpTwof/OcuPanel.git
+cd OcuPanel
 
-ssh -T git@github.com          # 应显示 successfully authenticated
-git clone git@github.com:tpTwof/OcuPanel.git .
-```
-
-克隆完成后目录应是 `/opt/ocupanel/backend`、`/opt/ocupanel/frontend`、`/opt/ocupanel/tools`。
-
----
-
-## 3. Python 环境与依赖
-
-先通过目标系统认可的安装方式准备 Python 3.13 和对应 venv 支持，确认 `python3.13` 可用。下方 apt 的默认 python3 包不能保证提供 3.13。
-
-**CPU 部署先单独装 CPU 版 torch**。`requirements.txt` 里是 `torch==2.7.0`，直接从 PyPI 装会顺带拉进
-较大的 CUDA 运行库（仅在计划使用 NVIDIA GPU 时需要）。先装 CPU 版，pip 会认为该版本已满足，跳过重复安装。
-
-```bash
-cd /opt/ocupanel
-python3.13 --version
 python3.13 -m venv .venv
-source .venv/bin/activate
+.venv/bin/pip install --upgrade pip
+.venv/bin/pip install torch==2.7.0 --index-url https://download.pytorch.org/whl/cpu
+.venv/bin/pip install -r backend/requirements.txt
 
-pip install -U pip wheel
-pip install torch==2.7.0 --index-url https://download.pytorch.org/whl/cpu   # 约 200MB
+# 构建前端（不打算在服务器上装 Node 时，改为本地 npm run build 后上传 frontend/dist）
+npm ci --prefix frontend
+npm run build --prefix frontend
 
-cd backend
-pip install -r requirements.txt
+cp backend/.env.example backend/.env
 ```
 
-装完自检：
+## 3. 配置
 
-```bash
-python -c "import sys, torch, transformers, cv2, fpdf, fastapi; print(sys.version); print(torch.__version__)"
-```
+编辑 `backend/.env`，至少确认下面几项：
 
-> 若公司/校园网访问 PyPI 慢，临时加 `-i https://pypi.tuna.tsinghua.edu.cn/simple`，
-> 但 **torch 那一行必须留在官方 CPU 源**，镜像站常常没有 `+cpu` 轮子。
+```dotenv
+PLATFORM_LLM_API_KEY=sk-...
+PLATFORM_LLM_BASE_URL=https://api.deepseek.com
+PLATFORM_LLM_MODEL=deepseek-flash
 
----
-
-## 4. 写 `backend/.env`
-
-```bash
-cd /opt/ocupanel/backend
-cp .env.example .env
-python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-```
-
-把上面输出的密钥填进 `.env` 的 `OCUPANEL_SECRET_KEY=`，然后按下面这份生产配置改：
-
-```ini
-# ---- 监听 ----
 HOST=127.0.0.1
 PORT=8000
-RELOAD=0
 
-# ---- LLM ----
-# 留空即可：每个用户在自己「个人设置」里填自己的 Key，未配置时接口返 409
-OPENAI_API_KEY=
-# 只要不是 OpenAI 官方，就把接口地址写上（DeepSeek 示例）
-OPENAI_BASE_URL=https://api.deepseek.com
-OPENAI_MODEL=填写该端点实际可用的模型ID
-LLM_TIMEOUT=120
-LLM_MAX_RETRIES=1
-LLM_DISABLE_THINKING=1
-
-# ---- 这个必须配，否则重启后所有用户已存的 Key 全部解不开 ----
-OCUPANEL_SECRET_KEY=粘贴刚才生成的密钥
-
-# ---- 报告 ----
-REPORT_LANGUAGE=zh
-# 字体已由 fonts-noto-cjk 提供，通常能自动探测到；
-# 若 PDF 中文变空框，取消下面这行注释
-# REPORT_FONT_PATH=/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
-
-# ---- 检索 ----
-RAG_ENABLED=1
-RAG_MODE=hybrid
+# 国内服务器建议
 HF_ENDPOINT=https://hf-mirror.com
-
-# ---- 跨域 ----
-# 同源部署不需要 CORS，留空这行即可（保持注释状态）
-# CORS_ORIGINS=
 ```
 
-```bash
-chmod 600 .env            # 含密钥，收紧权限
-```
+配置说明见 [后端 README](../backend/README.md#配置)。患者版不再读取 `REPORT_*`、`VERIFY_*`、`CHAT_*`、`RETRIEVAL_*` 与单用户模式的 `OPENAI_API_KEY`；升级时把这些旧项删掉，避免误以为还在生效。
 
-> `backend/core/config.py` 会自己加载 `backend/.env`，不依赖启动目录，所以 **systemd 里不需要 EnvironmentFile**
-> ——那样反而容易被带空格的值弄出语法错误。
+首次启动会：
 
----
+1. 建表与迁移（给旧库补 `conversations.kind`）；
+2. 清理过期登录态与超过 `PATIENT_GUEST_RETENTION_DAYS` 的匿名记录；
+3. 患者请求使用移植到本地的规则与术语说明；向量评估按需单独运行。
 
-## 5. 预下载模型（强烈建议）
+## 4. systemd 服务
 
-视觉模型首次分析时加载；默认向量检索模型可能在启动后的后台自检中加载。下载或预热较慢时查看后端日志，前端分析页会显示生成状态。
-手动先拉一遍：
-
-```bash
-cd /opt/ocupanel/backend
-source /opt/ocupanel/.venv/bin/activate
-export HF_ENDPOINT=https://hf-mirror.com
-export HF_HOME=/opt/ocupanel/.cache/huggingface
-
-python - <<'PY'
-from transformers import AutoModel, AutoTokenizer, AutoModelForImageClassification, SegformerForSemanticSegmentation, AutoImageProcessor
-print("segformer...")
-SegformerForSemanticSegmentation.from_pretrained("pamixsun/segformer_for_optic_disc_cup_segmentation")
-print("swinv2...")
-AutoModelForImageClassification.from_pretrained("pamixsun/swinv2_tiny_for_glaucoma_classification")
-print("e5...")
-AutoModel.from_pretrained("intfloat/multilingual-e5-small")
-for name in ("pamixsun/segformer_for_optic_disc_cup_segmentation", "pamixsun/swinv2_tiny_for_glaucoma_classification"):
-    AutoImageProcessor.from_pretrained(name, use_fast=False)
-AutoTokenizer.from_pretrained("intfloat/multilingual-e5-small")
-print("done")
-PY
-```
-
-默认缓存根目录为 `~/.cache/huggingface`，权重通常在其 hub 子目录。可在预下载前和服务环境中统一设置 HF_HOME，避免下载与运行使用不同缓存目录：
-
-```bash
-# 在 .env 里加一行，或写进 systemd 的 Environment
-HF_HOME=/opt/ocupanel/.cache/huggingface
-```
-
----
-
-## 6. 前端构建产物
-
-两个方案，选一个。
-
-**方案 A（推荐）：本地构建后上传**，服务器完全不需要 Node。
-
-```bash
-# 在你自己的 Windows 机器上，项目根目录
-cd frontend && npm run build && cd ..
-scp -r frontend/dist ocupanel@<服务器IP>:/opt/ocupanel/frontend/
-```
-
-**方案 B：服务器上装 Node 构建**
-
-```bash
-# 先安装 Node 24 与 npm（本机验证基线），具体安装方式按目标系统选择
-node --version
-npm --version
-
-cd /opt/ocupanel/frontend
-npm ci
-npm run build          # 产出 frontend/dist
-```
-
-构建完成后确认 `/opt/ocupanel/frontend/dist/index.html` 存在。
-**没有这个文件时后端会自动降级成"纯 API 模式"，页面打不开但接口正常**——这是最容易误判的一步。
-
----
-
-## 7. 迁移现有数据（可选）
-
-想把本地已有的账号、会话、报告一起搬过去：
-
-```bash
-# 1) 先停掉本地后端，确保没有写入；推荐用 SQLite backup 生成一致性快照
-
-# 2) 拷数据库（本地 Git Bash 执行）
-scp backend/ocupanel.db ocupanel@<服务器IP>:/opt/ocupanel/backend/
-
-# 3) 直接复制文件时必须停写并考虑 WAL；不要复制运行中的单个 db 文件
-#    推荐传输 backup 生成的数据库快照，同时迁移 img_store 和原加密密钥
-```
-
-**还有一件容易漏的事**：本地 `backend/.env` 里的 `OCUPANEL_SECRET_KEY` 必须和服务器上的一致，
-否则库里那些加密的 API Key 全部解不开，用户得重新填一遍。
-
-```bash
-# 服务器上确认属主
-chown ocupanel:ocupanel /opt/ocupanel/backend/ocupanel.db
-```
-
-不想搬数据就跳过这步，首次启动会自动建表。
-
----
-
-## 8. 用 systemd 托管
-
-```bash
-sudo nano /etc/systemd/system/ocupanel.service
-```
+`/etc/systemd/system/ocupanel.service`：
 
 ```ini
 [Unit]
-Description=OcuPanel - multi-agent ophthalmic report service
-After=network-online.target
-Wants=network-online.target
+Description=OcuPanel patient care service
+After=network.target
 
 [Service]
 Type=simple
-User=ocupanel
-Group=ocupanel
-WorkingDirectory=/opt/ocupanel/backend
-Environment=PYTHONUNBUFFERED=1
-Environment=HF_HOME=/opt/ocupanel/.cache/huggingface
-ExecStart=/opt/ocupanel/.venv/bin/python -m uvicorn main:app --host 127.0.0.1 --port 8000 --app-dir backend
-Restart=always
-RestartSec=5
-TimeoutStopSec=30
+User=ocu
+WorkingDirectory=/home/ocu/OcuPanel
+Environment=OMP_NUM_THREADS=2
+Environment=MKL_NUM_THREADS=2
+ExecStart=/home/ocu/OcuPanel/.venv/bin/python -m uvicorn main:app \
+  --host 127.0.0.1 --port 8000 --app-dir backend
+Restart=on-failure
+RestartSec=3
 
 [Install]
 WantedBy=multi-user.target
 ```
 
 ```bash
-sudo systemctl daemon-reload
-sudo systemctl enable --now ocupanel
-sudo systemctl status ocupanel
-journalctl -u ocupanel -f          # 看启动日志
+systemctl daemon-reload
+systemctl enable --now ocupanel
+systemctl status ocupanel
+journalctl -u ocupanel -f
 ```
 
-先使用单 worker，每个 worker 会独立加载模型缓存；是否增加 worker 需实测内存、并发和延迟。多个 worker 共享同一数据库的消费锁，增加 worker 不会增加队列推理吞吐。
+日志里只会出现会话 id、级别、条数等结构化信息，不写患者原文与资料内容；如果自行加了调试输出，发布前务必删掉。
 
-启动日志正常长这样：
+## 5. Nginx 反向代理
 
-```
-SQLite ready at /opt/ocupanel/backend/ocupanel.db（清理过期登录态 0 条）
-Serving frontend build from /opt/ocupanel/frontend/dist
-RAG gate selfcheck ok: {...}
-```
-
-启动后的后台 RAG 自检可能触发向量模型下载与预热，耗时和资源占用取决于缓存与硬件；自检失败会写日志告警。
-
----
-
-## 9. Nginx 反向代理
-
-```bash
-sudo nano /etc/nginx/sites-available/ocupanel
-```
+`/etc/nginx/sites-available/ocupanel`：
 
 ```nginx
 server {
     listen 80;
-    server_name your-domain.com;      # 没有域名就写服务器公网 IP
+    server_name your.domain.com;
 
-    # 眼底图上传，默认 1m 会直接 413
-    client_max_body_size 25m;
+    client_max_body_size 2m;   # 患者版只有文本请求，不需要大 body
+    proxy_read_timeout 90s;    # 一次问询最多一次模型调用，给足但不无限等
 
     location / {
         proxy_pass http://127.0.0.1:8000;
-        proxy_http_version 1.1;
-        proxy_set_header Host              $host;
-        proxy_set_header X-Real-IP         $remote_addr;
-        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
-
-        # 同步分析可能耗时较长；根据实测调整超时
-        proxy_read_timeout 600s;
-        proxy_send_timeout 600s;
-        proxy_buffering off;
     }
 }
 ```
 
 ```bash
-sudo ln -s /etc/nginx/sites-available/ocupanel /etc/nginx/sites-enabled/
-sudo rm -f /etc/nginx/sites-enabled/default
-sudo nginx -t && sudo systemctl reload nginx
+ln -s /etc/nginx/sites-available/ocupanel /etc/nginx/sites-enabled/
+nginx -t && systemctl reload nginx
 ```
 
-三个参数的作用：
+证书用 `certbot --nginx -d your.domain.com` 即可。
 
-- `client_max_body_size 25m` → 不然上传稍大的图就 **413**，而前端只会显示一个失败。
-- `proxy_read_timeout 600s` → 默认 60s 会在 LLM 还在思考时切断连接，浏览器看到 **504**，
-  但后端其实还在跑（白烧一遍 token）。
-- `proxy_buffering off` → 让 PDF 下载和长响应及时吐出。
+聊天和摘要响应使用 `X-Accel-Buffering: no`。部署时让反向代理保留后端的禁缓冲设置，确保逐行响应能立即到达浏览器。
 
-> 用 **CentOS / RHEL / Alma** 的话多一步：`setsebool -P httpd_can_network_connect 1`，
-> 否则 Nginx 连不上 `127.0.0.1:8000`（表现为 502），而且日志里看不出原因。
+## 6. 备份与恢复
 
----
+需要备份的只有三样：
 
-## 10. HTTPS
+| 对象 | 路径 | 说明 |
+| --- | --- | --- |
+| 数据库 | `backend/ocupanel.db`（含 `-wal` / `-shm`） | 账号、会话、患者问询记录 |
+| 语料与检索快照 | `backend/data/knowledge/` | 语料与 `chroma` 缓存；可重建，但重建要重新编码 |
+| 配置 | `backend/.env` | 平台模型与运行参数 |
 
 ```bash
-sudo apt install -y certbot python3-certbot-nginx
-sudo certbot --nginx -d your-domain.com
-sudo systemctl status certbot.timer     # 自动续期
+# 用 sqlite 的在线备份，避免直接拷走写了一半的库
+sqlite3 backend/ocupanel.db ".backup '/backup/ocupanel-$(date +%F).db'"
 ```
 
-证书搞定后，把 `.env` 里的 `HOST` 继续保持 `127.0.0.1` 即可——对外走 Nginx，不要直接暴露 8000。
+恢复时停服务、替换数据库文件、重启。`backend/data/knowledge/.cache/` 可以删掉让程序重新生成。
 
----
-
-## 11. 验收清单
-
-按顺序打勾，任何一步失败都别急着往下走。
+## 7. 发布检查
 
 ```bash
-# 1) 进程活着
-systemctl is-active ocupanel
+# 后端离线回归
+.venv/bin/python -m unittest discover -s backend/tests
 
-# 2) 后端本机可达（401 = 服务正常、只是没登录态，这是对的）
-curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8000/api/account/me
-
-# 3) 前端页面由后端托管（应为 200 且 content-type 是 text/html）
-curl -s -o /dev/null -w "%{http_code} %{content_type}\n" http://127.0.0.1:8000/
-
-# 4) 经过 Nginx 也正常
-curl -s -o /dev/null -w "%{http_code}\n" http://<服务器IP>/
+# 服务起来后的在线自检（账号隔离、匿名密钥、旧接口下线）
+.venv/bin/python tools/check_isolation.py --base http://127.0.0.1:8000 --cleanup
 ```
 
-浏览器里再走一遍：
+人工走查一遍：首页断网时仍能看到急症清单；急症选项在未登录状态下能出卡；模型不可用时有 `degraded` 提示但行动不变。
 
-1. 打开站点 → 出现登录页（不是白屏、不是 Internal Server Error）
-2. 注册新账号 → 成功进入欢迎页
-3. 左下角「个人设置」→ 填 API Key / 接口地址 / 模型 → 点「测试连通」→ 有回复
-4. 「生成报告」→ 传 `samples/fundus_right_eye.png` + 一段临床记录 → 检查报告或明确拒答原因（耗时随模型服务和硬件变化）
-5. 点下载 PDF → 中文正常显示（若变空框，回第 4 节设 `REPORT_FONT_PATH`）
-6. 退出登录 → 回到登录页；刷新页面仍是登录页（未回退）
+## 8. 存量数据
 
-最后跑一遍多用户隔离自检（会注册两个临时账号、跑 24 项检查、跑完自动删号）：
+改造前的数据不会被新版本自动删除，也不会再被读写。升级后按下面的顺序处理：
 
-```bash
-cd /opt/ocupanel/backend
-/opt/ocupanel/.venv/bin/python ../tools/check_isolation.py --base http://127.0.0.1:8000 --cleanup
-```
+1. **盘点**（不删任何东西）：
 
-通过时退出码为 0，以脚本实际检查总数为准；这不覆盖分割图所属用户校验，也不代表完整权限审计。
+   ```bash
+   python tools/legacy_cleanup.py
+   python tools/legacy_cleanup.py --tables --detail
+   ```
 
----
+2. **决策**：旧报告、原图与用户自配凭据分别处置。需要留存的先导出或归档，保存原有来源与校验状态。
+3. **执行**（服务已停止、数据库已备份）：
 
-## 12. 日常运维
+   ```bash
+   systemctl stop ocupanel
+   python tools/legacy_cleanup.py --confirm --tables   # 删除旧表
+   python tools/legacy_cleanup.py --confirm --files    # 删除旧影像/报告目录
+   systemctl start ocupanel
+   ```
 
-```bash
-# 日志
-journalctl -u ocupanel -f
-journalctl -u ocupanel --since "1 hour ago" | grep -i error
+4. **验证**：登录历史仍可回看（旧会话显示为只读），患者问询、急症指引、附件文字与导出都仍然可用。
 
-# 重启 / 停止
-sudo systemctl restart ocupanel
+`llm_configs` 里存的是用户自配的 API Key（已加密）。清理前请确认这些用户已知晓需要改为由平台提供模型服务，并同步清理备份文件中的同名字段。
 
-# 看内存占用（常驻和峰值需在目标环境实测；跑完不回落到启动值属正常，
-# 因为 glibc 不急着把内存还给系统；单一绝对数值不能判断泄漏，应比较同等负载下的长期趋势）
-systemctl status ocupanel | grep Memory
+## 9. 隐私与合规
 
-# 排查 OOM（被系统杀掉时进程会莫名重启）
-dmesg -T | grep -i "out of memory"
-```
+- **最小化收集**：只保存分级与给出行动所必需的症状、点选、眼别、时间；不收集身份证件、人脸或与问诊无关的信息。
+- **上传前说明**：粘贴检查单文字前，页面会说明用途、留存方式与"不会用于训练"；设置页集中列出收集范围与外部处理。
+- **历史、导出与删除**：患者可逐条删除，也可导出整份 JSON。未登录记录默认 30 天后自动清理。
+- **外部处理**：连续对话在服务端本地处理。启用旧版非急症解释时，平台模型只收到级别和固定选项。选择供应商时仍需核对其留存与数据流。
+- **日志**：只记录结构化字段；不要把患者原文、资料内容或模型请求原文写进日志。
+- **合规评估**：面向中国大陆部署前，核对《互联网诊疗监管细则（试行）》与《个人信息保护法》的适用要求（告知、单独同意、影响评估），并按实际功能核定对外名称与上线范围。产品内不提供确诊、处方与正式医学报告签发。
+- **真实数据**：在完成上述评估前，生产环境请使用合成数据或内部测试账号。
 
-**备份**（至少每天一次，数据库里有账号和密文 Key）：
+## 10. 监控建议
 
-```bash
-sudo mkdir -p /var/backups/ocupanel
-sudo sqlite3 /opt/ocupanel/backend/ocupanel.db \
-  ".backup '/var/backups/ocupanel/ocupanel-$(date +%F).db'"
-# 保留 14 天
-sudo find /var/backups/ocupanel -name "*.db" -mtime +14 -delete
-```
+| 指标 | 为什么要看 |
+| --- | --- |
+| 首个可用行动的耗时（P50/P95） | 患者最在意"多久能告诉我该做什么" |
+| 降级率（`card.degraded`） | 旧版非急症接口的可选模型说明回退率 |
+| 急症卡占比与按级别的分布 | 突然偏移通常意味着规则或信号识别出了问题 |
+| 410 响应计数 | 有旧客户端仍在调用已下线的接口 |
+| 数据库大小与匿名记录清理结果 | 匿名记录堆积往往意味着保留天数配置不当 |
 
-写成 crontab（`sudo crontab -e`）：
-
-```
-20 3 * * * sqlite3 /opt/ocupanel/backend/ocupanel.db ".backup '/var/backups/ocupanel/ocupanel-$(date +\%F).db'"
-30 3 * * * find /var/backups/ocupanel -name "*.db" -mtime +14 -delete
-```
-
-**更新版本**：
-
-```bash
-sudo -u ocupanel -H bash -c "cd /opt/ocupanel && git pull"
-/opt/ocupanel/.venv/bin/pip install -r /opt/ocupanel/backend/requirements.txt
-# 前端有改动时：本地 npm run build 后重新 scp dist（或服务器 npm ci && npm run build）
-sudo systemctl restart ocupanel
-```
-
-`backend/img_store/` 只增不删（存分割图），长期会慢慢变大，偶尔清理一下
-——但清了历史报告里的分割图就失效，自己权衡。
-
----
-
-## 13. 常见故障对照表
-
-| 现象 | 原因 | 处理 |
-|---|---|---|
-| 页面白屏 / 接口 404 | `frontend/dist` 没上传，后端跑在纯 API 模式 | 补传 dist，或看日志有没有 `running in API-only mode` |
-| `Internal Server Error`、响应体为空 | 直连了 5500 开发端口，或 Uvicorn 没起 | 生产别用 Vite 开发服务器；`systemctl status ocupanel` |
-| 上传图片 413 | Nginx 默认 body 只有 1MB | `client_max_body_size 25m` |
-| 504 Gateway Timeout，但后端日志显示报告其实生成完了 | `proxy_read_timeout` 太短 | 调到 600s |
-| 502 Bad Gateway | Uvicorn 没监听 8000，或 SELinux 拦了 Nginx 出网 | 先 `curl 127.0.0.1:8000`；CentOS 设 `httpd_can_network_connect` |
-| PDF 中文是空框 | 服务器缺中文字体 | `apt install fonts-noto-cjk`，必要时设 `REPORT_FONT_PATH` |
-| 首次生成报告卡很久 | 正在下载模型 | 按第 5 节预下载；或换 `HF_ENDPOINT` |
-| 进程反复重启、日志无报错 | 被 OOM Killer 杀掉 | 加内存 / 换 8G 机器；确认没有开多 worker |
-| 用户填过的 Key 全部失效 | `OCUPANEL_SECRET_KEY` 变了 | 恢复原来的密钥，或让用户重填 |
-| 报告里提示"无据可依"并拒答 | 引用校验没通过（正常防护，不是 bug） | 换个临床描述或补充信息重试；别去关 `VERIFY_ENABLED` |
-| 登录后过一段时间要重新登录 | 会话 7 天过期 | 正常行为 |
-
-## 当前行为与备份范围
-
-普通聊天与眼科追问只调用 LLM，提交影像分析才运行 vision、Agents 与 report。聊天默认上下文与输出限制见 [chat/README](../backend/modules/chat/README.md)。PDF 下载会重新生成并可能额外计费，刷新后暂不能直接导出已存报告。
-
-完整恢复需要 SQLite、原图、叠加图和原加密密钥。停写后使用 [离线归档工具](../tools/README.md) 生成快照。密钥由部署负责人另行保管并恢复。
-
-分割图接口目前只要求登录并校验文件名，未检查图像所属用户。部署容量、GPU 和临床准确度需要另行验证，演示语料与 AI 生成样本不能作为临床验收依据。
+出现严重漏分流、眼别合并错误、自动给药或跨会话泄露时，先暂停相关功能、退回静态急症指引与基础就医方向，再排查。

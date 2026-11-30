@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "concepts": {
+    "conjunctivitis": {
+      "label": "结膜炎",
+      "aliases": [
+        "结膜炎",
+        "红眼病",
+        "conjunctivitis",
+        "Pink Eye"
+      ]
+    },
+    "eye_discharge": {
+      "label": "眼部分泌物",
+      "aliases": [
+        "眼部分泌物",
+        "眼屎增多"
+      ]
+    }
+  },
+  "relations": [
+    [
+      "eye_discharge",
+      "相关表现见于",
+      "conjunctivitis"
+    ]
+  ],
+  "sources": {
+    "cdc-conjunctivitis-symptoms": {
+      "title": "美国疾控中心（CDC）结膜炎症状",
+      "jurisdiction": "US",
+      "version": "2024-04-15",
+      "material_type": "patient_education",
+      "url": "https://www.cdc.gov/conjunctivitis/signs-symptoms/index.html"
+    },
+    "nei-conjunctivitis": {
+      "title": "美国国家眼科研究所（NEI）结膜炎公众教育",
+      "jurisdiction": "US",
+      "version": "2025-11-05",
+      "url": "https://www.nei.nih.gov/eye-health-information/eye-conditions-and-diseases/pink-eye"
+    }
+  },
+  "evidence": [
+    {
+      "id": "nei-conjunctivitis-features",
+      "source": "nei-conjunctivitis",
+      "section": "At a glance: Pink Eye / What is pink eye? / What are the symptoms of pink eye? / What causes pink eye?",
+      "scope": "美国 NEI 面向公众的结膜炎健康教育",
+      "anchors": [
+        "conjunctivitis",
+        "eye_discharge"
+      ],
+      "text": "结膜炎可有眼红、流泪、瘙痒和分泌物。分泌物可以为白色、黄色或绿色，也可能在眼睑或睫毛上结成痂。病毒、细菌和过敏都可能引起结膜炎，症状常有重叠。"
+    },
+    {
+      "id": "cdc-conjunctivitis-symptoms-by-type",
+      "source": "cdc-conjunctivitis-symptoms",
+      "section": "Signs and symptoms / Other symptoms by type of pink eye",
+      "scope": "美国 CDC 面向公众的结膜炎健康教育",
+      "anchors": ["conjunctivitis", "eye_discharge"],
+      "text": "出现眼红、眼痒或分泌物时，分泌物性状、眼别和其他伴随症状可提供线索。病毒性结膜炎分泌物多为水样，有时伴感冒。细菌性结膜炎可有黏稠脓性分泌物，眼睑可能粘在一起。过敏性结膜炎常累及双眼，眼痒可能明显，并可伴流泪、鼻痒或打喷嚏。"
+    },
+    {
+      "id": "nei-conjunctivitis-assessment",
+      "source": "nei-conjunctivitis",
+      "section": "When do I need to see a doctor for pink eye?",
+      "scope": "美国 NEI 面向公众的结膜炎健康教育",
+      "anchors": [
+        "conjunctivitis"
+      ],
+      "text": "新生儿出现结膜炎症状应立即联系医生。其他年龄段若眼红伴眼痛、畏光、视力模糊或症状加重，也应就医评估。"
+    }
+  ]
+}

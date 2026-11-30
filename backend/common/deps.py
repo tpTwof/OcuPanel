@@ -1,73 +1,17 @@
-"""登录态：从请求头取 token，解析出当前用户。
+"""登录态依赖：从请求头取 token，解析出当前用户。
 
-token 方案刻意做得简单：随机串存 SQLite，带过期时间，不用 JWT。
-理由是没有必要为单实例小应用引入签名密钥轮换、时钟偏移这一套；
-JWT 的好处（无状态、跨服务）在这里一条都用不上，反而多一个「注销不掉」的坑。
+token 的存储、签发与校验在 `modules/user/sessions.py`；这里只做 FastAPI 依赖，
+不放存储实现。
 """
 
 from __future__ import annotations
 
-import secrets
-from datetime import timedelta
 from typing import Annotated
 
 from fastapi import Depends, Header, HTTPException
 
+from modules.user import sessions
 from modules.user.models import User
-from core import storage
-
-# token 有效期：7 天。演示/内部使用足够，过期后重新登录即可。
-TOKEN_TTL = timedelta(days=7)
-
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS sessions (
-    token      TEXT PRIMARY KEY,
-    user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    created_at REAL NOT NULL,
-    expires_at REAL NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_session_user ON sessions(user_id);
-"""
-
-
-def init_sessions() -> None:
-    with storage.connect() as conn:
-        conn.executescript(_SCHEMA)
-
-
-def issue_token(user_id: str) -> str:
-    token = secrets.token_urlsafe(32)
-    ts = storage.now()
-    with storage.connect() as conn:
-        conn.execute(
-            "INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
-            (token, user_id, ts, ts + TOKEN_TTL.total_seconds()),
-        )
-    return token
-
-
-def revoke_token(token: str) -> None:
-    with storage.connect() as conn:
-        conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
-
-
-def _user_from_token(token: str) -> User | None:
-    with storage.connect() as conn:
-        row = conn.execute(
-            "SELECT s.user_id, s.expires_at, u.username, u.display_name"
-            " FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?",
-            (token,),
-        ).fetchone()
-        if not row:
-            return None
-        if row["expires_at"] < storage.now():
-            conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
-            return None
-    return {
-        "id": row["user_id"],
-        "username": row["username"],
-        "display_name": row["display_name"],
-    }
 
 
 async def current_user(
@@ -79,13 +23,28 @@ async def current_user(
     """
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(status_code=401, detail="未登录")
-    user = _user_from_token(authorization[7:].strip())
+    user = sessions.user_from_token(authorization[7:].strip())
     if not user:
         raise HTTPException(status_code=401, detail="登录已过期，请重新登录")
     return user
 
 
 CurrentUser = Annotated[User, Depends(current_user)]
+
+
+async def optional_user(
+    authorization: Annotated[str | None, Header()] = None,
+) -> User | None:
+    """可选登录态：急症入口与匿名问询不需要账号。
+
+    token 缺失或过期都返回 None，不抛 401——急症指引不能因为登录状态而不可用。
+    """
+    if not authorization or not authorization.lower().startswith("bearer "):
+        return None
+    return sessions.user_from_token(authorization[7:].strip())
+
+
+OptionalUser = Annotated[User | None, Depends(optional_user)]
 
 
 async def raw_token(authorization: Annotated[str | None, Header()] = None) -> str:
