@@ -35,6 +35,29 @@ export default function Sidebar({
   const footer = useRef(null)
   const moreButton = useRef(null)
   const sidebarToggle = useRef(null)
+  const historyThumb = useRef(null)
+  const hideHistoryThumb = useRef(null)
+
+  useEffect(() => {
+    const thumb = historyThumb.current
+    return () => {
+      window.clearTimeout(hideHistoryThumb.current)
+      thumb?.removeAttribute('data-scrolling')
+    }
+  }, [expanded])
+
+  const showHistoryThumb = (event) => {
+    const { clientHeight, scrollHeight, scrollTop } = event.currentTarget
+    const scrollRange = scrollHeight - clientHeight
+    const thumb = historyThumb.current
+    if (!thumb || scrollRange <= 0) return
+
+    thumb.style.setProperty('--history-visible-fraction', clientHeight / scrollHeight)
+    thumb.style.setProperty('--history-scroll-progress', Math.min(1, Math.max(0, scrollTop / scrollRange)))
+    thumb.setAttribute('data-scrolling', '')
+    window.clearTimeout(hideHistoryThumb.current)
+    hideHistoryThumb.current = window.setTimeout(() => thumb.removeAttribute('data-scrolling'), 650)
+  }
 
   useEffect(() => {
     if (!expanded) return undefined
@@ -120,27 +143,30 @@ export default function Sidebar({
         </div>
       </div>
 
-      <div className="doctor-history" id="doctor-history" hidden={!expanded}>
-        <h2 className="sidebar-title">对话记录</h2>
-        {historyGroups.length ? historyGroups.map((group) => (
-          <div className="history-group" key={group.label}>
-            <h3 className="history-group-title">{group.label}</h3>
-            <ul className="history-list">
-              {group.sessions.map((item) => {
-                const id = item.session_id
-                const openingDisabled = busyScopes.has(`change:${id}`) || busyScopes.has('settings')
-                return (
-                  <HistorySessionItem key={id} session={item} active={id === activeId && page === HOME_PATH}
-                    actionsOpen={id === actionSessionId} openingDisabled={openingDisabled}
-                    busy={openingDisabled || busyScopes.has(id) || busyScopes.has(`open:${id}`)}
-                    setOpenSessionId={setActionSessionId}
-                    onSelect={() => navigate(() => onSelect(id))} onRename={onRename}
-                    onPin={onPin} onArchive={onArchive} onDelete={onDelete} />
-                )
-              })}
-            </ul>
-          </div>
-        )) : <p className="muted small">开始问询后，记录会出现在这里。</p>}
+      <div className="doctor-history-frame" hidden={!expanded}>
+        <div className="doctor-history" id="doctor-history" onScroll={showHistoryThumb}>
+          <h2 className="sidebar-title">对话记录</h2>
+          {historyGroups.length ? historyGroups.map((group) => (
+            <div className="history-group" key={group.label}>
+              <h3 className="history-group-title">{group.label}</h3>
+              <ul className="history-list">
+                {group.sessions.map((item) => {
+                  const id = item.session_id
+                  const openingDisabled = busyScopes.has(`change:${id}`) || busyScopes.has('settings')
+                  return (
+                    <HistorySessionItem key={id} session={item} active={id === activeId && page === HOME_PATH}
+                      actionsOpen={id === actionSessionId} openingDisabled={openingDisabled}
+                      busy={openingDisabled || busyScopes.has(id) || busyScopes.has(`open:${id}`)}
+                      setOpenSessionId={setActionSessionId}
+                      onSelect={() => navigate(() => onSelect(id))} onRename={onRename}
+                      onPin={onPin} onArchive={onArchive} onDelete={onDelete} />
+                  )
+                })}
+              </ul>
+            </div>
+          )) : <p className="muted small">开始问询后，记录会出现在这里。</p>}
+        </div>
+        <span className="doctor-history-thumb" ref={historyThumb} aria-hidden="true" />
       </div>
 
       <div className="sidebar-footer" ref={footer} hidden={!expanded}>

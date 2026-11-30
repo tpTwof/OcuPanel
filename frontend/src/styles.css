@@ -117,12 +117,13 @@
 /* 会话侧栏和分类导航 */
 
 .workspace-rail {
+  --rail-padding: 12px;
   display: flex;
   flex-direction: column;
   gap: 12px;
   min-width: 0;
   min-height: 0;
-  padding: 12px;
+  padding: var(--rail-padding);
   overflow-y: auto;
   border-inline-end: 1px solid var(--color-rule);
   background: var(--color-paper-2);
@@ -286,17 +287,51 @@
   grid-column: 1 / -1;
   justify-content: center;
   background: var(--color-paper-3);
+  font-weight: 400;
 }
 
 .workspace-rail .nav-button[aria-current="page"] {
   background: var(--color-selection);
 }
 
-.doctor-history {
+.doctor-history-frame {
+  position: relative;
+  display: grid;
   flex: 1 1 0;
   min-height: 0;
+  margin-inline-end: calc(-1 * var(--rail-padding));
+}
+
+.doctor-history {
+  min-height: 0;
+  padding-inline-end: var(--rail-padding);
   overflow-y: auto;
   overscroll-behavior-y: contain;
+}
+
+.doctor-history-thumb {
+  display: none;
+}
+
+@media (forced-colors: none) {
+  .doctor-history {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+
+  .doctor-history-thumb[data-scrolling] {
+    /* 原滑块在轨道两端留白，可见长度是原生滑块的四分之一。 */
+    --thumb-height: max(1px, calc((100% - min(9dvh, 72px)) * var(--history-visible-fraction) / 12));
+    position: absolute;
+    inset-block-start: calc((100% - var(--thumb-height)) * var(--history-scroll-progress));
+    inset-inline-end: 0;
+    display: block;
+    width: 6px;
+    height: var(--thumb-height);
+    border-radius: var(--radius-pill);
+    background: #d5d5da;
+    pointer-events: none;
+  }
 }
 
 .sidebar-title {
@@ -780,36 +815,67 @@ summary:active {
   padding-block-start: clamp(40px, 30dvh, 296px);
 }
 
+.chat-scroll-frame {
+  --scroll-thumb: #d5d5da;
+  position: relative;
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+}
+
 .chat-scroll {
-  --chat-scroll-thumb: #949499;
   position: relative;
   min-width: 0;
   overflow: auto;
   overscroll-behavior: contain;
   scroll-padding-block: 12px;
   scrollbar-width: thin;
-  scrollbar-color: var(--chat-scroll-thumb) transparent;
+  scrollbar-color: var(--scroll-thumb) transparent;
 }
 
-@media (any-pointer: fine) and (forced-colors: none) {
+/* 可见滑块与会话列表一致：圆角、浅灰，贴在滚动区右缘，位置随滚动移动。 */
+.chat-scroll-thumb {
+  --thumb-height: max(18px, calc(100% * var(--chat-scroll-visible, 0) / 3));
+  position: absolute;
+  inset-block-start: calc((100% - var(--thumb-height)) * var(--chat-scroll-progress, 0));
+  inset-inline-end: 0;
+  display: none;
+  width: 6px;
+  height: var(--thumb-height);
+  border-radius: var(--radius-pill);
+  background: var(--scroll-thumb);
+  pointer-events: none;
+}
+
+@media (forced-colors: none) {
+  /* 原生滑块只保留拖动区域；系统强制配色时改用原生滑块。 */
+  .chat-scroll {
+    scrollbar-color: transparent transparent;
+  }
+
+  .chat-scroll-thumb[data-visible] {
+    display: block;
+  }
+
   @supports selector(::-webkit-scrollbar) {
-    .chat-scroll {
-      scrollbar-width: auto;
-      scrollbar-color: auto;
-    }
+    @media (any-pointer: fine) {
+      .chat-scroll {
+        scrollbar-width: auto;
+        scrollbar-color: auto;
+      }
 
-    .chat-scroll::-webkit-scrollbar {
-      width: 6px;
-      height: 6px;
-    }
+      .chat-scroll::-webkit-scrollbar {
+        width: 6px;
+        height: 6px;
+      }
 
-    .chat-scroll::-webkit-scrollbar-thumb {
-      border-radius: var(--radius-pill);
-      background: var(--chat-scroll-thumb);
-    }
+      .chat-scroll::-webkit-scrollbar-thumb {
+        background: transparent;
+      }
 
-    .chat-scroll::-webkit-scrollbar-button {
-      display: none;
+      .chat-scroll::-webkit-scrollbar-button {
+        display: none;
+      }
     }
   }
 }
@@ -859,7 +925,7 @@ summary:active {
 }
 
 .chat-bubble {
-  padding: 16px;
+  padding: 10px 16px;
   border-radius: var(--radius-panel);
   background: var(--color-paper-2);
   overflow-wrap: anywhere;
@@ -1039,6 +1105,7 @@ summary:active {
 
 .chat-shortcuts .chat-chip {
   padding: 0;
+  font-weight: 400;
 }
 
 .chat-shortcuts .chat-chip > span {
@@ -1102,6 +1169,10 @@ summary:active {
 
 .chat-message-input:focus {
   outline: none;
+}
+
+.chat-message-input::placeholder {
+  color: #858585;
 }
 
 @media (forced-colors: active) {
@@ -1606,7 +1677,7 @@ summary:active {
   }
 
   .chat-bubble {
-    padding: 12px;
+    padding: 8px 12px;
   }
 }
 

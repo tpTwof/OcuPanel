@@ -21,6 +21,8 @@ export default function ConversationView({
   const [started, setStarted] = useState(false)
   const sending = useRef(false)
   const scroll = useRef(null)
+  const scrollContent = useRef(null)
+  const scrollThumb = useRef(null)
   const summaryPanel = useRef(null)
   const messages = current?.messages || []
   const files = current?.attachments || []
@@ -38,6 +40,36 @@ export default function ConversationView({
   useLayoutEffect(() => {
     summaryPanel.current?.scrollIntoView({ block: 'nearest' })
   }, [summaryPreview?.messageId])
+
+  useLayoutEffect(() => {
+    const area = scroll.current
+    const content = scrollContent.current
+    const thumb = scrollThumb.current
+    if (!area || !content || !thumb) return undefined
+
+    // 原生滑块只保留拖动区域，可见的圆角指示条由这里驱动。
+    const sync = () => {
+      const { clientHeight, scrollHeight, scrollTop } = area
+      const range = scrollHeight - clientHeight
+      if (range <= 1) {
+        thumb.removeAttribute('data-visible')
+        return
+      }
+      thumb.style.setProperty('--chat-scroll-visible', String(clientHeight / scrollHeight))
+      thumb.style.setProperty('--chat-scroll-progress', String(scrollTop / range))
+      thumb.setAttribute('data-visible', '')
+    }
+
+    sync()
+    area.addEventListener('scroll', sync, { passive: true })
+    const observer = new ResizeObserver(sync)
+    observer.observe(area)
+    observer.observe(content)
+    return () => {
+      area.removeEventListener('scroll', sync)
+      observer.disconnect()
+    }
+  }, [hidden])
 
   const send = async (payload, label) => {
     if (busy || sending.current) return false
@@ -107,10 +139,12 @@ export default function ConversationView({
             <AttachmentPicker busy={busy} onUpload={onUpload} />
             <button type="submit" className="chat-send" aria-label="发送" title="发送"
               disabled={busy || Boolean(pending) || !text.trim()}>
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M12 19V5.5 M6 11.5l6-6 6 6" />
-              </svg>
+              <span aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 19V5.5 M6 11.5l6-6 6 6" />
+                </svg>
+              </span>
             </button>
           </div>
         </div>
@@ -129,53 +163,56 @@ export default function ConversationView({
           aria-haspopup="dialog" onClick={() => setManagementOpen(true)}>管理本次对话</button> : null}
       </header> : null}
 
-      <div className="chat-scroll" ref={scroll} tabIndex={0} role="region" aria-label="本次对话">
-        <div className="chat-scroll-content">
-          <ol className="message-list" role="log" aria-label="对话消息" aria-live="polite" aria-relevant="additions">
-            {restored ? <li className="message message-assistant"><div className="chat-bubble">
-              <p className="message-text">{formatSavedAdvice(restored)}</p>
-            </div></li> : null}
-            {showWelcome ? <PatientHome /> : null}
-            {messages.map((message) => {
-              const assistant = message.role === 'assistant'
-              const legacy = cards.get(message.card_id)
-              const advice = assistant && (message.meta?.advice || message.meta?.card_delivery === 'final'
-                || (!message.meta?.card_delivery && message.kind === 'action_card' && !message.meta?.questions?.length))
-              const shown = advice && legacy && !message.meta?.advice ? formatSavedAdvice(legacy) : message.text
-              return <li className={`message message-${message.role}`} key={message.id}>
-                <span className="visually-hidden">{assistant ? 'AI 眼科助手' : '患者'}</span>
-                <div className="chat-bubble">
-                  {shown ? <p className="message-text">{shown}</p> : null}
-                  {message.status === 'failed' ? <p className="error">本条消息处理失败。</p> : null}
-                  {advice ? <button type="button" className="link-button" disabled={busy}
-                    onClick={() => saveSummary(message.id)}>保存摘要</button> : null}
-                  {summaryPreview?.messageId === message.id ? <div className="chat-summary" ref={summaryPanel}>
-                    {summaryPreview.data ? <pre className="message-text" aria-live="off">
-                      {formatSummary(summaryPreview.data, { partial: true })}
-                    </pre> : <p role="status">正在生成摘要…</p>}
-                  </div> : null}
-                </div>
-              </li>
-            })}
-            {pending ? <>
-              <li className="message message-user"><div className="chat-bubble">
-                <p className="message-text">{pending.label}</p>
-              </div></li>
-              <li className="message message-assistant" aria-live="off"><div className="chat-bubble">
-                {pending.text ? <p className="message-text">{pending.text}</p>
-                  : <span className="chat-pending" role="status">
-                    <span className="spinner" aria-hidden="true" />
-                    {pending.phase === 'reviewing' ? '正在校验回复…' : '正在生成回复…'}
-                  </span>}
-              </div></li>
-            </> : null}
-          </ol>
-          {files.length ? <details className="chat-attachments" open>
-            <summary>已上传附件（{files.length}）</summary>
-            <ul>{files.map((file) => <li key={file.attachment_id}>{file.file_name}</li>)}</ul>
-          </details> : null}
-          {showWelcome ? <div className="chat-start-composer">{composer()}</div> : null}
+      <div className="chat-scroll-frame">
+        <div className="chat-scroll" ref={scroll} tabIndex={0} role="region" aria-label="本次对话">
+          <div className="chat-scroll-content" ref={scrollContent}>
+            <ol className="message-list" role="log" aria-label="对话消息" aria-live="polite" aria-relevant="additions">
+              {restored ? <li className="message message-assistant"><div className="chat-bubble">
+                <p className="message-text">{formatSavedAdvice(restored)}</p>
+              </div></li> : null}
+              {showWelcome ? <PatientHome /> : null}
+              {messages.map((message) => {
+                const assistant = message.role === 'assistant'
+                const legacy = cards.get(message.card_id)
+                const advice = assistant && (message.meta?.advice || message.meta?.card_delivery === 'final'
+                  || (!message.meta?.card_delivery && message.kind === 'action_card' && !message.meta?.questions?.length))
+                const shown = advice && legacy && !message.meta?.advice ? formatSavedAdvice(legacy) : message.text
+                return <li className={`message message-${message.role}`} key={message.id}>
+                  <span className="visually-hidden">{assistant ? 'AI 眼科助手' : '患者'}</span>
+                  <div className="chat-bubble">
+                    {shown ? <p className="message-text">{shown}</p> : null}
+                    {message.status === 'failed' ? <p className="error">本条消息处理失败。</p> : null}
+                    {advice ? <button type="button" className="link-button" disabled={busy}
+                      onClick={() => saveSummary(message.id)}>保存摘要</button> : null}
+                    {summaryPreview?.messageId === message.id ? <div className="chat-summary" ref={summaryPanel}>
+                      {summaryPreview.data ? <pre className="message-text" aria-live="off">
+                        {formatSummary(summaryPreview.data, { partial: true })}
+                      </pre> : <p role="status">正在生成摘要…</p>}
+                    </div> : null}
+                  </div>
+                </li>
+              })}
+              {pending ? <>
+                <li className="message message-user"><div className="chat-bubble">
+                  <p className="message-text">{pending.label}</p>
+                </div></li>
+                <li className="message message-assistant" aria-live="off"><div className="chat-bubble">
+                  {pending.text ? <p className="message-text">{pending.text}</p>
+                    : <span className="chat-pending" role="status">
+                      <span className="spinner" aria-hidden="true" />
+                      {pending.phase === 'reviewing' ? '正在校验回复…' : '正在生成回复…'}
+                    </span>}
+                </div></li>
+              </> : null}
+            </ol>
+            {files.length ? <details className="chat-attachments" open>
+              <summary>已上传附件（{files.length}）</summary>
+              <ul>{files.map((file) => <li key={file.attachment_id}>{file.file_name}</li>)}</ul>
+            </details> : null}
+            {showWelcome ? <div className="chat-start-composer">{composer()}</div> : null}
+          </div>
         </div>
+        <span className="chat-scroll-thumb" ref={scrollThumb} aria-hidden="true" />
       </div>
 
       <footer className="chat-footer">
