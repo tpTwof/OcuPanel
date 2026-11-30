@@ -214,9 +214,6 @@ export const deleteVisitSheet = (id, revision) =>
 // ---------------------------------------------------------------------------
 // 患者问询
 // ---------------------------------------------------------------------------
-/** 固定急症清单：来自已发布规则表，不经过模型，模型不可用时也能看。 */
-export const fetchSafetyGuide = () => callApi({ url: `${API_BASE_URL}/api/patient/safety` })
-
 const sessionUrl = (id, suffix = '') =>
   `${API_BASE_URL}/api/patient/sessions/${encodeURIComponent(id)}${suffix}`
 

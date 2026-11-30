@@ -674,7 +674,6 @@ summary:active {
   background: var(--color-paper-2);
 }
 
-.notice-strong,
 .error {
   background: var(--color-danger-paper);
   color: var(--color-danger);
@@ -940,23 +939,6 @@ summary:active {
   gap: 12px;
 }
 
-.safety-list {
-  display: grid;
-  gap: 12px;
-  margin-block: 12px;
-  padding: 0;
-  list-style: none;
-}
-
-.safety-title,
-.safety-action {
-  font-weight: 700;
-}
-
-.safety-action {
-  color: var(--color-danger);
-}
-
 .chat-shortcuts {
   display: flex;
   align-items: center;
@@ -1117,28 +1099,6 @@ summary:active {
 
 .chat-error {
   margin: 0;
-}
-
-/* 固定急症清单：内容来自服务端规则表，模型不可用时也能展开查看。 */
-.chat-safety {
-  margin-block-start: 6px;
-  padding-inline: 4px;
-  font-size: var(--text-small);
-}
-
-.chat-safety > summary {
-  color: var(--color-field);
-  cursor: pointer;
-}
-
-.chat-safety .safety {
-  max-height: min(50dvh, 420px);
-  margin-block-start: 8px;
-  padding: 12px 14px;
-  overflow: auto;
-  border: 1px solid var(--color-rule);
-  border-radius: var(--radius-control);
-  background: var(--color-paper);
 }
 
 .chat-save-feedback {

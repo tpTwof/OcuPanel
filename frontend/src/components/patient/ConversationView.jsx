@@ -1,27 +1,14 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
-import { fetchSafetyGuide, newMessageId } from '../../api.js'
+import { newMessageId } from '../../api.js'
 import { formatSummary, formatSavedAdvice } from '../../patient/summary.js'
 import { useScrollIndicator } from '../../useScrollIndicator.js'
 import AttachmentPicker from '../chat/AttachmentPicker.jsx'
 import PatientHome from './PatientHome.jsx'
-import SafetyGuide from './SafetyGuide.jsx'
 import SessionPanel, { ReminderDialog } from './SessionPanel.jsx'
 
 const ADVICE_TEXT = '给我建议'
 const EMERGENCY_TEXT = '我有急症'
-
-// 固定急症清单一次只取一份：切换会话会重挂组件，没必要重复请求。
-let safetyGuideRequest = null
-function loadSafetyGuide() {
-  if (!safetyGuideRequest) {
-    safetyGuideRequest = fetchSafetyGuide().catch(() => {
-      safetyGuideRequest = null
-      return null
-    })
-  }
-  return safetyGuideRequest
-}
 
 export default function ConversationView({
   current, onMessage, onUpload, error, busy, hidden, onReminder, onSummary, onDelete, onPersonal
@@ -33,11 +20,9 @@ export default function ConversationView({
   const [reminderOpen, setReminderOpen] = useState(false)
   const [savedSection, setSavedSection] = useState(null)
   const [started, setStarted] = useState(false)
-  const [safetyGuide, setSafetyGuide] = useState(null)
   const sending = useRef(false)
   // 对话区：可滚动时常驻显示圆角位置指示条，停在最新消息处时贴在底边。
   const { area: scroll, content: scrollContent, thumb: scrollThumb } = useScrollIndicator()
-  const safetyPanel = useRef(null)
   const summaryPanel = useRef(null)
   const messages = current?.messages || []
   const files = current?.attachments || []
@@ -49,17 +34,6 @@ export default function ConversationView({
   const savedCard = messages.length === 0 ? current?.card || null : null
   const restored = Boolean(savedCard)
   const showWelcome = !messages.length && !files.length && !restored && !started
-
-  useEffect(() => {
-    let active = true
-    loadSafetyGuide().then((data) => { if (active && data) setSafetyGuide(data) })
-    return () => { active = false }
-  }, [])
-
-  // 模型或网络出错时，把固定清单展开，患者不用再找入口。
-  useEffect(() => {
-    if (error && safetyPanel.current) safetyPanel.current.open = true
-  }, [error])
 
   useLayoutEffect(() => {
     if (!hidden && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight
@@ -225,12 +199,6 @@ export default function ConversationView({
           }}>查看</button>
         </div> : null}
         {showWelcome ? null : composer()}
-        {safetyGuide ? (
-          <details className="chat-safety" ref={safetyPanel}>
-            <summary>固定急症清单（不依赖模型回复）</summary>
-            <SafetyGuide guide={safetyGuide} compact />
-          </details>
-        ) : null}
         <p className="chat-disclosure">回复由 AI 生成，仅供健康信息与就医准备。</p>
       </footer>
       {!hidden && current?.session && managementOpen ? (
