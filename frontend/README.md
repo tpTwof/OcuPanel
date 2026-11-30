@@ -34,12 +34,12 @@ npm.cmd --prefix frontend run dev
 | 模块 | 职责 |
 | --- | --- |
 | [患者问询](src/components/patient/README.md) | 在线聊天、五段建议、附件、摘要和提醒 |
-| [登录与账号](src/components/account/) | 登录回跳、个人资料和密码设置 |
-| [眼健康记录](src/components/eyeRecords/) | 眼健康档案、儿童视力成长册与随访计划 |
-| [就诊准备单](src/components/visitPrep/) | 表单、授权、本机和账号存档、打印 |
-| [就医导航](src/components/careNav/) | 城市与院区查找、事实详情、外链确认、纠错 |
-| [门诊宣教](src/components/clinicGuide/) | 机构指南编辑与发布、公众指南阅读 |
-| [文件与附件](src/components/files/) | 会话文件上传、识别状态、文字核对 |
+| [登录与账号](src/components/account/README.md) | 登录回跳、个人资料和密码设置 |
+| [眼健康记录](src/components/eyeRecords/README.md) | 眼健康档案、儿童视力成长册与随访计划 |
+| [就诊准备单](src/components/visitPrep/README.md) | 表单、授权、本机和账号存档、打印 |
+| [就医导航](src/components/careNav/README.md) | 城市与院区查找、事实详情、外链确认、纠错 |
+| [门诊宣教](src/components/clinicGuide/README.md) | 机构指南编辑与发布、公众指南阅读 |
+| [文件与附件](src/components/files/README.md) | 会话文件上传、识别状态、文字核对 |
 
 ## 构建与检查
 

@@ -29,11 +29,10 @@ from modules.clinic_guide.router import router as clinic_guide_router
 from modules.conversation.router import router as conversation_router
 from modules.files import service as files_service
 from modules.files.router import router as files_router
-from modules.eye_records import repository as eye_records_repository
-from modules.eye_records.router import (
-    PATH as eye_archive_path, archive_router as eye_archive_router, plan_router,
-    router as eye_records_router,
-)
+from modules.eye_records.archive.router import PATH as eye_archive_path, router as eye_archive_router
+from modules.eye_records.follow_up import repository as eye_follow_up_repository
+from modules.eye_records.follow_up.router import router as eye_follow_up_router
+from modules.eye_records.growth_book.router import router as eye_growth_book_router
 from modules.chat import repository as chat_repository
 from modules.chat.router import router as chat_router
 from modules.user import sessions
@@ -59,7 +58,7 @@ async def setup_cache(app: FastAPI) -> AsyncIterator[None]:
     removed_sessions = sessions.purge_expired()
     removed_guests = chat_repository.purge_guest_sessions(config.PATIENT_GUEST_RETENTION_DAYS)
     visit_prep_repository.expire_creations(db.now())
-    eye_records_repository.expire_requests(db.now())
+    eye_follow_up_repository.expire_requests(db.now())
     logger.info(
         "SQLite ready at %s（清理过期登录态 %d 条，过期匿名记录 %d 条）",
         db.DB_PATH, removed_sessions, removed_guests,
@@ -112,9 +111,9 @@ app.include_router(account_router, prefix="/api")
 for router in (
     chat_router,
     conversation_router,
-    eye_records_router,
+    eye_growth_book_router,
     eye_archive_router,
-    plan_router,
+    eye_follow_up_router,
     visit_prep_router,
     care_nav_router,
     clinic_guide_router,

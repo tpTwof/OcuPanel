@@ -740,6 +740,10 @@
   padding: 12px;
 }
 
+.clinic-guide > .tool-header > .tool-actions {
+  margin-block-start: 16px;
+}
+
 .back-link {
   justify-self: start;
   color: var(--color-ink-2);

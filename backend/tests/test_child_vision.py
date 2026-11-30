@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 
 import main
 from core import config
-from modules.eye_records import plan_rules
+from modules.eye_records.follow_up import plan_rules
 
 CHILD_ROOT = "/api/eye-records/children"
 ROOT = "/api/child-vision"

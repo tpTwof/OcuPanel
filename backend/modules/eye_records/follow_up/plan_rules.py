@@ -1,6 +1,6 @@
 """已发布的儿童视力规划规则。
 
-与 `modules/chat/utils/safety_rules.py` 同一形态：规则是产品与临床审核的对象，
+与 `modules/chat/chat_rules/safety_rules.py` 同一形态：规则是产品与临床审核的对象，
 不是提示词的一部分。模型既不新增规则，也不改规则给出的时间、去向与观察项。
 
 两条硬约定：

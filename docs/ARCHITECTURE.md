@@ -20,8 +20,9 @@
 | `backend/modules/chat/utils/` | 已实现 | 提醒来源核验、就医摘要快照和个人记录 |
 | `backend/modules/chat/repository.py`、`chat_rules/repository.py`、`utils/repository.py` | 已实现 | 会话与消息、规则评估、个人记录分别由所属模块存储 |
 | `backend/modules/conversation/router.py`、`service.py` | 已实现 | 历史会话管理：列表、搜索、标签、置顶、归档、改名、删除、导出与消息分页。归属校验复用 `chat.service`，路径仍是 `/api/patient/*` |
-| `backend/modules/eye_records/` | 首轮试点功能 | 管理本人和儿童检查摘录、附加修订、同眼同项目对照与打印选取，按账号和成员隔离 |
-| `backend/modules/eye_records/`（随访计划部分） | 已实现（后端） | 由医嘱原文与已发布规则生成随访节点；日期无来源即留空，未逐项确认不能激活 |
+| `backend/modules/eye_records/growth_book/` | 首轮试点功能 | 管理孩子与检查摘录，提供总览、复诊摘要与打印选取 |
+| `backend/modules/eye_records/archive/` | 首轮试点功能 | 管理本人和儿童检查时间线、附加修订、同眼同项目对照与打印选取，按账号和成员隔离 |
+| `backend/modules/eye_records/follow_up/` | 已实现（后端） | 由医嘱原文与已发布规则生成随访节点；日期无来源即留空，未逐项确认不能激活 |
 | `backend/modules/visit_prep/` | 首轮试点功能 | 按账号管理就诊准备单、授权、版本和创建重试 |
 | `backend/tests/` | 已实现 | 覆盖连续追问、登录、模型错误、五段建议、附件工具和幂等 |
 

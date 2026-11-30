@@ -103,4 +103,4 @@
 
 ## 旧数据
 
-`llm_configs`、`reports`、`report_jobs`、`agent_traces`、`screening_*` 等表随旧功能下线，本版本不再读写，也不在新建库里创建。存量数据的盘点与清理见 [部署指南](DEPLOY.md#存量数据) 与 [`tools/legacy_cleanup.py`](../tools/legacy_cleanup.py)。
+`llm_configs`、`reports`、`report_jobs`、`agent_traces`、`screening_*` 等表随旧功能下线，本版本不再读写，也不在新建库里创建。存量数据的盘点与清理见 [开发工具说明](../tools/README.md) 与 [`tools/legacy_cleanup.py`](../tools/legacy_cleanup.py)。

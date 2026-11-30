@@ -49,6 +49,7 @@ logs/
 *.tmp
 *.bak
 tmp/
+tmp*
 
 # ---- 本地工具工作区 ----
 .workbuddy/

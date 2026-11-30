@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 
 import { calendarStart, createCalendarEvent, formatCalendarCopy, prefillCalendarDate } from '../../patient/calendar.js'
+import ToolDialog from '../ToolDialog.jsx'
 
 function downloadCalendarFile(file) {
   const url = URL.createObjectURL(file)
@@ -91,15 +92,15 @@ export default function ReminderCalendar({ reminderId, dueText }) {
 
   return (
     <div className="reminder-calendar">
-      <button type="button" className="button" aria-expanded={open} aria-controls={formId}
+      <button type="button" className="button" aria-haspopup="dialog"
         disabled={busy} onClick={() => {
-          setOpen(!open)
           clearFeedback()
+          setOpen(true)
         }}>
-        {open ? '收起日历设置' : '加入手机日历'}
+        加入手机日历
       </button>
-      <div id={formId} hidden={!open}>
-        {open ? <form className="reminder-calendar-form" aria-label="核对日历安排" onSubmit={submit}>
+      {open ? <ToolDialog title="核对日历安排" busy={busy} onClose={() => setOpen(false)} compact>
+        <form className="tool-form reminder-calendar-form" aria-busy={busy} onSubmit={submit}>
           <fieldset disabled={busy}>
             <label className="field">
               <span className="field-label">日程标题</span>
@@ -131,6 +132,7 @@ export default function ReminderCalendar({ reminderId, dueText }) {
             <div className="button-row">
               <button type="submit" className="button primary">打开日历文件</button>
               <button type="submit" className="button" value="copy">复制安排</button>
+              <button type="button" className="button" onClick={() => setOpen(false)}>取消</button>
             </div>
           </fieldset>
           <p className="reminder-calendar-help">保存后，可在手机日历里修改时间、设置通知或删除日程。</p>
@@ -143,8 +145,8 @@ export default function ReminderCalendar({ reminderId, dueText }) {
             <textarea className="input" value={manualCopy} onFocus={(event) => event.currentTarget.select()}
               rows={2} readOnly />
           </label> : null}
-        </form> : null}
-      </div>
+        </form>
+      </ToolDialog> : null}
     </div>
   )
 }

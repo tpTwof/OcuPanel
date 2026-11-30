@@ -682,8 +682,7 @@ summary:active {
   font-weight: 700;
 }
 
-.secondary,
-.chat-session-tools {
+.secondary {
   margin-block-start: 24px;
 }
 
@@ -692,12 +691,6 @@ summary:active {
 .personal-preview > summary {
   color: var(--color-field);
   font-weight: 600;
-}
-
-.secondary-body {
-  display: grid;
-  gap: 12px;
-  padding-block: 8px;
 }
 
 .table-scroll {
@@ -876,6 +869,11 @@ summary:active {
   background: var(--color-selection);
 }
 
+.message-user .message-text::selection {
+  background: var(--color-field);
+  color: var(--color-field-ink);
+}
+
 .message-text {
   margin: 0;
   white-space: pre-wrap;
@@ -922,7 +920,6 @@ summary:active {
   font-size: var(--text-small);
 }
 
-.chat-tools-head,
 .chat-save-feedback,
 .session-head,
 .personal-heading,
@@ -1483,10 +1480,6 @@ summary:active {
 }
 
 .reminder-calendar {
-  margin-block-start: 12px;
-}
-
-.reminder-calendar-form {
   margin-block-start: 12px;
 }
 

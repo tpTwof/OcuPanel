@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 import main
 from core import config, db
 import database
-from modules.eye_records.service import ARCHIVE_CONSENT_VERSION as CONSENT_VERSION
+from modules.eye_records.archive.service import ARCHIVE_CONSENT_VERSION as CONSENT_VERSION
 
 ROOT = "/api/eye-records/archive"
 SELF = f"{ROOT}/members/self"
