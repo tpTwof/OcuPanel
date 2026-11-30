@@ -9,14 +9,10 @@ import {
 } from '../../api.js'
 import { DOCTOR_PATH, campusDetailPath } from '../../routes.js'
 import ToolDialog from '../ToolDialog.jsx'
+import { failureText } from '../toolFailure.js'
 import { stateLabel } from './factText.js'
 
 const EMERGENCY_FALLBACK = '急症入口始终可直接打开，不受本页状态影响。'
-
-function messageOf(failure) {
-  if (failure?.status === 404) return '当前无法打开。'
-  return failure?.message || '当前无法打开，请稍后重试。'
-}
 
 export default function CareNavPage({ onNavigate }) {
   const [cities, setCities] = useState(null)
@@ -35,7 +31,7 @@ export default function CareNavPage({ onNavigate }) {
         setCities(data)
         setCity((previous) => previous || data.cities?.[0]?.city || '')
       },
-      (failure) => { if (active) setCities({ error: messageOf(failure) }) },
+      (failure) => { if (active) setCities({ error: failureText(failure) }) },
     )
     return () => { active = false }
   }, [])
@@ -51,7 +47,7 @@ export default function CareNavPage({ onNavigate }) {
         : { ...data, criteria })
       setSearchOpen(false)
     } catch (failure) {
-      setError(messageOf(failure))
+      setError(failureText(failure))
     } finally {
       setBusy('')
     }

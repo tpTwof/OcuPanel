@@ -10,6 +10,7 @@ import {
 } from '../../api.js'
 import { DOCTOR_PATH, EDIT_PATH } from '../../routes.js'
 import ToolDialog from '../ToolDialog.jsx'
+import { failureText } from '../toolFailure.js'
 import {
   draftReady, formatMoment, guideStatusLabel, itemReady, parseScope, resultLabel,
   scopeText, versionStateLabel,
@@ -17,12 +18,8 @@ import {
 
 const EMPTY_DRAFT = { store_name: '', campus_scope: '', contact_label: '', contact_phone: '' }
 const EMPTY_PUBLISH = { campus_scope: '', confirmed_date: '', valid_until: '', contact_phone: '' }
-const EMPTY_ITEM = { key: '', question: '', answer: '', source_label: '' }
-
-function messageOf(failure) {
-  if (failure?.status === 404) return '当前无法打开。'
-  return failure?.message || '当前无法打开，请稍后重试。'
-}
+const newItemId = () => `item-${Math.random().toString(36).slice(2, 10)}`
+const emptyItem = () => ({ id: newItemId(), key: '', question: '', answer: '', source_label: '' })
 
 function isAuth(failure) {
   return failure?.name === 'AuthError' || failure?.status === 401
@@ -40,6 +37,7 @@ export default function ClinicGuidePage({ onLogin, onNavigate }) {
   const [storeId, setStoreId] = useState('')
   const [draftForm, setDraftForm] = useState(EMPTY_DRAFT)
   const [draftItems, setDraftItems] = useState([])
+  const [itemsEdited, setItemsEdited] = useState(false)
   const [guide, setGuide] = useState(null)
   const [revision, setRevision] = useState(0)
   const [publishForm, setPublishForm] = useState(EMPTY_PUBLISH)
@@ -67,7 +65,7 @@ export default function ClinicGuidePage({ onLogin, onNavigate }) {
   }
 
   function fail(failure) {
-    setError(messageOf(failure))
+    setError(failureText(failure))
     if (isAuth(failure)) setHint('机构端需要重新登录才能保存。你填写的草稿还留在本页。')
   }
 
@@ -81,7 +79,8 @@ export default function ClinicGuidePage({ onLogin, onNavigate }) {
       fail(failure)
       return null
     } finally {
-      setBusy('')
+      // 只释放自己占用的键：并发请求不能被先结束的那个提前解除禁用。
+      setBusy((current) => current === key ? '' : current)
     }
   }
 
@@ -111,6 +110,7 @@ export default function ClinicGuidePage({ onLogin, onNavigate }) {
     setGuide(data)
     setRevision(data.revision)
     setDraftItems([])
+    setItemsEdited(false)
     setPublishForm({
       campus_scope: scopeText(data.campus_scope),
       confirmed_date: '',
@@ -120,12 +120,17 @@ export default function ClinicGuidePage({ onLogin, onNavigate }) {
     setHint('草稿已创建。发布后患者扫码才会看到内容。')
   }
 
-  function patchItem(index, field, value) {
-    setDraftItems((previous) => previous.map((item, i) =>
-      i === index ? { ...item, [field]: value } : item))
+  function patchItem(id, field, value) {
+    setItemsEdited(true)
+    setDraftItems((previous) => previous.map((item) =>
+      item.id === id ? { ...item, [field]: value } : item))
   }
 
-  /** 保存草稿：只提交草稿字段；响应 items 是已发布版，不覆盖本地草稿。 */
+  /**
+   * 保存草稿：只提交草稿字段。
+   * `items` 必须缺省而不是空数组——后端的语义是「非 None 即整体替换」，
+   * 没有编辑过条目却发 `[]` 会把服务端已存的草稿条目清空。
+   */
   async function saveDraft() {
     if (!guide || !token) return
     const payload = {
@@ -135,16 +140,19 @@ export default function ClinicGuidePage({ onLogin, onNavigate }) {
         ? parseScope(draftForm.campus_scope) : undefined,
       contact_label: draftForm.contact_label.trim() || undefined,
       contact_phone: draftForm.contact_phone.trim() || undefined,
-      items: draftItems.map((item) => ({
-        key: item.key.trim(), question: item.question.trim(),
-        answer: item.answer.trim(), source_label: item.source_label.trim(),
-      })),
+      ...(itemsEdited ? {
+        items: draftItems.map((item) => ({
+          key: item.key.trim(), question: item.question.trim(),
+          answer: item.answer.trim(), source_label: item.source_label.trim(),
+        })),
+      } : {}),
     }
     const data = await run('draft', () => patchClinicGuide(guide.guide_id, payload))
     if (!data) return
     setEditor(null)
     setGuide(data)
     setRevision(data.revision)
+    setItemsEdited(false)
     setPublishForm((previous) => ({ ...previous, contact_phone: data.contact_phone }))
     setHint(`草稿已保存到修订号 ${data.revision}；患者看到的仍是当前发布版。`)
   }
@@ -152,6 +160,19 @@ export default function ClinicGuidePage({ onLogin, onNavigate }) {
   async function publish(event) {
     event.preventDefault()
     if (!guide || !token) return
+    // 后端对院区范围与两个日期都是硬校验，先在这里说清楚，别把 422 原文丢给机构。
+    if (!parseScope(publishForm.campus_scope).length) {
+      setError('请填写至少一个适用院区。')
+      return
+    }
+    if (!publishForm.confirmed_date || !publishForm.valid_until) {
+      setError('请填写核准人确认日期与有效期截止日期。')
+      return
+    }
+    if (publishForm.valid_until <= publishForm.confirmed_date) {
+      setError('有效期截止日期必须晚于确认日期。')
+      return
+    }
     const data = await run('publish', () => publishClinicGuide(guide.guide_id, {
       expected_revision: revision,
       campus_scope: parseScope(publishForm.campus_scope),
@@ -316,34 +337,40 @@ export default function ClinicGuidePage({ onLogin, onNavigate }) {
 
               {editor === 'draft' && token ? (
                 <ToolDialog title="编辑草稿" busy={busy} onClose={closeEditor}
-                  help="保存草稿后，患者仍看到当前发布版。发布前请填完每条内容。">
+                  help="保存草稿后，患者仍看到当前发布版。发布前请填完每条内容。本次没有改动条目时，保存不会覆盖服务端已存的草稿条目。">
                   <fieldset className="tool-form-fields" disabled={Boolean(busy)}>
                     {draftItems.map((item, index) => (
-                      <fieldset className="ext-item" key={index}>
+                      <fieldset className="ext-item" key={item.id}>
                         <legend>条目 {index + 1}</legend>
                         <label>条目标识
                           <input value={item.key} maxLength={40}
-                            onChange={(event) => patchItem(index, 'key', event.target.value)} />
+                            onChange={(event) => patchItem(item.id, 'key', event.target.value)} />
                         </label>
                         <label>常见问题短句
                           <input value={item.question} maxLength={80}
-                            onChange={(event) => patchItem(index, 'question', event.target.value)} />
+                            onChange={(event) => patchItem(item.id, 'question', event.target.value)} />
                         </label>
                         <label>依据核准后的短答
                           <textarea value={item.answer} maxLength={300} rows={2}
-                            onChange={(event) => patchItem(index, 'answer', event.target.value)} />
+                            onChange={(event) => patchItem(item.id, 'answer', event.target.value)} />
                         </label>
                         <label>机构依据说明
                           <input value={item.source_label} maxLength={120}
-                            onChange={(event) => patchItem(index, 'source_label', event.target.value)} />
+                            onChange={(event) => patchItem(item.id, 'source_label', event.target.value)} />
                         </label>
                         {!itemReady(item) ? <p className="tool-note">本条尚未填写完整。</p> : null}
                         <button type="button" className="button tool-secondary"
-                          onClick={() => setDraftItems((previous) => previous.filter((_, i) => i !== index))}>移除本条</button>
+                          onClick={() => {
+                            setItemsEdited(true)
+                            setDraftItems((previous) => previous.filter((entry) => entry.id !== item.id))
+                          }}>移除本条</button>
                       </fieldset>
                     ))}
                     <button type="button" className="button tool-secondary" disabled={draftItems.length >= 5}
-                      onClick={() => setDraftItems((previous) => [...previous, { ...EMPTY_ITEM }])}>添加条目（最多 5 条）</button>
+                      onClick={() => {
+                        setItemsEdited(true)
+                        setDraftItems((previous) => [...previous, emptyItem()])
+                      }}>添加条目（最多 5 条）</button>
                     <button type="button" className="button"
                       onClick={saveDraft}>{busy === 'draft' ? '正在保存草稿…' : '保存草稿'}</button>
                   </fieldset>

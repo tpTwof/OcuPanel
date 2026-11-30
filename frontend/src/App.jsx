@@ -26,14 +26,13 @@ import {
   setToken,
   uploadChatFiles
 } from './api.js'
+import { chatFilesError } from './uploads.js'
 
 // App 只做三件事：管视图、管当前记录、把结果合并进状态。
 // 分级与行动内容全部来自后端，前端不参与判断，也不缓存患者原文。
 
+// 文案只在 api.js 里翻译一次；这里只兜底拿不到 message 的意外错误。
 function describeError(error) {
-  if (error instanceof TypeError) {
-    return '无法连接服务。请确认后端已启动，然后重试。'
-  }
   return error?.message || String(error)
 }
 
@@ -272,10 +271,8 @@ function DoctorWorkspace({ page, authenticatedUser, onLogin, onNavigate, onLeave
     const epoch = selectionEpoch.current
     const token = getToken()
     const result = await withBusy(async () => {
-      if (files.length > 10 || files.some((file) => file.size > 10 * 1024 ** 2)
-          || files.reduce((total, file) => total + file.size, 0) > 25 * 1024 ** 2) {
-        throw new Error('每次最多 10 个文件，单个最多 10 MiB，合计最多 25 MiB')
-      }
+      const problem = chatFilesError(files)
+      if (problem) throw new Error(problem)
       let session = current?.session
       if (!session) {
         const created = intakeRetry.current

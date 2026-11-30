@@ -1,9 +1,11 @@
 import { useRef } from 'react'
 
+import { CHAT_ACCEPT } from '../../uploads.js'
+
 export default function AttachmentPicker({ busy, onUpload }) {
   const picker = useRef(null)
   return <>
-    <input type="file" ref={picker} hidden multiple accept=".pdf,.docx,.txt,.md,.csv,.jpg,.jpeg,.png"
+    <input type="file" ref={picker} hidden multiple accept={CHAT_ACCEPT}
       onChange={(event) => {
         const files = Array.from(event.target.files)
         event.target.value = ''

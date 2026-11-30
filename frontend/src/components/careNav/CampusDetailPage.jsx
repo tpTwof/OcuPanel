@@ -6,17 +6,13 @@ import { useEffect, useState } from 'react'
 import { fetchCareNavCampus, submitCareNavCorrection } from '../../api.js'
 import { CARE_NAV_PATH, DOCTOR_PATH } from '../../routes.js'
 import ToolDialog from '../ToolDialog.jsx'
+import { failureText } from '../toolFailure.js'
 import { canOpenLink, factNotice, factValue, linkPrompt, stateLabel, verificationDetail } from './factText.js'
 
 const LINK_KIND = { booking: '官方预约', notice: '官方公告', contact: '官方联系' }
 const PHONE_KIND = { campus: '院区电话', general: '医院总机' }
 const DEFAULT_DISCLAIMER = '预约状态以官方渠道为准。'
 const EMERGENCY_FALLBACK = '急症入口始终可直接打开，不受本页状态影响。'
-
-function messageOf(failure) {
-  if (failure?.status === 404) return '当前无法打开。'
-  return failure?.message || '当前无法打开，请稍后重试。'
-}
 
 export default function CampusDetailPage({ campusId, onNavigate }) {
   const [detail, setDetail] = useState(null)
@@ -38,7 +34,7 @@ export default function CampusDetailPage({ campusId, onNavigate }) {
         setDetail(data)
         setCorrection({ fieldKey: data.fields?.[0]?.key || '', suggestedText: '', sourceUrl: '' })
       },
-      (failure) => { if (active) setError(messageOf(failure)) },
+      (failure) => { if (active) setError(failureText(failure)) },
     ).finally(() => { if (active) setBusy('') })
     return () => { active = false }
   }, [campusId])
@@ -60,7 +56,7 @@ export default function CampusDetailPage({ campusId, onNavigate }) {
       setCorrection((previous) => ({ ...previous, suggestedText: '', sourceUrl: '' }))
       setCorrectionOpen(false)
     } catch (failure) {
-      setError(messageOf(failure))
+      setError(failureText(failure))
     } finally {
       setBusy('')
     }

@@ -2,7 +2,7 @@
 // 不做诊断、不自动填检查值、不改分级；未确认的行不会被静默使用。
 // 后端 OCR 当前是占位实现（空行 + needs_confirmation），页面如实显示「尚未识别」。
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import {
   confirmAttachment, createSession, deleteAttachment, fetchAttachment,
@@ -10,17 +10,12 @@ import {
 } from '../../api.js'
 import { HOME_PATH } from '../../routes.js'
 import ToolDialog from '../ToolDialog.jsx'
+import { failureText } from '../toolFailure.js'
 import {
-  confirmProgress, confirmationText, fileError, hasRecognition, issueText, splitLines, statusLabel,
+  confirmLines, confirmProgress, confirmationText, fileError, hasRecognition, issueText, statusLabel,
 } from './fileText.js'
 
 const LINE = (page, line) => `${page}:${line}`
-
-function messageOf(failure) {
-  if (failure?.status === 404) return '当前无法打开。'
-  if (failure?.status === 401) return '登录已过期，请重新登录。'
-  return failure?.message || '当前无法打开，请稍后重试。'
-}
 
 export default function FilesPage({ onNavigate }) {
   const [sessionId, setSessionId] = useState('')
@@ -35,6 +30,10 @@ export default function FilesPage({ onNavigate }) {
   const [error, setError] = useState('')
   const [hint, setHint] = useState('')
   const sequence = useRef(0)
+  const alive = useRef(true)
+
+  // 轮询可能长达七八秒：离开页面后不要再发请求，也不要往已卸载的组件写状态。
+  useEffect(() => () => { alive.current = false }, [])
 
   function openEditor(next) {
     setError('')
@@ -44,14 +43,21 @@ export default function FilesPage({ onNavigate }) {
 
   async function poll(attachmentId) {
     const mine = ++sequence.current
+    const settled = (data) => !alive.current || mine !== sequence.current || data.status !== 'processing'
     for (let attempt = 0; attempt < 12; attempt += 1) {
       const data = await fetchAttachment(attachmentId)
-      if (mine !== sequence.current) return data
+      if (settled(data)) {
+        if (alive.current && mine === sequence.current) setResult(data)
+        return data
+      }
       setResult(data)
-      if (data.status !== 'processing') return data
       await new Promise((resolve) => setTimeout(resolve, 600))
     }
-    return fetchAttachment(attachmentId)
+    const last = await fetchAttachment(attachmentId)
+    if (!alive.current || mine !== sequence.current) return last
+    setResult(last)
+    setHint('识别仍在后台处理：可以稍后点「重新识别」，或刷新页面查看结果。')
+    return last
   }
 
   async function upload(event) {
@@ -81,7 +87,7 @@ export default function FilesPage({ onNavigate }) {
       setHint('文件已接收，正在抽取文字…')
       await poll(uploaded.attachment_id)
     } catch (failure) {
-      setError(messageOf(failure))
+      setError(failureText(failure))
     } finally {
       setBusy('')
     }
@@ -96,7 +102,7 @@ export default function FilesPage({ onNavigate }) {
       setSessionId(id)
       setHint('已新建问询会话，可在同一会话里继续上传。')
     } catch (failure) {
-      setError(messageOf(failure))
+      setError(failureText(failure))
     } finally {
       setBusy('')
     }
@@ -114,7 +120,7 @@ export default function FilesPage({ onNavigate }) {
       setHint(`已按原文件重新识别（第 ${data.attempt} 次），原文保留。`)
       await poll(attachment.attachment_id)
     } catch (failure) {
-      setError(messageOf(failure))
+      setError(failureText(failure))
     } finally {
       setBusy('')
     }
@@ -145,7 +151,7 @@ export default function FilesPage({ onNavigate }) {
       setEditor(null)
       setHint('逐项确认已完成。以下文字由你自行决定如何使用。')
     } catch (failure) {
-      setError(messageOf(failure))
+      setError(failureText(failure))
     } finally {
       setBusy('')
     }
@@ -168,7 +174,7 @@ export default function FilesPage({ onNavigate }) {
       setEditor(null)
       setHint('附件及其原文、识别结果、确认记录已删除，不可恢复。')
     } catch (failure) {
-      setError(messageOf(failure))
+      setError(failureText(failure))
     } finally {
       setBusy('')
     }
@@ -299,30 +305,36 @@ export default function FilesPage({ onNavigate }) {
 
               <section className="ext-block" aria-labelledby="files-confirm-title">
                 <h3 id="files-confirm-title">逐项确认</h3>
-                <p className="tool-note">未确认的文字不会进入问询。</p>
+                <p className="tool-note">
+                  未确认的文字不会进入问询。原文里的空行没有可核对的文字，不需要确认。
+                </p>
                 <p className="tool-note" role="status">
                   已确认 {progressState.done} / {progressState.total} 行
                   {progressState.pending ? ` · 未确认：${unconfirmedText(result.pages, confirmed)}` : ' · 全部已确认'}
                 </p>
                 <fieldset className="tool-form-fields" disabled={Boolean(busy)}>
-                  {(result.pages || []).map((page) => (
-                    <fieldset className="ext-item" key={page.page}>
-                      <legend>第 {page.page} 页</legend>
-                      {splitLines(page.original_text).map((entry) => {
-                        const key = LINE(page.page, entry.line)
-                        return (
-                          <label className="ext-confirm-line" key={key}>
-                            <span>第 {entry.line} 行原文：{entry.text || '（空行）'}</span>
-                            <input value={confirmed[key] || ''} maxLength={500}
-                              placeholder="请逐行核对后填写文字（可留空表示不确认本行）"
-                              onChange={(event) => setConfirmed((previous) => ({
-                                ...previous, [key]: event.target.value,
-                              }))} />
-                          </label>
-                        )
-                      })}
-                    </fieldset>
-                  ))}
+                  {(result.pages || []).map((page) => {
+                    const lines = splitLines(page.original_text)
+                      .filter((entry) => entry.text.trim())
+                    return (
+                      <fieldset className="ext-item" key={page.page}>
+                        <legend>第 {page.page} 页</legend>
+                        {lines.length ? lines.map((entry) => {
+                          const key = LINE(page.page, entry.line)
+                          return (
+                            <label className="ext-confirm-line" key={key}>
+                              <span>第 {entry.line} 行原文：{entry.text}</span>
+                              <input value={confirmed[key] || ''} maxLength={500}
+                                placeholder="逐行核对后填写你确认的文字"
+                                onChange={(event) => setConfirmed((previous) => ({
+                                  ...previous, [key]: event.target.value,
+                                }))} />
+                            </label>
+                          )
+                        }) : <p className="tool-note">本页没有可核对的原文。</p>}
+                      </fieldset>
+                    )
+                  })}
                   <button type="button" className="button" disabled={!progressState.total}
                     onClick={saveConfirmation}>
                     {busy === 'confirm' ? '正在保存确认…' : '逐项确认并生成可带走文字'}
@@ -365,12 +377,8 @@ export default function FilesPage({ onNavigate }) {
 }
 
 function unconfirmedText(pages, confirmed) {
-  const rows = []
-  ;(pages || []).forEach((page) => {
-    splitLines(page?.original_text).forEach((entry) => {
-      const key = LINE(page.page, entry.line)
-      if (!(confirmed[key] || '').trim()) rows.push(`第 ${page.page} 页第 ${entry.line} 行`)
-    })
-  })
-  return rows.join('、') || '无'
+  return confirmLines(pages)
+    .filter((entry) => !(confirmed[LINE(entry.page, entry.line)] || '').trim())
+    .map((entry) => `第 ${entry.page} 页第 ${entry.line} 行`)
+    .join('、') || '无'
 }
