@@ -56,31 +56,40 @@ function headers(extra = {}, token) {
   return next
 }
 
+/** 把后端错误体里的 detail 翻成一句中文；解析不了就用原文。 */
+function detailFromText(raw) {
+  try {
+    const body = JSON.parse(raw)
+    if (body?.detail) {
+      return Array.isArray(body.detail)
+        ? body.detail.map((item) => item.msg).filter(Boolean).join('。')
+        : String(body.detail)
+    }
+  } catch {
+    /* 非 JSON 响应，保持原文 */
+  }
+  return raw
+}
+
+async function readErrorDetail(res) {
+  return detailFromText(await res.text().catch(() => ''))
+}
+
 async function callApi({ url, init = {}, read = (res) => res.json(), authenticated = true }) {
   let res
   const token = getToken()
   try {
     res = await fetch(url, { ...init, headers: authenticated ? headers(init.headers, token) : init.headers })
-  } catch (err) {
+  } catch (error) {
+    if (error?.name === 'AbortError' || error?.name === 'TimeoutError') {
+      throw new Error('服务响应超时，请稍后重试。')
+    }
     // 断网与服务端 5xx 要分开描述：前者可以重试，后者要看后端日志
-    throw new Error(
-      '无法连接服务。请检查网络；如果服务刚重启，稍等几秒再试。'
-    )
+    throw new Error('无法连接服务。请检查网络；如果服务刚重启，稍等几秒再试。')
   }
 
   if (!res.ok) {
-    const text = await res.text().catch(() => '')
-    let message = text
-    try {
-      const body = JSON.parse(text)
-      if (body?.detail) {
-        message = Array.isArray(body.detail)
-          ? body.detail.map((item) => item.msg).filter(Boolean).join('。')
-          : String(body.detail)
-      }
-    } catch {
-      /* 非 JSON，保持原文 */
-    }
+    const message = await readErrorDetail(res)
     if (res.status === 401) {
       if (authenticated && getToken() === token) setToken('')
       throw new AuthError(message || '登录已过期，请重新登录')
@@ -111,7 +120,12 @@ async function readStream(response, onProgress) {
       buffer = lines.pop()
       for (const line of lines) {
         if (!line) continue
-        const event = JSON.parse(line)
+        let event
+        try {
+          event = JSON.parse(line)
+        } catch {
+          throw new Error('回复格式异常，请重试。')
+        }
         if (event.type === 'done') return event.data
         if (event.type === 'error') {
           const error = new Error(event.detail)
@@ -200,7 +214,8 @@ export const deleteVisitSheet = (id, revision) =>
 // ---------------------------------------------------------------------------
 // 患者问询
 // ---------------------------------------------------------------------------
-export const fetchRules = () => callApi({ url: `${API_BASE_URL}/api/patient/rules` })
+/** 固定急症清单：来自已发布规则表，不经过模型，模型不可用时也能看。 */
+export const fetchSafetyGuide = () => callApi({ url: `${API_BASE_URL}/api/patient/safety` })
 
 const sessionUrl = (id, suffix = '') =>
   `${API_BASE_URL}/api/patient/sessions/${encodeURIComponent(id)}${suffix}`
@@ -229,28 +244,6 @@ export const sendMessage = (id, payload, onProgress) => callApi({
   },
   read: (response) => readStream(response, onProgress),
 })
-
-export const fetchMessages = (id) => callApi({ url: sessionUrl(id, '/messages') })
-
-export const sendAnswers = (id, { text = '', answers = {} }) =>
-  callApi({
-    url: sessionUrl(id, '/answers'),
-    init: {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, answers }),
-    },
-  })
-
-export const reassessSession = (id, { text = '', answers = {} }) =>
-  callApi({
-    url: sessionUrl(id, '/reassess'),
-    init: {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, answers }),
-    },
-  })
 
 export const saveReminder = (id, payload) =>
   callApi({
@@ -429,27 +422,10 @@ export function archiveTransport(memberId) {
 // ---------------------------------------------------------------------------
 // 拓展业务（追加段）：就医导航 / 门诊宣教与复查服务 / 文件与附件
 //
-// 这一段只新增，不改动上面的任何函数。三个业务各有自己的凭据口径：
-//   - 就医导航、扫码端：完全公开，**不携带**任何凭据；
-//   - 机构端：沿用 callApi 的 Bearer（缺凭据由 callApi 抛 AuthError，页面提示登录）；
-//   - 文件附件：Bearer 与 X-Patient-Key **只能二选一**，同时出现后端返回 422，
-//     因此不能复用 headers()，这里单独实现。
+// 三个业务各有自己的凭据口径：
+//   - 就医导航、扫码端：完全公开，**不携带**任何凭据（走 businessRequest）；
+//   - 机构端、文件附件：沿用 callApi 的 Bearer，缺凭据由 callApi 抛 AuthError。
 // ---------------------------------------------------------------------------
-
-async function readErrorDetail(res) {
-  const raw = await res.text().catch(() => '')
-  try {
-    const body = JSON.parse(raw)
-    if (body?.detail) {
-      return Array.isArray(body.detail)
-        ? body.detail.map((item) => item.msg).filter(Boolean).join('。')
-        : String(body.detail)
-    }
-  } catch {
-    /* 非 JSON 响应，保持原文 */
-  }
-  return raw
-}
 
 const businessRequest = (path, init = {}) => callApi({
   url: path.startsWith('/api/') ? `${API_BASE_URL}${path}` : path,
@@ -500,17 +476,13 @@ export const fetchPublicClinicGuide = (guideCode) =>
 export const fetchStoreStats = (storeId) =>
   callApi({ url: clinicGuideUrl(`/stores/${encodeURIComponent(storeId)}/stats`) })
 
-function filesHeaders() {
-  return headers({}, getToken())
-}
-
 async function filesCall(path, init = {}) {
   const token = getToken()
   let res
   try {
     res = await fetch(`${API_BASE_URL}/api/files${path}`, {
       ...init, cache: 'no-store',
-      headers: { ...filesHeaders(), ...(init.headers || {}) },
+      headers: { ...headers({}, token), ...(init.headers || {}) },
     })
   } catch {
     throw new Error('无法连接服务。请检查网络后重试。')
@@ -552,7 +524,7 @@ export function uploadAttachment(sessionId, file, onProgress) {
     const xhr = new XMLHttpRequest()
     xhr.open('POST', `${API_BASE_URL}/api/files/attachments`)
     // 不设 Content-Type：浏览器会为 multipart 自动补 boundary。
-    Object.entries(filesHeaders()).forEach(([key, value]) => xhr.setRequestHeader(key, value))
+    Object.entries(headers({}, token)).forEach(([key, value]) => xhr.setRequestHeader(key, value))
     xhr.upload?.addEventListener('progress', (event) => {
       if (event.lengthComputable && onProgress) {
         onProgress(Math.round((event.loaded / event.total) * 100))
@@ -568,15 +540,9 @@ export function uploadAttachment(sessionId, file, onProgress) {
         return
       }
       if (xhr.status === 401 && getToken() === token) setToken('')
-      let detail = ''
-      try {
-        const body = JSON.parse(xhr.responseText)
-        detail = Array.isArray(body?.detail)
-          ? body.detail.map((item) => item.msg).filter(Boolean).join('。')
-          : String(body?.detail || '')
-      } catch {
-        /* 非 JSON，保持空文案 */
-      }
+      // 只解析 JSON 错误体：代理返回的 HTML 报错页不该原样显示给患者。
+      const raw = xhr.responseText || ''
+      const detail = raw.trim().startsWith('{') ? detailFromText(raw) : ''
       const error = new Error(detail || `请求失败（${xhr.status}）`)
       error.status = xhr.status
       reject(error)

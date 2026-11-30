@@ -22,7 +22,7 @@ import re
 from dataclasses import asdict, dataclass
 from datetime import date
 
-PLAN_RULE_VERSION = "2026-11-29"
+PLAN_RULE_VERSION = "2026-12-01"
 EMERGENCY_RULE_VERSION = "2026-11-29"
 
 DEFAULT_DATE_NOTE = "按接诊机构安排"
@@ -122,6 +122,12 @@ EMERGENCY_SIGNALS: tuple[str, ...] = (
     "眼睛突然向内或向外偏斜，看东西重影",
 )
 
+# 观察清单逐项回答后的结论。去向与措辞属于规则，前端只负责按答案选一条渲染。
+WATCH_VERDICTS: dict[str, str] = {
+    "cleared": "每一项都选了「没有」：可以按计划观察，到上面写的窗口再去复查。",
+    "reported": "尽快到眼科门诊。",
+}
+
 _ISO_DATE = re.compile(r"(20\d{2})-(\d{1,2})-(\d{1,2})")
 _CN_DATE = re.compile(r"(20\d{2})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]")
 _CN_NUMERAL = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
@@ -207,6 +213,8 @@ def rules_payload() -> dict:
         "emergency_rule_version": EMERGENCY_RULE_VERSION,
         "templates": [tpl.as_json() for tpl in TEMPLATES],
         "emergency_signals": list(EMERGENCY_SIGNALS),
+        "watch_items": watch_items(),
+        "watch_verdicts": dict(WATCH_VERDICTS),
     }
 
 

@@ -27,6 +27,11 @@ export default function HistorySessionMenu({ session, title, busy, open, setOpen
   const close = useCallback(() => {
     setOpenSessionId((current) => current === sessionId ? null : current)
   }, [sessionId, setOpenSessionId])
+  // 关闭时把焦点还给触发按钮：菜单项此刻持有焦点，卸载后焦点会掉到 body。
+  const dismiss = useCallback(() => {
+    trigger.current?.focus({ preventScroll: true })
+    close()
+  }, [close])
 
   useLayoutEffect(() => {
     if (!open) return
@@ -39,20 +44,15 @@ export default function HistorySessionMenu({ session, title, busy, open, setOpen
     positionMenu(menu, anchor)
     menu.querySelector('button:enabled')?.focus({ preventScroll: true })
     menu.addEventListener('toggle', syncClosed)
-    history?.addEventListener('scroll', close)
-    window.addEventListener('resize', close)
+    history?.addEventListener('scroll', dismiss)
+    window.addEventListener('resize', dismiss)
     return () => {
       menu.removeEventListener('toggle', syncClosed)
-      history?.removeEventListener('scroll', close)
-      window.removeEventListener('resize', close)
+      history?.removeEventListener('scroll', dismiss)
+      window.removeEventListener('resize', dismiss)
       if (menu.matches(':popover-open')) menu.hidePopover()
     }
-  }, [open, close])
-
-  const dismiss = () => {
-    trigger.current?.focus({ preventScroll: true })
-    close()
-  }
+  }, [open, close, dismiss])
 
   const items = [
     ['rename', '重命名'],

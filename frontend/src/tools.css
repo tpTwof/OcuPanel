@@ -365,10 +365,6 @@
   gap: 16px;
 }
 
-.tool-page:has(.tool-preview) > .tool-no-print {
-  display: none;
-}
-
 .tool-preview [tabindex="-1"]:focus,
 .visit-prep h1[tabindex="-1"]:focus {
   outline: none;
@@ -656,10 +652,6 @@
 
   .tool-overview-row .tool-actions {
     flex-wrap: wrap;
-  }
-
-  .tool-trend-svg {
-    max-height: 60vh;
   }
 }
 

@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react'
 
 import { exportAll, getToken } from '../api.js'
+import { downloadBlob } from '../patient/download.js'
+import { formatDate } from '../patient/formatTime.js'
 import AccountSettings from './account/AccountSettings.jsx'
 import WorkspaceSection from './WorkspaceSection.jsx'
 
@@ -9,14 +11,6 @@ const SECTIONS = {
   data: '问询数据',
   archived: '已归档对话',
   privacy: '隐私与服务说明',
-}
-
-function formatDay(value) {
-  if (!value) return ''
-  const date = new Date(value)
-  return Number.isNaN(date.getTime())
-    ? value
-    : date.toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric', year: 'numeric' })
 }
 
 export default function SettingsView({
@@ -53,12 +47,7 @@ export default function SettingsView({
       const text = await exportAll()
       if (getToken() !== token) return
       const blob = new Blob([text], { type: 'application/json' })
-      const url = URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = url
-      link.download = `ocupanel-export-${new Date().toISOString().slice(0, 10)}.json`
-      link.click()
-      URL.revokeObjectURL(url)
+      downloadBlob(`ocupanel-export-${new Date().toISOString().slice(0, 10)}.json`, blob)
     } catch (err) {
       setExportError(err?.message || String(err))
     } finally {
@@ -125,7 +114,7 @@ export default function SettingsView({
                       <li key={item.session_id} className="settings-archive-row">
                         <div>
                           <p>{item.title || '未命名问询'}</p>
-                          <p className="small">归档于 {formatDay(item.archived_at)} · 原更新时间 {formatDay(item.updated_at)}</p>
+                          <p className="small">归档于 {formatDate(item.archived_at)} · 原更新时间 {formatDate(item.updated_at)}</p>
                         </div>
                         <div className="button-row">
                           <button type="button" className="button" disabled={itemBusy}

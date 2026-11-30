@@ -37,11 +37,12 @@ function seedEdits(plan) {
  * @param {Function} props.onPrint 打开打印预览
  * @param {Function} props.onReplan 打开重新规划
  * @param {{href: string, onClick: Function}|null} props.emergency 急症指引入口
+ * @param {{cleared?: string, reported?: string}} [props.watchVerdicts] 观察项结论，来自规则表
  * @param {Function} props.onNavigate 站内跳转
  */
 export default function PlanDetail({
   plan, records, closed, busy, onBack, onPatch, onCompleteMilestone, onSkipMilestone,
-  onDelete, onPrint, onReplan, emergency, onNavigate, feedback,
+  onDelete, onPrint, onReplan, emergency, watchVerdicts, onNavigate, feedback,
 }) {
   const [edits, setEdits] = useState(() => seedEdits(plan))
   const [openForm, setOpenForm] = useState(null)
@@ -206,7 +207,7 @@ export default function PlanDetail({
       <ol className="cv-milestones">
         {plan.milestones.map((milestone) => (
           <MilestoneCard key={milestone.id} milestone={milestone} plan={plan} recordsById={recordsById}
-            emergency={emergency}
+            emergency={emergency} watchVerdicts={watchVerdicts}
             footer={canRecord && milestone.status === 'pending' ? (
               <div className="cv-milestone-actions">
                 <div className="tool-actions">

@@ -1,18 +1,8 @@
 import { useId, useState } from 'react'
 
 import { calendarStart, createCalendarEvent, formatCalendarCopy, prefillCalendarDate } from '../../patient/calendar.js'
+import { downloadBlob } from '../../patient/download.js'
 import ToolDialog from '../ToolDialog.jsx'
-
-function downloadCalendarFile(file) {
-  const url = URL.createObjectURL(file)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = file.name
-  document.body.append(link)
-  link.click()
-  link.remove()
-  window.setTimeout(() => URL.revokeObjectURL(url), 30_000)
-}
 
 export default function ReminderCalendar({ reminderId, dueText }) {
   const formId = useId()
@@ -86,7 +76,7 @@ export default function ReminderCalendar({ reminderId, dueText }) {
         setBusy(false)
       }
     }
-    downloadCalendarFile(file)
+    downloadBlob(file.name, file)
     setStatus('请打开下载的日历文件，在日历中确认保存并设置通知。如果无法打开，可以复制安排后手动新建。')
   }
 

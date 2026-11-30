@@ -1,13 +1,27 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-import { newMessageId } from '../../api.js'
+import { fetchSafetyGuide, newMessageId } from '../../api.js'
 import { formatSummary, formatSavedAdvice } from '../../patient/summary.js'
+import { useScrollIndicator } from '../../useScrollIndicator.js'
 import AttachmentPicker from '../chat/AttachmentPicker.jsx'
 import PatientHome from './PatientHome.jsx'
+import SafetyGuide from './SafetyGuide.jsx'
 import SessionPanel, { ReminderDialog } from './SessionPanel.jsx'
 
 const ADVICE_TEXT = '给我建议'
 const EMERGENCY_TEXT = '我有急症'
+
+// 固定急症清单一次只取一份：切换会话会重挂组件，没必要重复请求。
+let safetyGuideRequest = null
+function loadSafetyGuide() {
+  if (!safetyGuideRequest) {
+    safetyGuideRequest = fetchSafetyGuide().catch(() => {
+      safetyGuideRequest = null
+      return null
+    })
+  }
+  return safetyGuideRequest
+}
 
 export default function ConversationView({
   current, onMessage, onUpload, error, busy, hidden, onReminder, onSummary, onDelete, onPersonal
@@ -19,10 +33,11 @@ export default function ConversationView({
   const [reminderOpen, setReminderOpen] = useState(false)
   const [savedSection, setSavedSection] = useState(null)
   const [started, setStarted] = useState(false)
+  const [safetyGuide, setSafetyGuide] = useState(null)
   const sending = useRef(false)
-  const scroll = useRef(null)
-  const scrollContent = useRef(null)
-  const scrollThumb = useRef(null)
+  // 对话区：可滚动时常驻显示圆角位置指示条，停在最新消息处时贴在底边。
+  const { area: scroll, content: scrollContent, thumb: scrollThumb } = useScrollIndicator()
+  const safetyPanel = useRef(null)
   const summaryPanel = useRef(null)
   const messages = current?.messages || []
   const files = current?.attachments || []
@@ -30,8 +45,21 @@ export default function ConversationView({
   const question = latestReply?.meta?.chat_question
   const cards = new Map((current?.cards || []).map((item) => [item.card_id, item]))
   if (current?.card) cards.set(current.card.card_id, current.card)
-  const restored = messages.length === 0 && current?.card
+  const cardId = current?.card?.card_id
+  const savedCard = messages.length === 0 ? current?.card || null : null
+  const restored = Boolean(savedCard)
   const showWelcome = !messages.length && !files.length && !restored && !started
+
+  useEffect(() => {
+    let active = true
+    loadSafetyGuide().then((data) => { if (active && data) setSafetyGuide(data) })
+    return () => { active = false }
+  }, [])
+
+  // 模型或网络出错时，把固定清单展开，患者不用再找入口。
+  useEffect(() => {
+    if (error && safetyPanel.current) safetyPanel.current.open = true
+  }, [error])
 
   useLayoutEffect(() => {
     if (!hidden && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight
@@ -40,36 +68,6 @@ export default function ConversationView({
   useLayoutEffect(() => {
     summaryPanel.current?.scrollIntoView({ block: 'nearest' })
   }, [summaryPreview?.messageId])
-
-  useLayoutEffect(() => {
-    const area = scroll.current
-    const content = scrollContent.current
-    const thumb = scrollThumb.current
-    if (!area || !content || !thumb) return undefined
-
-    // 原生滑块只保留拖动区域，可见的圆角指示条由这里驱动。
-    const sync = () => {
-      const { clientHeight, scrollHeight, scrollTop } = area
-      const range = scrollHeight - clientHeight
-      if (range <= 1) {
-        thumb.removeAttribute('data-visible')
-        return
-      }
-      thumb.style.setProperty('--chat-scroll-visible', String(clientHeight / scrollHeight))
-      thumb.style.setProperty('--chat-scroll-progress', String(scrollTop / range))
-      thumb.setAttribute('data-visible', '')
-    }
-
-    sync()
-    area.addEventListener('scroll', sync, { passive: true })
-    const observer = new ResizeObserver(sync)
-    observer.observe(area)
-    observer.observe(content)
-    return () => {
-      area.removeEventListener('scroll', sync)
-      observer.disconnect()
-    }
-  }, [hidden])
 
   const send = async (payload, label) => {
     if (busy || sending.current) return false
@@ -167,15 +165,18 @@ export default function ConversationView({
         <div className="chat-scroll" ref={scroll} tabIndex={0} role="region" aria-label="本次对话">
           <div className="chat-scroll-content" ref={scrollContent}>
             <ol className="message-list" role="log" aria-label="对话消息" aria-live="polite" aria-relevant="additions">
-              {restored ? <li className="message message-assistant"><div className="chat-bubble">
-                <p className="message-text">{formatSavedAdvice(restored)}</p>
+              {savedCard ? <li className="message message-assistant"><div className="chat-bubble">
+                <p className="message-text">{formatSavedAdvice(savedCard)}</p>
               </div></li> : null}
               {showWelcome ? <PatientHome /> : null}
               {messages.map((message) => {
                 const assistant = message.role === 'assistant'
                 const legacy = cards.get(message.card_id)
-                const advice = assistant && (message.meta?.advice || message.meta?.card_delivery === 'final'
-                  || (!message.meta?.card_delivery && message.kind === 'action_card' && !message.meta?.questions?.length))
+                // 与后端 is_advice_message 同口径：只认当前卡片下、已定级的建议。
+                const advice = assistant && Boolean(cardId) && message.card_id === cardId
+                  && (message.meta?.advice || message.meta?.card_delivery === 'final'
+                    || (message.meta?.card_delivery === undefined && message.kind === 'action_card'
+                      && (current.card.level !== 'undetermined' || !message.meta?.questions?.length)))
                 const shown = advice && legacy && !message.meta?.advice ? formatSavedAdvice(legacy) : message.text
                 return <li className={`message message-${message.role}`} key={message.id}>
                   <span className="visually-hidden">{assistant ? 'AI 眼科助手' : '患者'}</span>
@@ -224,6 +225,12 @@ export default function ConversationView({
           }}>查看</button>
         </div> : null}
         {showWelcome ? null : composer()}
+        {safetyGuide ? (
+          <details className="chat-safety" ref={safetyPanel}>
+            <summary>固定急症清单（不依赖模型回复）</summary>
+            <SafetyGuide guide={safetyGuide} compact />
+          </details>
+        ) : null}
         <p className="chat-disclosure">回复由 AI 生成，仅供健康信息与就医准备。</p>
       </footer>
       {!hidden && current?.session && managementOpen ? (

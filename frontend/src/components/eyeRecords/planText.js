@@ -43,14 +43,14 @@ export const VISIT_TYPES = {
 }
 
 /** 依据的三类来源，对应 `basis_kind`。 */
-export const BASIS_KINDS = {
+const BASIS_KINDS = {
   advice: '医嘱原文',
   rule: '平台规则',
   parent: '家长自定',
 }
 
 /** 展示数值时的来源标注：原件摘录 / 家长自填 / 平台规则。 */
-export const VALUE_SOURCES = {
+const VALUE_SOURCES = {
   advice: '原件摘录',
   rule: '平台规则',
   parent: '家长自填',

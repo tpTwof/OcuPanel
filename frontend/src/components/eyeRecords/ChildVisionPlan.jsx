@@ -25,7 +25,6 @@ import {
 import './childVision.css'
 
 const AUTH_HINT = '需要重新登录才能保存。请先登录——这一页填写的内容还在。'
-const EMERGENCY_FALLBACK = '出现突然视力下降、眼痛或眼外伤，立即就医，不要等复查日期。'
 
 /**
  * @param {{onLogin: Function, onNavigate: Function}} props
@@ -255,6 +254,7 @@ export default function ChildVisionPlan({ onLogin, onNavigate }) {
   const patchPlan = (payload) => run(async () => {
     const updated = await patchChildVisionPlan(detail.id, payload)
     setDetail(updated)
+    setDetailEpoch((value) => value + 1)
     setListEpoch((value) => value + 1)
     if (updated.warning === 'outside_rule_window') {
       setHint('这个日期晚于平台规则窗口。按医嘱执行；临近规则窗口时，可以和接诊机构确认是否提前。')
@@ -274,6 +274,7 @@ export default function ChildVisionPlan({ onLogin, onNavigate }) {
   const completeMilestone = (milestoneId, payload) => run(async () => {
     const updated = await completeChildVisionMilestone(detail.id, milestoneId, payload)
     setDetail(updated)
+    setDetailEpoch((value) => value + 1)
     setListEpoch((value) => value + 1)
     setHint(updated.suggest_replan
       ? '这次检查单里提到了复查或随访。是否据此重新规划，由你决定。'
@@ -283,6 +284,7 @@ export default function ChildVisionPlan({ onLogin, onNavigate }) {
   const skipMilestone = (milestoneId, payload) => run(async () => {
     const updated = await skipChildVisionMilestone(detail.id, milestoneId, payload)
     setDetail(updated)
+    setDetailEpoch((value) => value + 1)
     setListEpoch((value) => value + 1)
     setHint('已记录这次没有去的原因。计划不会降级，这个节点仍是未完成。')
   })
@@ -366,7 +368,7 @@ export default function ChildVisionPlan({ onLogin, onNavigate }) {
               <ul className="cv-emergency-signals">
                 {rules.data.emergency_signals.map((text) => <li key={text}>{text}</li>)}
               </ul>
-            ) : <p>{EMERGENCY_FALLBACK}</p>}
+            ) : <p className="tool-note">急症清单没有读到，请刷新这一页重试；入口仍可直接打开。</p>}
             <div className="tool-actions">
               <a className="button cv-emergency-link" href={DOCTOR_PATH} onClick={onNavigate}>
                 打开儿童急症指引
@@ -460,7 +462,8 @@ export default function ChildVisionPlan({ onLogin, onNavigate }) {
               onPatch={patchPlan} onCompleteMilestone={completeMilestone} onSkipMilestone={skipMilestone}
               onDelete={removePlan} onPrint={showPrint}
               onReplan={() => { setError(''); setConflict(false); setHint(''); setView({ kind: 'replan' }) }}
-              emergency={emergency} onNavigate={onNavigate} feedback={view.kind === 'detail' ? feedback : null} />
+              emergency={emergency} watchVerdicts={rules.data?.watch_verdicts}
+              onNavigate={onNavigate} feedback={view.kind === 'detail' ? feedback : null} />
           ) : null}
 
           {(view.kind === 'list' || view.kind === 'create') && token && childId ? (

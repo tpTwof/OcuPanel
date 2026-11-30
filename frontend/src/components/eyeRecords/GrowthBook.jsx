@@ -384,36 +384,44 @@ function AccountTimeline({ child, canWrite, locked, onLock, startAdding, onBack 
   const [result, retry, setResult] = useLoad(load)
 
   // 版本冲突后原地重取：保留组件与提示，只换记录数据（不整页重载、不丢提示）。
+  // 重取失败时保留已加载的记录，只额外记下错误——否则草稿、勾选和冲突提示会一起消失。
   const refresh = async () => {
     try {
       const data = await fetchEyeChild(child.id)
       setResult({ data: data.records })
     } catch (err) {
-      setResult({ error: err.message })
+      setResult((previous) => ({ ...previous, error: err.message }))
     }
   }
 
   if (!result.data) return <LoadStatus result={result} waiting="正在读取检查记录…" retry={retry} />
   return (
-    <ChildTimeline child={child} records={result.data} canWrite={canWrite} locked={locked} onLock={onLock}
-      startAdding={startAdding} onBack={onBack} onReload={refresh}
-      onCreate={async (exam) => {
-        const saved = await createEyeExam(child.id, exam)
-        setResult(({ data }) => ({ data: sortExams([...data.filter(({ id }) => id !== saved.id), saved]) }))
-        return saved
-      }}
-      onUpdate={async (examId, patch) => {
-        const saved = await updateEyeExam(child.id, examId, patch)
-        setResult(({ data }) => ({
-          data: sortExams(data.map((record) => record.id === saved.id ? saved : record)),
-        }))
-        return saved
-      }}
-      onDelete={async (id) => {
-        await deleteEyeExam(child.id, id)
-        setResult(({ data }) => ({ data: data.filter((record) => record.id !== id) }))
-      }}
-      onSummary={async (payload) => createEyeSummary(child.id, payload)} />
+    <>
+      {result.error ? (
+        <p className="tool-error" role="alert">
+          重新读取失败：{result.error}。下面仍是上次读到的记录，可以再试一次。
+        </p>
+      ) : null}
+      <ChildTimeline child={child} records={result.data} canWrite={canWrite} locked={locked} onLock={onLock}
+        startAdding={startAdding} onBack={onBack} onReload={refresh}
+        onCreate={async (exam) => {
+          const saved = await createEyeExam(child.id, exam)
+          setResult(({ data }) => ({ data: sortExams([...data.filter(({ id }) => id !== saved.id), saved]) }))
+          return saved
+        }}
+        onUpdate={async (examId, patch) => {
+          const saved = await updateEyeExam(child.id, examId, patch)
+          setResult(({ data }) => ({
+            data: sortExams(data.map((record) => record.id === saved.id ? saved : record)),
+          }))
+          return saved
+        }}
+        onDelete={async (id) => {
+          await deleteEyeExam(child.id, id)
+          setResult(({ data }) => ({ data: data.filter((record) => record.id !== id) }))
+        }}
+        onSummary={async (payload) => createEyeSummary(child.id, payload)} />
+    </>
   )
 }
 

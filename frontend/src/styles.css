@@ -319,17 +319,17 @@
     scrollbar-color: transparent transparent;
   }
 
-  .doctor-history-thumb[data-scrolling] {
+  .doctor-history-thumb[data-visible] {
     /* 原滑块在轨道两端留白，可见长度是原生滑块的四分之一。 */
-    --thumb-height: max(1px, calc((100% - min(9dvh, 72px)) * var(--history-visible-fraction) / 12));
+    --thumb-height: max(1px, calc((100% - min(9dvh, 72px)) * var(--scroll-visible) / 12));
     position: absolute;
-    inset-block-start: calc((100% - var(--thumb-height)) * var(--history-scroll-progress));
+    inset-block-start: calc((100% - var(--thumb-height)) * var(--scroll-progress));
     inset-inline-end: 0;
     display: block;
     width: 6px;
     height: var(--thumb-height);
     border-radius: var(--radius-pill);
-    background: #d5d5da;
+    background: var(--color-scroll-thumb);
     pointer-events: none;
   }
 }
@@ -359,7 +359,6 @@
 }
 
 .history-list,
-.flag-list,
 .material-list,
 .reminder-list,
 .personal-list {
@@ -575,9 +574,7 @@
   width: 100%;
 }
 
-.button-row,
-.choice-row,
-.card-actions {
+.button-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -651,8 +648,7 @@ summary:active {
     background: var(--color-selection);
   }
 
-  .button:hover:not(:disabled),
-  .flag:hover:not(:disabled) {
+  .button:hover:not(:disabled) {
     background: var(--color-paper-3);
   }
 
@@ -663,13 +659,11 @@ summary:active {
 
 .muted,
 .small,
-.disclosure,
-.card-disclosure {
+.disclosure {
   color: var(--color-muted);
 }
 
-.small,
-.card-disclosure {
+.small {
   font-size: var(--text-small);
 }
 
@@ -713,16 +707,11 @@ summary:active {
   overflow-wrap: anywhere;
 }
 
-.reminder-due {
-  font-weight: 700;
-}
-
 .secondary {
   margin-block-start: 24px;
 }
 
 .secondary > summary,
-.card-evidence > summary,
 .personal-preview > summary {
   color: var(--color-field);
   font-weight: 600;
@@ -731,36 +720,6 @@ summary:active {
 .table-scroll {
   margin-block: 12px;
   overflow-x: auto;
-}
-
-.material-analysis table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--text-small);
-  font-variant-numeric: tabular-nums;
-}
-
-.material-analysis :is(th, td) {
-  min-width: 5em;
-  padding: 8px;
-  border-block-end: 1px solid var(--color-rule);
-  text-align: start;
-  vertical-align: top;
-}
-
-.material-analysis th {
-  white-space: nowrap;
-}
-
-.material-analysis td:first-child {
-  min-width: 12em;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.material-analysis caption {
-  padding-block: 8px;
-  text-align: start;
 }
 
 /* New patient conversation */
@@ -816,7 +775,6 @@ summary:active {
 }
 
 .chat-scroll-frame {
-  --scroll-thumb: #d5d5da;
   position: relative;
   display: grid;
   min-width: 0;
@@ -830,20 +788,20 @@ summary:active {
   overscroll-behavior: contain;
   scroll-padding-block: 12px;
   scrollbar-width: thin;
-  scrollbar-color: var(--scroll-thumb) transparent;
+  scrollbar-color: var(--color-scroll-thumb) transparent;
 }
 
 /* 可见滑块与会话列表一致：圆角、浅灰，贴在滚动区右缘，位置随滚动移动。 */
 .chat-scroll-thumb {
-  --thumb-height: max(18px, calc(100% * var(--chat-scroll-visible, 0) / 3));
+  --thumb-height: max(18px, calc(100% * var(--scroll-visible, 0) / 3));
   position: absolute;
-  inset-block-start: calc((100% - var(--thumb-height)) * var(--chat-scroll-progress, 0));
+  inset-block-start: calc((100% - var(--thumb-height)) * var(--scroll-progress, 0));
   inset-inline-end: 0;
   display: none;
   width: 6px;
   height: var(--thumb-height);
   border-radius: var(--radius-pill);
-  background: var(--scroll-thumb);
+  background: var(--color-scroll-thumb);
   pointer-events: none;
 }
 
@@ -919,11 +877,6 @@ summary:active {
   align-self: end;
 }
 
-.message-emergency-options {
-  width: 100%;
-  max-width: 740px;
-}
-
 .chat-bubble {
   padding: 10px 16px;
   border-radius: var(--radius-panel);
@@ -958,15 +911,7 @@ summary:active {
   overflow-wrap: anywhere;
 }
 
-/* Active conversation and action cards */
-
-.chat-question .choice-row {
-  margin-block-start: 12px;
-}
-
-.chat-question .chat-chip {
-  background: var(--color-paper-2);
-}
+/* Active conversation */
 
 .chat-pending {
   display: inline-flex;
@@ -976,7 +921,6 @@ summary:active {
   font-size: var(--text-small);
 }
 
-.chat-bubble > .message-text + .chat-advice,
 .chat-summary {
   margin-block-start: 20px;
 }
@@ -987,7 +931,6 @@ summary:active {
 }
 
 .chat-save-feedback,
-.session-head,
 .personal-heading,
 .personal-record-head {
   display: flex;
@@ -995,41 +938,6 @@ summary:active {
   align-items: start;
   justify-content: space-between;
   gap: 12px;
-}
-
-.chat-emergency-options > h3 {
-  margin-block-end: 12px;
-  font-size: var(--text-heading);
-}
-
-.flag-list {
-  display: grid;
-  gap: 4px;
-  margin-block: 12px;
-}
-
-.flag {
-  display: block;
-  width: 100%;
-  padding: 12px;
-  background: var(--color-paper);
-  text-align: start;
-}
-
-.flag-title,
-.flag-action {
-  display: block;
-}
-
-.flag-title {
-  color: var(--color-danger);
-  font-weight: 700;
-}
-
-.flag-action {
-  margin-block-start: 4px;
-  color: var(--color-ink-2);
-  font-size: var(--text-small);
 }
 
 .safety-list {
@@ -1047,53 +955,6 @@ summary:active {
 
 .safety-action {
   color: var(--color-danger);
-}
-
-.chat-advice {
-  --advice-accent: var(--color-ink);
-  display: grid;
-  gap: 16px;
-}
-
-.chat-advice.level-emergency { --advice-accent: var(--color-danger); }
-.chat-advice.level-urgent { --advice-accent: var(--color-danger); }
-
-.chat-advice h2 {
-  font-size: var(--text-heading);
-}
-
-.chat-advice h3 {
-  margin-block-end: 4px;
-  font-size: var(--text-body);
-}
-
-.chat-advice :is(p, ul) {
-  margin-block: 0;
-}
-
-.advice-level {
-  display: grid;
-  gap: 4px;
-}
-
-.advice-level strong {
-  color: var(--advice-accent);
-  font-size: 1.5rem;
-  line-height: 1.3;
-}
-
-.card-timeframe {
-  font-weight: 700;
-}
-
-.card-evidence-body,
-.basis-list,
-.card-sources {
-  font-size: var(--text-small);
-}
-
-.basis-list {
-  color: var(--color-muted);
 }
 
 .chat-shortcuts {
@@ -1117,10 +978,6 @@ summary:active {
   background: var(--color-paper-2);
 }
 
-.chat-question .chat-chip:hover:not(:disabled) {
-  background: var(--color-paper-3);
-}
-
 @media (hover: hover) {
   .chat-shortcuts .chat-chip:hover:not(:disabled) {
     background: transparent;
@@ -1134,10 +991,6 @@ summary:active {
 .chat-composer {
   display: grid;
   gap: 8px;
-}
-
-.chat-material-input {
-  margin: 0;
 }
 
 .chat-input-box {
@@ -1266,6 +1119,28 @@ summary:active {
   margin: 0;
 }
 
+/* 固定急症清单：内容来自服务端规则表，模型不可用时也能展开查看。 */
+.chat-safety {
+  margin-block-start: 6px;
+  padding-inline: 4px;
+  font-size: var(--text-small);
+}
+
+.chat-safety > summary {
+  color: var(--color-field);
+  cursor: pointer;
+}
+
+.chat-safety .safety {
+  max-height: min(50dvh, 420px);
+  margin-block-start: 8px;
+  padding: 12px 14px;
+  overflow: auto;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-control);
+  background: var(--color-paper);
+}
+
 .chat-save-feedback {
   align-items: center;
   padding-inline: 12px;
@@ -1284,7 +1159,6 @@ summary:active {
   font-size: var(--text-page);
 }
 
-.session-head,
 .personal-heading {
   margin-block-end: 16px;
 }
@@ -1475,14 +1349,9 @@ summary:active {
   margin-block-start: 12px;
 }
 
-.personal-heading p,
-.personal-scope {
+.personal-heading p {
   margin: 4px 0 12px;
   color: var(--color-muted);
-}
-
-.personal-scope {
-  font-size: var(--text-small);
 }
 
 .personal-tabs {
@@ -1686,8 +1555,6 @@ summary:active {
   .sidebar-backdrop,
   .chat-footer,
   .chat-start-composer,
-  .card-actions,
-  .chat-question,
   .secondary {
     display: none;
   }

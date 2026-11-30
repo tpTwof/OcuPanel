@@ -1,28 +1,19 @@
 import { useEffect, useState } from 'react'
 
 import { fetchPersonalRecords } from '../api.js'
+import { downloadBlob } from '../patient/download.js'
+import { formatDateTime } from '../patient/formatTime.js'
 import { formatSummary } from '../patient/summary.js'
 import ReminderCalendar from './patient/ReminderCalendar.jsx'
 
 const SECTION = {
   reminders: { title: '提醒', empty: '还没有提醒。可以在聊天里记录已有的复查安排。' },
-  summaries: { title: '摘要', empty: '还没有摘要。可以在聊天建议下点「生成并保存摘要」。' },
-}
-
-function displayTime(value) {
-  if (!value) return ''
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false })
+  summaries: { title: '摘要', empty: '还没有摘要。可以在聊天建议下点「保存摘要」。' },
 }
 
 function downloadSummary(item) {
   const blob = new Blob([formatSummary(item.payload)], { type: 'text/plain;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = `ocupanel-summary-${item.created_at?.slice(0, 10) || 'saved'}.txt`
-  link.click()
-  window.setTimeout(() => URL.revokeObjectURL(url), 0)
+  downloadBlob(`ocupanel-summary-${item.created_at?.slice(0, 10) || 'saved'}.txt`, blob)
 }
 
 function ReminderRecord({ item }) {
@@ -35,7 +26,7 @@ function ReminderRecord({ item }) {
       {item.source_text ? <p className="personal-record-text">{item.source_text}</p> : null}
       {item.note ? <p className="personal-record-text">{item.note}</p> : null}
       <p className="personal-record-meta">
-        记录于 <time dateTime={item.created_at}>{displayTime(item.created_at)}</time>
+        记录于 <time dateTime={item.created_at}>{formatDateTime(item.created_at)}</time>
         {item.session_title ? ` · ${item.session_title}` : ''}
         {item.material_line ? ` · 原文第 ${item.material_line} 行` : ''}
       </p>
@@ -53,7 +44,7 @@ function SummaryRecord({ item }) {
         <span className="personal-source">AI 生成</span>
       </div>
       <p className="personal-record-meta">
-        保存于 <time dateTime={item.created_at}>{displayTime(item.created_at)}</time>
+        保存于 <time dateTime={item.created_at}>{formatDateTime(item.created_at)}</time>
         {item.payload.card?.level_label ? ` · ${item.payload.card.level_label}` : ''}
       </p>
       <details className="personal-preview">

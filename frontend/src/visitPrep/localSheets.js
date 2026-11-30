@@ -6,7 +6,7 @@ export const LEGACY_KEY = 'ocupanel.visitPrep.v1'
 const MIGRATION_KEY = 'legacy-v1'
 let opening
 
-export class LocalSheetError extends Error {
+class LocalSheetError extends Error {
   constructor(status, message) {
     super(message)
     this.status = status
@@ -75,12 +75,20 @@ function getCurrent(sheet, expectedRevision) {
 
 export async function listLocalSheets() {
   const sheets = await transact(['sheets'], 'readonly', (tx) => readRequest(tx.objectStore('sheets').getAll()))
-  return {
-    items: sheets.map(({ id, revision, updated_at, content: { title, subject_label, location, appointment } }) => (
-      { id, revision, updated_at, title, subject_label, location, appointment }
-    )).sort((a, b) => b.updated_at.localeCompare(a.updated_at) || b.id.localeCompare(a.id)),
-    next_cursor: null,
-  }
+  const items = sheets
+    .map(({ id, revision, updated_at, content }) => (
+      // 旧版本或被手工改坏的记录没有完整 content：跳过，别让整份列表读不出来。
+      content && typeof content === 'object'
+        ? {
+          id, revision, updated_at: updated_at || '',
+          title: content.title, subject_label: content.subject_label,
+          location: content.location, appointment: content.appointment,
+        }
+        : null
+    ))
+    .filter(Boolean)
+    .sort((a, b) => b.updated_at.localeCompare(a.updated_at) || b.id.localeCompare(a.id))
+  return { items, next_cursor: null }
 }
 
 export async function getLocalSheet(id) {
@@ -125,8 +133,30 @@ function legacyDigest(raw) {
   return `${raw.length}:${hash.toString(16)}`
 }
 
+function readLegacyRaw() {
+  try {
+    return localStorage.getItem(LEGACY_KEY)
+  } catch {
+    return null // 存储被禁用或隐私模式：当作没有旧版存档
+  }
+}
+
+function dropLegacyIfUnchanged(raw) {
+  try {
+    if (localStorage.getItem(LEGACY_KEY) === raw) localStorage.removeItem(LEGACY_KEY)
+  } catch {
+    /* 不可写就留到下次再清 */
+  }
+}
+
 function convertLegacy(raw) {
-  const { details, items, newItem, questions } = JSON.parse(raw) ?? {}
+  let parsed
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    throw new Error('无法读取旧版准备单')
+  }
+  const { details, items, newItem, questions } = parsed ?? {}
   if (!['person', 'campus', 'appointment'].every((field) => typeof details?.[field] === 'string') ||
       !Array.isArray(items) || !items.every((item) => typeof item?.text === 'string' && typeof item.included === 'boolean') ||
       typeof newItem !== 'string' || !Array.isArray(questions) ||
@@ -151,7 +181,7 @@ function convertLegacy(raw) {
 }
 
 export async function migrateLegacy(confirmedDigest) {
-  const raw = localStorage.getItem(LEGACY_KEY)
+  const raw = readLegacyRaw()
   if (raw === null) return null
   const digest = legacyDigest(raw)
   const result = await transact(['metadata', 'sheets'], 'readwrite', async (tx) => {
@@ -164,6 +194,6 @@ export async function migrateLegacy(confirmedDigest) {
     await readRequest(metadata.put([...migrated, digest], MIGRATION_KEY))
     return { imported: sheet.id }
   })
-  if (!result?.pending && localStorage.getItem(LEGACY_KEY) === raw) localStorage.removeItem(LEGACY_KEY)
+  if (!result?.pending) dropLegacyIfUnchanged(raw)
   return result
 }

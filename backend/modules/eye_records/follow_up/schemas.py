@@ -236,3 +236,5 @@ class RulesOut(BaseModel):
     emergency_rule_version: str
     templates: list[RuleTemplateOut]
     emergency_signals: list[str]
+    watch_items: list[dict[str, str]]
+    watch_verdicts: dict[str, str]

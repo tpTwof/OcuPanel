@@ -328,6 +328,10 @@ class ChildVisionTests(unittest.TestCase):
         body = self.client.get(f"{ROOT}/rules", headers=self.first).json()
         self.assertEqual(body["rule_version"], plan_rules.PLAN_RULE_VERSION)
         self.assertTrue(body["emergency_signals"])
+        # 观察项的结论文案属于规则：前端只按答案选一条，不自己写去向。
+        self.assertEqual(set(body["watch_verdicts"]), {"cleared", "reported"})
+        self.assertTrue(body["watch_verdicts"]["reported"])
+        self.assertEqual(body["watch_items"], plan_rules.watch_items())
         template = next(item for item in body["templates"] if item["key"] == TEMPLATE)
         self.assertTrue(template["window"]["pending_review"])
         self.assertIsNone(template["window"]["max_days"])

@@ -1,12 +1,7 @@
 import { useId, useState } from 'react'
 
+import { formatDateTime } from '../../patient/formatTime.js'
 import ToolDialog from '../ToolDialog.jsx'
-
-function formatTime(value) {
-  if (!value) return ''
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false })
-}
 
 export default function SessionPanel({ current, busy, onClose, onDelete, onOpenReminder }) {
   const materials = current.materials || []
@@ -25,7 +20,7 @@ export default function SessionPanel({ current, busy, onClose, onDelete, onOpenR
           <ul className="material-list">
             {materials.map((item) => (
               <li key={item.material_id}>
-                <p className="muted small">{formatTime(item.created_at)}</p>
+                <p className="muted small">{formatDateTime(item.created_at)}</p>
                 <pre className="material-text">{item.text}</pre>
               </li>
             ))}

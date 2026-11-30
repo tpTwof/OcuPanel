@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { groupSessionHistory } from '../patient/sessionHistory.js'
 import { HOME_PATH } from '../routes.js'
+import { useScrollIndicator } from '../useScrollIndicator.js'
 import AccountAvatar from './account/AccountAvatar.jsx'
 import HistorySessionItem from './HistorySessionItem.jsx'
 
@@ -35,29 +36,9 @@ export default function Sidebar({
   const footer = useRef(null)
   const moreButton = useRef(null)
   const sidebarToggle = useRef(null)
-  const historyThumb = useRef(null)
-  const hideHistoryThumb = useRef(null)
-
-  useEffect(() => {
-    const thumb = historyThumb.current
-    return () => {
-      window.clearTimeout(hideHistoryThumb.current)
-      thumb?.removeAttribute('data-scrolling')
-    }
-  }, [expanded])
-
-  const showHistoryThumb = (event) => {
-    const { clientHeight, scrollHeight, scrollTop } = event.currentTarget
-    const scrollRange = scrollHeight - clientHeight
-    const thumb = historyThumb.current
-    if (!thumb || scrollRange <= 0) return
-
-    thumb.style.setProperty('--history-visible-fraction', clientHeight / scrollHeight)
-    thumb.style.setProperty('--history-scroll-progress', Math.min(1, Math.max(0, scrollTop / scrollRange)))
-    thumb.setAttribute('data-scrolling', '')
-    window.clearTimeout(hideHistoryThumb.current)
-    hideHistoryThumb.current = window.setTimeout(() => thumb.removeAttribute('data-scrolling'), 650)
-  }
+  const sidebar = useRef(null)
+  // 会话列表：滚动时显示圆角位置指示条，停下 650ms 后自动隐藏。
+  const { area: history, thumb: historyThumb } = useScrollIndicator(650)
 
   useEffect(() => {
     if (!expanded) return undefined
@@ -85,7 +66,10 @@ export default function Sidebar({
       if (!footer.current?.contains(event.target)) setMoreOpen(false)
     }
     const onKey = (event) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || actionSessionId || document.querySelector('dialog[open]')) return
+      if (event.key !== 'Escape' || event.defaultPrevented || actionSessionId
+        || document.querySelector('dialog[open]')) return
+      // 桌面：只有焦点在侧栏里才收侧栏，别把对话输入框里的 Esc 也吃掉。
+      if (!narrow && !sidebar.current?.contains(event.target)) return
       if (moreOpen) {
         setMoreOpen(false)
         moreButton.current?.focus()
@@ -113,7 +97,7 @@ export default function Sidebar({
   }
 
   return (
-    <nav className={`workspace-rail doctor-sidebar${expanded ? '' : ' doctor-sidebar-compact'}`}
+    <nav ref={sidebar} className={`workspace-rail doctor-sidebar${expanded ? '' : ' doctor-sidebar-compact'}`}
       aria-label="AI 医生导航">
       <div className="doctor-sidebar-heading">
         <a href={HOME_PATH} className="brand" aria-label="OcuPanel · AI 医生"
@@ -144,7 +128,7 @@ export default function Sidebar({
       </div>
 
       <div className="doctor-history-frame" hidden={!expanded}>
-        <div className="doctor-history" id="doctor-history" onScroll={showHistoryThumb}>
+        <div className="doctor-history" id="doctor-history" ref={history}>
           <h2 className="sidebar-title">对话记录</h2>
           {historyGroups.length ? historyGroups.map((group) => (
             <div className="history-group" key={group.label}>

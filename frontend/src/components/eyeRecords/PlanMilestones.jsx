@@ -13,14 +13,16 @@ const WATCH_ANSWER = { none: 'none', has: 'has' }
 
 /**
  * 逐项否认的观察清单。
- * @param {{items: Array<{code: string, text: string}>, emergency: {href: string, onClick: Function}|null}} props
- *   items 来自规则表的观察项；emergency 是急症指引入口（固定位置，另在页面顶部）。
+ * @param {{items: Array<{code: string, text: string}>, emergency: {href: string, onClick: Function}|null,
+ *   verdicts?: {cleared?: string, reported?: string}}} props
+ *   items 与 verdicts 都来自规则表：勾选只决定显示哪一条结论，文案不在前端写。
  */
-export function WatchCheck({ items, emergency }) {
+export function WatchCheck({ items, emergency, verdicts }) {
   const heading = useId()
   const [answers, setAnswers] = useState({})
   if (!items.length) return null
   const { cleared, unanswered, reported } = watchConclusion(items, answers)
+  const verdict = cleared ? verdicts?.cleared : verdicts?.reported
   return (
     <div className="cv-watch" role="group" aria-labelledby={heading}>
       <h4 id={heading}>这段时间看什么变化</h4>
@@ -43,15 +45,15 @@ export function WatchCheck({ items, emergency }) {
           </li>
         ))}
       </ul>
-      {cleared ? (
-        <p className="cv-watch-result">每一项都选了「没有」：可以按计划观察，到上面写的窗口再去复查。</p>
+      {verdict ? (
+        <p className={cleared ? 'cv-watch-result' : 'cv-watch-result cv-watch-result--act'}>{verdict}</p>
       ) : (
-        <p className="cv-watch-result cv-watch-result--act">
-          尽快到眼科门诊。
-          {unanswered ? `还有 ${unanswered} 项没有回答，逐项回答完再判断。` : ''}
-          {reported ? '你选了至少一项「有」。' : ''}
-        </p>
+        <p className="tool-note">规则里的结论没有读到，请刷新这一页重试。</p>
       )}
+      {unanswered ? (
+        <p className="cv-watch-result">还有 {unanswered} 项没有回答，逐项回答完再判断。</p>
+      ) : null}
+      {reported ? <p className="cv-watch-result cv-watch-result--act">你选了至少一项「有」。</p> : null}
       {emergency ? (
         <p className="tool-note">
           出现突然看不清、眼痛或眼睛受伤，不要等复查日期，
@@ -69,10 +71,13 @@ export function WatchCheck({ items, emergency }) {
  * @param {object} props.plan 计划详情，用于取回医嘱原文
  * @param {Map<string, object>} props.recordsById 孩子的检查记录，用于翻译携带资料
  * @param {{href: string, onClick: Function}|null} props.emergency 急症指引入口
+ * @param {{cleared?: string, reported?: string}} [props.watchVerdicts] 来自规则表的结论
  * @param {React.ReactNode} props.footer 节点下方的操作区
  * @param {boolean} [props.showWatch] 是否显示逐项否认；已完成或已跳过的节点不显示
  */
-export function MilestoneCard({ milestone, plan, recordsById, emergency, footer, showWatch = true }) {
+export function MilestoneCard({
+  milestone, plan, recordsById, emergency, watchVerdicts, footer, showWatch = true,
+}) {
   const advice = adviceOf(plan, milestone)
   const note = milestone.date_note
   const quiet = milestone.status === 'superseded' || milestone.status === 'done'
@@ -139,7 +144,7 @@ export function MilestoneCard({ milestone, plan, recordsById, emergency, footer,
         <p className="cv-flag">这一次没去成。计划不降级，这个节点仍记为未完成。</p>
       ) : null}
       {showWatch && milestone.status === 'pending' && (plan.status === 'active' || plan.status === 'paused') ? (
-        <WatchCheck items={milestone.watch} emergency={emergency} />
+        <WatchCheck items={milestone.watch} emergency={emergency} verdicts={watchVerdicts} />
       ) : null}
       {footer}
     </li>
