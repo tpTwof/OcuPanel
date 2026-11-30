@@ -30,6 +30,8 @@ from modules.files.repository import list_session_attachments
 from modules.user.models import User
 
 EXPORT_SCHEMA_VERSION = 1
+# 点了「给我建议」却没写正文时，这一轮按这句话发出并保存。
+ADVICE_REQUEST_TEXT = "给我一份建议"
 logger = logging.getLogger(__name__)
 
 
@@ -86,6 +88,13 @@ def _fingerprint(payload: MessageRequest) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _with_request_text(payload: MessageRequest) -> MessageRequest:
+    """点「给我建议」可以不写正文：补上一句，模型看到的和记下来的都是它。"""
+    if payload.text or not payload.want_advice:
+        return payload
+    return payload.model_copy(update={"text": ADVICE_REQUEST_TEXT})
+
+
 def _validate_input(session_id: str, payload: MessageRequest, user: User) -> dict | None:
     _ensure_writable(_authorize(session_id, user))
     for attachment_id in payload.attachment_ids:
@@ -101,12 +110,13 @@ def _validate_input(session_id: str, payload: MessageRequest, user: User) -> dic
             if expected_role and (reference["role"] != expected_role or not payload.text):
                 raise ApplicationError(422, "只能更正自己的原始描述，且须填写更正内容")
     if not any((payload.text, payload.attachment_ids)):
+        # 正文由 _with_request_text 补齐，走到这里说明既没输入也没资料。
         raise ApplicationError(400, "请输入问题或上传文件")
     return reference
 
 
 async def check_message_access(session_id: str, payload: MessageRequest, user: User) -> None:
-    await run_in_threadpool(_validate_input, session_id, payload, user)
+    await run_in_threadpool(_validate_input, session_id, _with_request_text(payload), user)
 
 
 async def submit_message(session_id: str, payload: MessageRequest, user: User, *,
@@ -124,6 +134,7 @@ def _advice_turn(payload: MessageRequest, messages: list[dict]) -> bool:
 
 def submit(session_id: str, payload: MessageRequest, user: User, *,
            on_text: Callable[[str], None] | None = None) -> dict[str, Any]:
+    payload = _with_request_text(payload)
     client_id = payload.client_message_id
     digest = _fingerprint(payload)
     with db.transaction():
@@ -178,7 +189,7 @@ def _save_reply(session: dict, payload: MessageRequest, digest: str, text: str,
     repository.remove_failed_attempt(session_id, payload.client_message_id)
     submitted = repository.add_message(
         session_id, role="user", kind="input",
-        text=payload.text or ("给我建议" if payload.want_advice else "发送了一份资料"),
+        text=payload.text or "发送了一份资料",
         meta={"input": payload.model_dump(exclude_defaults=True), "attachment_ids": payload.attachment_ids},
         client_message_id=payload.client_message_id,
         request_hash=digest, quote_message_id=payload.quote_message_id,

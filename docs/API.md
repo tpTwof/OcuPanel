@@ -85,8 +85,8 @@
 | 字段 | 用途 |
 | --- | --- |
 | `client_message_id` | 必填，本轮幂等键。同一 ID 和内容复用已保存结果，内容变化返回 409 |
-| `text` | 患者这一轮说的话。最长 4,000 字 |
-| `want_advice` | 点了「给我建议」时为 `true`；追问之后的下一条消息会自动续接，不需要再传 |
+| `text` | 患者这一轮说的话。最长 4,000 字。点「给我建议」又没写正文时，这一轮按「给我一份建议」发送并保存 |
+| `want_advice` | 点了「给我建议」时为 `true`，可只传它不传 `text`；追问之后的下一条消息会自动续接，不需要再传 |
 | `quote_message_id`、`corrects_message_id` | 可选会话内引用，两者至多一项 |
 | `attachment_ids` | 可选，本会话上传附件的 ID。Agent 也能从上下文选择本会话附件 |
 
@@ -97,7 +97,7 @@
 `done.data` 含 `session`、`user_message`、`assistant_message`、`messages`、`attachments`、`reminders`、`disclosure`。
 
 - `assistant_message.kind` 为 `advice` 时，正文是五段建议：紧急程度 / 现在做什么及最晚何时 / 可做的自护 / 何时升级 / 已知情况与缺项；前端据此显示「保存摘要」。
-- `assistant_message.kind` 为 `conversation` 且 `meta.advice_pending` 为 `true` 时，这条是追问；下一条消息自动按建议流程处理。
+- `assistant_message.kind` 为 `conversation` 且 `meta.advice_pending` 为 `true` 时，这条是追问；一轮只问一个问题，下一条消息自动按建议流程处理。
 
 同一 `client_message_id` 的重复请求会回放已保存的正文；内容不同时在流内返回 `error`（`status` 409）。正在生成中的同一 ID 同样以 `error` 返回 409。
 

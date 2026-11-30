@@ -2,6 +2,7 @@
 
 import io
 import json
+import unittest
 from unittest.mock import patch
 
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -14,7 +15,7 @@ from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from test_chat_routes import ApiTestCase
 
-from modules.chat import llm, repository, service
+from modules.chat import agent, llm, repository, service
 
 ADVICE = (
     "紧急程度\n尽快就医\n\n"
@@ -123,6 +124,31 @@ class DialogueTests(ApiTestCase):
         self.assertNotIn("advice_pending", message["meta"])
         self.assertEqual(text, ADVICE)
         self.assertEqual(len(message["text"].split("\n\n")), 5)
+
+    def test_advice_without_typing_sends_its_own_text(self):
+        seen = []
+
+        def callback(messages):
+            seen.append(json.loads(messages[-1].content)["message"])
+            return AIMessage(content=ADVICE)
+
+        self.model(callback)
+        text, data = self.reply("advice-empty", want_advice=True)
+        self.assertEqual(seen, ["给我一份建议"])
+        self.assertEqual(data["user_message"]["text"], "给我一份建议")
+        self.assertEqual(data["user_message"]["meta"]["input"]["want_advice"], True)
+        self.assertEqual(data["assistant_message"]["kind"], "advice")
+        self.assertEqual(text, ADVICE)
+
+    def test_empty_input_without_advice_is_rejected(self):
+        response = self.client.post(
+            f"/api/patient/sessions/{self.session_id}/messages",
+            headers={**self.headers, "Accept": "application/x-ndjson"},
+            json={"client_message_id": "empty-1"},
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["detail"], "请输入问题或上传文件")
+        self.assertEqual(repository.list_messages(self.session_id), [])
 
     def test_sparse_information_asks_then_continues_without_button(self):
         def callback(messages):
@@ -310,3 +336,26 @@ class DialogueTests(ApiTestCase):
             headers={**self.headers, "Accept": "application/x-ndjson"},
         )
         self.assertEqual(response.status_code, 404)
+
+
+class AdvicePromptTests(unittest.TestCase):
+    """追问轮的口径只写在提示词里：代码不解析回复内容，也数不出问了几个问题。"""
+
+    def test_advice_prompt_asks_one_question_at_a_time(self):
+        prompt = agent.system_prompt(True)
+        self.assertIn("一次只问一个", prompt)
+        self.assertIn("不要在一句话里塞多个问题", prompt)
+        self.assertIn("不要输出五段模板", prompt)
+
+    def test_advice_prompt_frames_the_turn_without_claiming_a_fresh_click(self):
+        # 同一份提示词也用于追问后的续接轮，那轮用户并没有再点按钮。
+        prompt = agent.system_prompt(True)
+        self.assertTrue(prompt.startswith(agent.CHAT))
+        self.assertIn("正在生成建议", prompt)
+        self.assertNotIn("用户点了", prompt)
+
+    def test_template_only_ships_with_advice_turns(self):
+        self.assertIn("紧急程度", agent.system_prompt(True))
+        plain = agent.system_prompt(False)
+        for heading in agent.ADVICE_HEADINGS:
+            self.assertNotIn(heading, plain)
