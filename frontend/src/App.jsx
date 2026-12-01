@@ -13,6 +13,7 @@ import {
   archiveSession,
   AuthError,
   createSession,
+  deleteAttachment,
   deleteSession,
   fetchSession,
   getToken,
@@ -280,7 +281,22 @@ function DoctorWorkspace({ page, authenticatedUser, onLogin, onNavigate, onLeave
     if (result) {
       intakeRetry.current = null
       applyResult(result)
+      return result.attachments || []
     }
+    return null
+  }
+
+  const handleRemoveAttachment = async (attachmentId) => {
+    const sessionId = current?.session?.session_id
+    if (!sessionId || !attachmentId) return false
+    return Boolean(await withBusy(async () => {
+      await deleteAttachment(attachmentId)
+      updateCurrent((previous) => previous ? {
+        ...previous,
+        attachments: (previous.attachments || []).filter((item) => item.attachment_id !== attachmentId),
+      } : previous)
+      return true
+    }, sessionId))
   }
 
   const handleReminder = async (payload) => {
@@ -543,6 +559,7 @@ function DoctorWorkspace({ page, authenticatedUser, onLogin, onNavigate, onLeave
             error={error}
             onMessage={current ? handleMessage : handleIntake}
             onUpload={handleUpload}
+            onRemoveAttachment={handleRemoveAttachment}
             onReminder={handleReminder}
             onSummary={handleSummary}
             onDelete={() => requestSessionAction('delete', current?.session)}

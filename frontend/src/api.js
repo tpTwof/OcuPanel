@@ -496,6 +496,27 @@ async function filesCall(path, init = {}) {
 
 export const fetchAttachment = (attachmentId) =>
   filesCall(`/attachments/${encodeURIComponent(attachmentId)}`)
+
+/** 附件原始字节：图片用于缩略图，文档可用于下载。 */
+export async function fetchAttachmentBlob(attachmentId) {
+  const token = getToken()
+  let res
+  try {
+    res = await fetch(`${API_BASE_URL}/api/files/attachments/${encodeURIComponent(attachmentId)}/content`, {
+      cache: 'no-store', headers: headers({}, token),
+    })
+  } catch {
+    throw new Error('无法连接服务。请检查网络后重试。')
+  }
+  if (!res.ok) {
+    const detail = await readErrorDetail(res)
+    if (res.status === 401 && getToken() === token) setToken('')
+    const error = new Error(detail || `请求失败（${res.status}）`)
+    error.status = res.status
+    throw error
+  }
+  return res.blob()
+}
 export const retryAttachment = (attachmentId, mode = 'reextract') =>
   filesCall(`/attachments/${encodeURIComponent(attachmentId)}/retry`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },

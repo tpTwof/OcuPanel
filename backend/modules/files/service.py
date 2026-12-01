@@ -35,6 +35,18 @@ RETRY_NOTICE = "已按原文件重新识别；上一轮原文与问题记录已�
 RECOGNIZER_STATUS = "pending_review"  # 占位识别器的状态；库中映射为 needs_confirmation
 _ZONE = timezone(timedelta(hours=8))
 
+# 原样回传附件时使用的媒体类型；前端据此决定当图片显示还是当文件下载。
+CONTENT_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".txt": "text/plain; charset=utf-8",
+    ".md": "text/markdown; charset=utf-8",
+    ".csv": "text/csv; charset=utf-8",
+}
+
 
 def guest_hash(patient_key: str) -> str:
     return hashlib.sha256(patient_key.encode("utf-8")).hexdigest()
@@ -132,6 +144,13 @@ def chat_attachment(user_id: str, session_id: str, attachment_id: str) -> Any:
     if row["session_id"] != session_id:
         raise ApplicationError(404, "附件不存在")
     return row
+
+
+def content(identity: Identity, attachment_id: str) -> tuple[bytes, str]:
+    """附件原始字节与媒体类型。只回给附件所属账号，越权一律 404。"""
+    row = authorize_attachment(identity, attachment_id)
+    suffix = PureWindowsPath(row["file_name"]).suffix.lower()
+    return row["file_blob"], CONTENT_TYPES.get(suffix, "application/octet-stream")
 
 
 def read_for_chat(user_id: str, session_id: str, attachment_id: str) -> tuple[str, str, bytes | None]:

@@ -883,6 +883,17 @@ summary:active {
   overflow-wrap: anywhere;
 }
 
+/* 消息附件独立在气泡外，和气泡同边对齐；不加底色和边框。 */
+.message-attachments {
+  justify-content: flex-end;
+}
+
+.message-attachments .chat-attachment-file {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
 .message-user .chat-bubble {
   background: var(--color-selection);
 }
@@ -1102,9 +1113,106 @@ summary:active {
   line-height: 1;
 }
 
-.chat-attachments {
+/* 输入框里的草稿附件：图片缩略图或文件名，悬停/聚焦时出现移除键。 */
+.chat-drafts {
+  padding: 4px 4px 2px;
+}
+
+.chat-attachment-items {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  margin-block-end: 8px;
+}
+
+.chat-attachment-items:last-child {
+  margin-block-end: 0;
+}
+
+.chat-attachment-item,
+.chat-draft {
+  position: relative;
+}
+
+.chat-attachment-image,
+.chat-attachment-placeholder {
+  display: block;
+  width: 56px;
+  height: 56px;
+  border-radius: 10px;
+  object-fit: cover;
+  background: var(--color-paper-3);
+}
+
+.message-attachments .chat-attachment-image,
+.message-attachments .chat-attachment-placeholder {
+  width: auto;
+  max-width: min(240px, 100%);
+  max-height: 240px;
+  border-radius: var(--radius-control);
+  object-fit: contain;
+}
+
+.chat-attachment-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--color-rule);
+  border-radius: 10px;
+  background: var(--color-paper);
+  font-size: var(--text-small);
+}
+
+.chat-attachment-kind {
+  flex: none;
+  color: var(--color-muted);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.chat-attachment-name {
   overflow-wrap: anywhere;
-  margin-block: 1rem;
+}
+.chat-draft-remove {
+  position: absolute;
+  top: -6px;
+  inset-inline-end: -6px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--color-rule);
+  border-radius: 50%;
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-size: 0.85rem;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.chat-draft:hover .chat-draft-remove,
+.chat-draft:focus-within .chat-draft-remove {
+  opacity: 1;
+}
+
+.chat-draft-remove:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+/* 触摸屏没有悬停，移除键保持可见。 */
+@media (hover: none) {
+  .chat-draft-remove {
+    opacity: 1;
+  }
 }
 
 .chat-send {

@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { newMessageId } from '../../api.js'
+import { attachmentsOfMessage } from '../../patient/attachments.js'
 import { SAVED_NOTICE_MS, saveNotice } from '../../patient/chatNotice.js'
 import { useScrollIndicator } from '../../useScrollIndicator.js'
+import AttachmentItems from '../chat/AttachmentItems.jsx'
 import AttachmentPicker from '../chat/AttachmentPicker.jsx'
 import Markdown from '../Markdown.jsx'
 import PatientHome from './PatientHome.jsx'
@@ -11,12 +13,18 @@ import SessionPanel, { ReminderDialog } from './SessionPanel.jsx'
 const ADVICE_LABEL = '给我建议'
 // 没写正文就点按钮时，这一轮按这句话发出；后端保存的也是同一句。
 const ADVICE_REQUEST = '给我一份建议'
+// 只发附件、没有任何正文时，后端也是这样记的。
+const FILES_ONLY_REQUEST = '发送了一份资料'
 
 export default function ConversationView({
-  current, onMessage, onUpload, error, busy, hidden, onReminder, onSummary, onDelete, onPersonal
+  current, onMessage, onUpload, onRemoveAttachment, error, busy, hidden,
+  onReminder, onSummary, onDelete, onPersonal
 }) {
   const [text, setText] = useState('')
   const [pending, setPending] = useState(null)
+  // 选好但还没发送的附件：先留在输入框里，可以逐个移除。
+  const [draft, setDraft] = useState([])
+  const [inFlight, setInFlight] = useState([])
   const [summaryPending, setSummaryPending] = useState(false)
   const [managementOpen, setManagementOpen] = useState(false)
   const [reminderOpen, setReminderOpen] = useState(false)
@@ -27,7 +35,8 @@ export default function ConversationView({
   const { area: scroll, content: scrollContent, thumb: scrollThumb } = useScrollIndicator()
   const messages = current?.messages || []
   const files = current?.attachments || []
-  const showWelcome = !messages.length && !files.length && !started
+  // 欢迎页只看有没有消息：附件在输入框里，预览阶段不切换版面。
+  const showWelcome = !messages.length && !started
   const notice = saveNotice({ pending: summaryPending, section: savedSection })
 
   useLayoutEffect(() => {
@@ -45,29 +54,63 @@ export default function ConversationView({
     return () => clearTimeout(timer)
   }, [savedSection])
 
-  const send = async (payload, label) => {
+  const send = async (payload, label, attachments = []) => {
     if (busy || sending.current) return false
     sending.current = true
     setStarted(true)
     setPending({ label, text: '' })
+    // 附件先离开输入框，进入待发气泡；失败再放回去，别让用户以为已经发出去了。
+    if (attachments.length) {
+      setDraft((previous) => previous.filter((item) => !attachments.includes(item)))
+      setInFlight(attachments)
+    }
     try {
       const ok = await onMessage({ ...payload, client_message_id: payload.client_message_id || newMessageId() }, (event) => {
         if (event.type === 'delta') setPending((reply) => ({ ...reply, text: reply.text + event.text }))
       })
       // 这一轮没发出去（比如输入被拒绝），退回欢迎页，别把用户留在空对话里。
       if (!ok && showWelcome) setStarted(false)
+      if (!ok && attachments.length) setDraft((previous) => [...previous, ...attachments])
       return ok
     } finally {
       sending.current = false
       setPending(null)
+      setInFlight([])
     }
   }
 
   const submit = async (wantAdvice = false) => {
     const message = text.trim()
-    if (!wantAdvice && !message) return
-    const ok = await send({ text: message, want_advice: wantAdvice }, message || ADVICE_REQUEST)
+    if (!wantAdvice && !message && !draft.length) return
+    const attachments = draft
+    const label = message || (wantAdvice ? ADVICE_REQUEST : FILES_ONLY_REQUEST)
+    const ok = await send({
+      text: message, want_advice: wantAdvice,
+      attachment_ids: attachments.map((item) => item.attachment_id),
+    }, label, attachments)
     if (ok) setText('')
+  }
+
+  const uploadFiles = async (picked) => {
+    if (busy || sending.current) return
+    const known = new Set(files.map((item) => item.attachment_id))
+    const uploaded = await onUpload(picked)
+    if (!uploaded) return
+    const added = uploaded.filter((item) => !known.has(item.attachment_id))
+    if (!added.length) return
+    // 连续选两次时两次返回的都是会话全量列表，按 ID 去重再并入草稿。
+    setDraft((previous) => {
+      const existing = new Set(previous.map((item) => item.attachment_id))
+      const fresh = added.filter((item) => !existing.has(item.attachment_id))
+      return fresh.length ? [...previous, ...fresh] : previous
+    })
+  }
+
+  const removeDraft = async (item) => {
+    if (busy || sending.current) return
+    if (await onRemoveAttachment(item.attachment_id)) {
+      setDraft((previous) => previous.filter((entry) => entry.attachment_id !== item.attachment_id))
+    }
   }
 
   const saveSummary = async (messageId) => {
@@ -92,6 +135,7 @@ export default function ConversationView({
     <form className="chat-composer" onSubmit={(event) => { event.preventDefault(); void submit() }}
       aria-label="发送消息" aria-busy={busy || Boolean(pending)}>
       <div className="chat-input-box">
+        <AttachmentItems items={draft} className="chat-drafts" onRemove={removeDraft} />
         <textarea className="chat-message-input" aria-label="消息" rows={1} maxLength={4000} value={text} disabled={busy}
           onChange={(event) => setText(event.target.value)}
           placeholder="输入消息…"
@@ -108,9 +152,9 @@ export default function ConversationView({
               onClick={() => submit(true)}><span>{ADVICE_LABEL}</span></button>
           </div>
           <div className="chat-input-actions">
-            <AttachmentPicker busy={busy} onUpload={onUpload} />
+            <AttachmentPicker busy={busy} onUpload={uploadFiles} />
             <button type="submit" className="chat-send" aria-label="发送" title="发送"
-              disabled={busy || Boolean(pending) || !text.trim()}>
+              disabled={busy || Boolean(pending) || (!text.trim() && !draft.length)}>
               <span aria-hidden="true">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                   strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
@@ -144,8 +188,10 @@ export default function ConversationView({
                 const assistant = message.role === 'assistant'
                 // 建议由后端按模板段名判定，前端只看 kind。
                 const advice = assistant && message.kind === 'advice'
+                const attached = attachmentsOfMessage(message, files)
                 return <li className={`message message-${message.role}`} key={message.id}>
                   <span className="visually-hidden">{assistant ? 'AI 眼科助手' : '患者'}</span>
+                  <AttachmentItems items={attached} className="message-attachments" />
                   <div className="chat-bubble">
                     {message.text ? <Markdown className="message-text" text={message.text} /> : null}
                     {message.status === 'failed' ? <p className="error">本条消息处理失败。</p> : null}
@@ -155,9 +201,12 @@ export default function ConversationView({
                 </li>
               })}
               {pending ? <>
-                <li className="message message-user"><div className="chat-bubble">
-                  <Markdown className="message-text" text={pending.label} />
-                </div></li>
+                <li className="message message-user">
+                  <AttachmentItems items={inFlight} className="message-attachments" />
+                  <div className="chat-bubble">
+                    <Markdown className="message-text" text={pending.label} />
+                  </div>
+                </li>
                 <li className="message message-assistant" aria-live="off"><div className="chat-bubble">
                   {pending.text ? <Markdown className="message-text chat-streaming" text={pending.text} />
                     : <span className="chat-pending" role="status">
@@ -167,10 +216,6 @@ export default function ConversationView({
                 </div></li>
               </> : null}
             </ol>
-            {files.length ? <details className="chat-attachments" open>
-              <summary>已上传附件（{files.length}）</summary>
-              <ul>{files.map((file) => <li key={file.attachment_id}>{file.file_name}</li>)}</ul>
-            </details> : null}
             {showWelcome ? <div className="chat-start-composer">{composer()}</div> : null}
           </div>
         </div>

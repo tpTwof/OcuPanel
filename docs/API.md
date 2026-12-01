@@ -109,6 +109,10 @@
 
 `POST /api/patient/sessions/{id}/attachments` 接收 multipart 的重复 `files` 字段。支持 PDF、DOCX、TXT、Markdown、CSV、JPEG 和 PNG。单个最多 10 MiB，每次最多 10 个、合计最多 25 MiB。上传成功后在对话中请求 Agent 读取、整理或比较。附件内容通过会话内的 `read` 工具读取。旧粘贴资料入口返回 410。
 
+上传成功后返回本会话的全部附件，每项含 `attachment_id`、`file_name`、`size_bytes`。发送消息时把这一轮要带的附件放进 `attachment_ids`，它会写进该条消息的 `meta.attachment_ids`，前端据此在消息气泡外显示图片或文件名；同一附件仍可由 `read` 工具读取。
+
+`GET /api/files/attachments/{id}/content` 原样返回附件字节，媒体类型按扩展名给出（`image/png`、`application/pdf` 等），鉴权与删除接口一致：非所属账号 404。前端用它渲染图片缩略图，文档仍只显示文件名。删除未发送的附件用 `DELETE /api/files/attachments/{id}`。
+
 ## 5. 聊天列表操作（已实现）
 
 适用于[问询历史](#24-问询历史)的 `items`。

@@ -56,6 +56,15 @@ def get_result(attachment_id: str, identity: IdentityDep) -> AttachmentResult:
     return service.get_result(identity, attachment_id)
 
 
+@router.get("/attachments/{attachment_id}/content")
+def content(attachment_id: str, identity: IdentityDep) -> Response:
+    """原样回传附件字节：图片用于缩略图，文档用于下载。"""
+    data, media_type = service.content(identity, attachment_id)
+    # 缓存策略由 main.py 的私有路径中间件统一设成 no-store。
+    return Response(content=data, media_type=media_type,
+                    headers={"X-Content-Type-Options": "nosniff"})
+
+
 @router.post("/attachments/{attachment_id}/retry", status_code=202, response_model=RetryResult)
 def retry(attachment_id: str, identity: IdentityDep, form: RetryRequest = RetryRequest()) -> RetryResult:
     return service.retry(identity, attachment_id, form.mode)

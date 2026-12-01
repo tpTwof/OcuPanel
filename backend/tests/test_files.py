@@ -121,6 +121,29 @@ class FilesTests(TestCase):
         self.assertEqual(service.model_input_lines(self.identity(), body["attachment_id"]), [])
         self.assertTrue(FORBIDDEN_KEYS.isdisjoint(keys_of(data)))
 
+    def test_content_serves_bytes_only_to_the_owner(self):
+        body = self.upload().json()
+        url = f"{PREFIX}/attachments/{body['attachment_id']}/content"
+        response = self.client.get(url, headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["content-type"], "application/pdf")
+        self.assertTrue(response.content.startswith(b"%PDF-"))
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual(self.client.get(url, headers=self.other).status_code, 404)
+        self.assertEqual(self.client.get(url, headers=self.guest).status_code, 401)
+        self.assertEqual(
+            self.client.get(f"{PREFIX}/attachments/nope/content", headers=self.headers).status_code, 404
+        )
+
+    def test_image_content_keeps_its_media_type(self):
+        picture = png_bytes()
+        body = self.upload(data=picture, filename="scan.png").json()
+        response = self.client.get(f"{PREFIX}/attachments/{body['attachment_id']}/content",
+                                   headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["content-type"], "image/png")
+        self.assertEqual(response.content, picture)
+
     def test_limits_and_credentials(self):
         self.assertEqual(self.upload(data=b"x" * (10 * 1024 * 1024 + 1)).status_code, 413)
         self.assertEqual(self.upload(data=pdf_bytes(31)).status_code, 413)
