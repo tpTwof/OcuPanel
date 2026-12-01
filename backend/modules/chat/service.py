@@ -19,7 +19,7 @@ from starlette.concurrency import run_in_threadpool
 from core import db
 from core.exceptions import ApplicationError
 from modules.chat import agent, repository
-from modules.chat.llm import LLMUnavailable, platform_client
+from modules.chat.llm import LLMUnavailable, platform_client, redact
 from modules.chat.models import AI_DISCLOSURE as AI_DISCLOSURE, PLATFORM_LIMITS as PLATFORM_LIMITS
 from modules.chat.schemas import MessageRequest, SessionRequest
 from modules.chat.tools import TurnTools
@@ -178,7 +178,11 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
         raise
     except Exception as error:
         repository.fail_turn(session_id, client_id)
-        logger.warning("patient_generation_failed error_type=%s", type(error).__name__)
+        # 患者只看到一句通用错误；401/402/404/证书这类原因只有日志能查到，密钥打码后再记。
+        logger.warning(
+            "patient_generation_failed error_type=%s detail=%s",
+            type(error).__name__, redact(str(error)),
+        )
         raise ApplicationError(503, "在线助手暂时无法生成回复，请重试") from None
 
 

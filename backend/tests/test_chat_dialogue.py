@@ -112,6 +112,17 @@ class DialogueTests(ApiTestCase):
                 self.assertNotIn("private provider detail", json.dumps(events, ensure_ascii=False))
         self.assertEqual(repository.list_messages(self.session_id), [])
 
+    def test_failure_detail_goes_to_the_log_not_the_browser(self):
+        with patch.object(service, "platform_client", return_value=None,
+                          side_effect=RuntimeError("private provider detail")):
+            with self.assertLogs("modules.chat.service", level="WARNING") as logs:
+                events = self.turn("failed-detail", text="我的问题", expect=200)
+        logged = "\n".join(logs.output)
+        self.assertIn("patient_generation_failed", logged)
+        self.assertIn("private provider detail", logged)
+        self.assertEqual([event["type"] for event in events], ["start", "error"])
+        self.assertNotIn("private provider detail", json.dumps(events, ensure_ascii=False))
+
     # ------------------------------------------------------------------
     # 建议模板与追问
     # ------------------------------------------------------------------
@@ -235,12 +246,16 @@ class DialogueTests(ApiTestCase):
             return call("read", attachment_id=turn["selected_attachments"][0])
 
         self.model(callback)
-        with patch.object(llm.LLMClient, "read_image", return_value="合成图片值") as vision:
+        with patch.object(llm.LLMClient, "vision", return_value="合成图片值") as vision:
             _, pdf = self.reply("pdf", text="整理", attachment_ids=[pdf_id])
             _, photo = self.reply("picture", text="整理", attachment_ids=[image_id])
         self.assertEqual(pdf["assistant_message"]["text"], "Synthetic PDF value")
         self.assertEqual(photo["assistant_message"]["text"], "合成图片值")
-        self.assertTrue(vision.call_args.args[0].startswith("data:image/png;base64,"))
+        # 这条消息自己带的附件写进 meta，前端据此在气泡里显示图片或文件名。
+        self.assertEqual(photo["user_message"]["meta"]["attachment_ids"], [image_id])
+        # 读图指令由工具层给出，客户端只负责转发。
+        self.assertIn("抄录", vision.call_args.args[0])
+        self.assertTrue(vision.call_args.args[1].startswith("data:image/png;base64,"))
 
     def test_read_tool_cannot_access_another_session_or_account(self):
         other = self.create(self.headers)

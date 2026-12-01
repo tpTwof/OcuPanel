@@ -131,7 +131,7 @@ class PlatformLLMTests(unittest.TestCase):
             model = build.return_value
             model.bind.return_value.invoke.return_value.content = " ok "
             client = llm.LLMClient(api_key=self.api_key, base_url="https://explicit.example/v1")
-            self.assertEqual(client.complete("test"), "ok")
+            self.assertEqual(client.complete_with_metadata("test")[0], "ok")
             self.assertEqual(build.call_args.kwargs["base_url"], "https://explicit.example/v1")
             self.assertEqual(model.bind.call_args.kwargs["extra_body"], {"thinking": {"type": "disabled"}})
 
@@ -140,7 +140,14 @@ class PlatformLLMTests(unittest.TestCase):
             build.return_value.bind.return_value.invoke.return_value.content = ""
             client = llm.LLMClient(api_key=self.api_key)
             with self.assertRaises(llm.LLMUnavailable):
-                client.complete("test")
+                client.complete_with_metadata("test")
+
+    def test_redact_masks_the_platform_key(self):
+        with patch.object(config, "PLATFORM_LLM_API_KEY", "sk-test-secret"):
+            self.assertEqual(llm.redact("boom sk-test-secret boom"), "boom *** boom")
+            self.assertEqual(llm.redact("no secret here"), "no secret here")
+        with patch.object(config, "PLATFORM_LLM_API_KEY", None):
+            self.assertEqual(llm.redact("nothing to mask"), "nothing to mask")
 
     def test_stream_reply_emits_text_chunks_and_ignores_tool_output(self):
         """逐字输出：只转发模型写的文字，工具返回的内容不进正文。"""
