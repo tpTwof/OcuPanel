@@ -1,5 +1,5 @@
 import {
-  ARCHIVE_PATH, CARE_NAV_PATH, CLINIC_GUIDE_PATH, EDIT_PATH, FILES_PATH, GROWTH_PATH, PLAN_PATH,
+  ARCHIVE_PATH, CARE_NAV_PATH, CLINIC_GUIDE_PATH, EDIT_PATH, GROWTH_PATH, PLAN_PATH,
   isCampusDetailPath, isVisitPath,
 } from '../routes.js'
 import WorkspaceSection from './WorkspaceSection.jsx'
@@ -10,7 +10,6 @@ const TOOL_GROUPS = [
     items: [
       { path: ARCHIVE_PATH, label: '眼健康档案' },
       { path: GROWTH_PATH, label: '儿童视力成长册' },
-      { path: FILES_PATH, label: '文件与附件' },
     ],
   },
   {

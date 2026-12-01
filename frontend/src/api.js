@@ -417,7 +417,7 @@ export function archiveTransport(memberId) {
 }
 
 // ---------------------------------------------------------------------------
-// 拓展业务（追加段）：就医导航 / 门诊宣教与复查服务 / 文件与附件
+// 拓展业务（追加段）：就医导航 / 门诊宣教与复查服务
 //
 // 三个业务各有自己的凭据口径：
 //   - 就医导航、扫码端：完全公开，**不携带**任何凭据（走 businessRequest）；
@@ -494,9 +494,6 @@ async function filesCall(path, init = {}) {
   return res.status === 204 ? undefined : res.json()
 }
 
-export const fetchAttachment = (attachmentId) =>
-  filesCall(`/attachments/${encodeURIComponent(attachmentId)}`)
-
 /** 附件原始字节：图片用于缩略图，文档可用于下载。 */
 export async function fetchAttachmentBlob(attachmentId) {
   const token = getToken()
@@ -517,55 +514,5 @@ export async function fetchAttachmentBlob(attachmentId) {
   }
   return res.blob()
 }
-export const retryAttachment = (attachmentId, mode = 'reextract') =>
-  filesCall(`/attachments/${encodeURIComponent(attachmentId)}/retry`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ mode }),
-  })
-export const confirmAttachment = (attachmentId, lines, clientToken = null) =>
-  filesCall(`/attachments/${encodeURIComponent(attachmentId)}/confirm`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      lines, ...(clientToken ? { client_token: clientToken } : {}),
-    }),
-  })
 export const deleteAttachment = (attachmentId) =>
   filesCall(`/attachments/${encodeURIComponent(attachmentId)}`, { method: 'DELETE' })
-
-/** 上传进度走 XHR（fetch 没有上传进度事件）；凭据口径与 filesCall 一致。 */
-export function uploadAttachment(sessionId, file, onProgress) {
-  return new Promise((resolve, reject) => {
-    const token = getToken()
-    const form = new FormData()
-    form.append('session_id', sessionId)
-    form.append('file', file)
-    const xhr = new XMLHttpRequest()
-    xhr.open('POST', `${API_BASE_URL}/api/files/attachments`)
-    // 不设 Content-Type：浏览器会为 multipart 自动补 boundary。
-    Object.entries(headers({}, token)).forEach(([key, value]) => xhr.setRequestHeader(key, value))
-    xhr.upload?.addEventListener('progress', (event) => {
-      if (event.lengthComputable && onProgress) {
-        onProgress(Math.round((event.loaded / event.total) * 100))
-      }
-    })
-    xhr.addEventListener('load', () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        try {
-          resolve(JSON.parse(xhr.responseText))
-        } catch {
-          reject(new Error('服务返回异常，请重试。'))
-        }
-        return
-      }
-      if (xhr.status === 401 && getToken() === token) setToken('')
-      // 只解析 JSON 错误体：代理返回的 HTML 报错页不该原样显示给患者。
-      const raw = xhr.responseText || ''
-      const detail = raw.trim().startsWith('{') ? detailFromText(raw) : ''
-      const error = new Error(detail || `请求失败（${xhr.status}）`)
-      error.status = xhr.status
-      reject(error)
-    })
-    xhr.addEventListener('error', () => reject(new Error('无法连接服务。请检查网络后重试。')))
-    xhr.send(form)
-  })
-}

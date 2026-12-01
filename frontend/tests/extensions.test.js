@@ -1,11 +1,10 @@
-// 三个拓展业务的展示口径回归：过期值撤下、发布/草稿分离文案、占位 OCR 不伪装。
+// 就医导航与门诊宣教的展示口径回归。
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { canOpenLink, factNotice, factValue, linkPrompt, stateLabel, verificationDetail } from '../src/components/careNav/factText.js'
 import { draftReady, formatMoment, guideStatusLabel, itemReady, parseScope, resultLabel, versionStateLabel } from '../src/components/clinicGuide/guideText.js'
-import { confirmProgress, confirmationText, fileError, hasRecognition, issueText, splitLines, statusLabel } from '../src/components/files/fileText.js'
 
 test('就医导航：过期字段不显示值、不显示「已核实」', () => {
   const expired = {
@@ -62,40 +61,4 @@ test('门诊宣教：院区拆分、必填校验与发布时间格式化', () =>
   assert.equal(itemReady({ key: 'route', question: '怎么走', answer: '', source_label: '前台确认' }), false)
   assert.equal(formatMoment('2026-11-28T10:20:00+08:00'), '2026-11-28 10:20')
   assert.equal(formatMoment(null), '—')
-})
-
-test('文件附件：占位识别不算已识别，空行也占一行', () => {
-  assert.equal(splitLines('').length, 1)
-  assert.deepEqual(splitLines('复查记录\n携带原检查单'), [
-    { line: 1, text: '复查记录' }, { line: 2, text: '携带原检查单' },
-  ])
-  assert.equal(hasRecognition([{ recognized_text: null }]), false)
-  assert.equal(hasRecognition([{ recognized_text: '   ' }]), false)
-  assert.equal(hasRecognition([{ recognized_text: '复查记录' }]), true)
-  assert.equal(issueText('no_text'), '尚未识别，请等待或重试')
-  assert.equal(statusLabel('needs_confirmation'), '待逐项核对')
-})
-
-test('文件附件：逐项确认未完成时不能进入问询', () => {
-  const pages = [{ page: 1, original_text: '第一行\n第二行', recognized_text: null }]
-  const one = ['1:1']
-  const state = confirmProgress(pages, one)
-  assert.equal(state.total, 2)
-  assert.equal(state.done, 1)
-  assert.equal(state.pending, 1)
-  assert.equal(state.complete, false)
-  assert.equal(confirmProgress(pages, ['1:1', '1:2']).complete, true)
-  assert.equal(confirmProgress([], []).complete, false)
-  const text = confirmationText([
-    { page: 1, line: 2, confirmed_text: '携带原检查单' },
-  ])
-  assert.equal(text, '第 1 页 第 2 行：携带原检查单')
-  assert.doesNotMatch(text, /诊断|分级|眼压/)
-})
-
-test('文件附件：客户端硬性限制与不支持类型', () => {
-  assert.equal(fileError(null), '请先选择文件。')
-  assert.match(fileError({ name: 'a.pdf', size: 11 * 1024 * 1024, type: 'application/pdf' }), /10 MiB/)
-  assert.match(fileError({ name: 'a.gif', size: 100, type: 'image/gif' }), /PDF、JPEG 或 PNG/)
-  assert.equal(fileError({ name: 'a.png', size: 100, type: 'image/png' }), '')
 })

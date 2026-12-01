@@ -6,12 +6,11 @@ import ChildVisionPlan from './eyeRecords/ChildVisionPlan.jsx'
 import CareNavPage from './careNav/CareNavPage.jsx'
 import CampusDetailPage from './careNav/CampusDetailPage.jsx'
 import ClinicGuidePage from './clinicGuide/ClinicGuidePage.jsx'
-import FilesPage from './files/FilesPage.jsx'
 import LoginView from './login/LoginView.jsx'
 import VisitPrep from './VisitPrep.jsx'
 import { fetchMe, getToken, subscribeToToken } from '../api.js'
 import {
-  ARCHIVE_PATH, CARE_NAV_PATH, CLINIC_GUIDE_PATH, DOCTOR_PATH, EDIT_PATH, FILES_PATH, GROWTH_PATH,
+  ARCHIVE_PATH, CARE_NAV_PATH, CLINIC_GUIDE_PATH, DOCTOR_PATH, EDIT_PATH, GROWTH_PATH,
   HOME_PATH, LIST_PATH, LOGIN_PATH, PAGE_TITLES, PLAN_PATH, isVisitPath, isCampusDetailPath,
   loginHref, campusDetailId,
 } from '../routes.js'
@@ -173,7 +172,6 @@ export default function ProjectShell({ DoctorWorkspace }) {
       {page === CLINIC_GUIDE_PATH ? (
         <ClinicGuidePage onLogin={() => open(loginHref(CLINIC_GUIDE_PATH))} onNavigate={navigate} />
       ) : null}
-      {page === FILES_PATH ? <FilesPage onNavigate={navigate} /> : null}
     </>
   )
 

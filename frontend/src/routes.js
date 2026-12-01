@@ -20,8 +20,6 @@ export const CARE_NAV_PATH = '/care-navigation'
 export const CAMPUS_DETAIL_PREFIX = '/care-navigation/campus/'
 /** 门诊宣教与复查服务（机构端 + 患者扫码端）。 */
 export const CLINIC_GUIDE_PATH = '/clinic-guide'
-/** 文件与附件（集成进患者问询）。 */
-export const FILES_PATH = '/files'
 /** 就诊准备单编辑页。 */
 export const EDIT_PATH = '/visit-prep'
 /** 我的准备单列表页。 */
@@ -41,7 +39,6 @@ export const PAGE_TITLES = {
   [PLAN_PATH]: '儿童视力规划 | OcuPanel',
   [CARE_NAV_PATH]: '就医导航 | OcuPanel',
   [CLINIC_GUIDE_PATH]: '门诊宣教与复查服务 | OcuPanel',
-  [FILES_PATH]: '文件与附件 | OcuPanel',
   [EDIT_PATH]: '就诊准备单 | OcuPanel',
   [LIST_PATH]: '我的准备单 | OcuPanel',
   [LOGIN_PATH]: '登录 | OcuPanel',
