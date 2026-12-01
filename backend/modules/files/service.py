@@ -27,6 +27,7 @@ from .schemas import (
 
 MAX_BYTES = 10 * 1024 * 1024
 MAX_PAGES = 30
+MAX_PHOTO_PIXELS = 24_000_000
 MAX_TOTAL_CONFIRMED = 4000
 NOTICE = "机器识别，需人工核对；系统不自动诊断、不自动填写检查值、不改变分级。"
 CONFIRM_NOTICE = "机器识别，需人工核对。"
@@ -151,6 +152,38 @@ def content(identity: Identity, attachment_id: str) -> tuple[bytes, str]:
     row = authorize_attachment(identity, attachment_id)
     suffix = PureWindowsPath(row["file_name"]).suffix.lower()
     return row["file_blob"], CONTENT_TYPES.get(suffix, "application/octet-stream")
+
+
+def photo_for_chat(user_id: str, session_id: str, attachment_id: str) -> tuple[str, str, bytes]:
+    from PIL import Image, UnidentifiedImageError
+
+    row = chat_attachment(user_id, session_id, attachment_id)
+    data = row["file_blob"]
+    if len(data) > MAX_BYTES:
+        raise ApplicationError(413, "文件超过 10 MiB")
+    mime = photo_mime(data)
+    if mime is None:
+        raise ApplicationError(415, "图片识别支持 JPEG 和 PNG 附件")
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            if image.width * image.height > MAX_PHOTO_PIXELS:
+                raise ApplicationError(413, "图片超过 2400 万像素")
+            if getattr(image, "n_frames", 1) != 1:
+                raise ApplicationError(415, "请选择单帧图片")
+            image.load()
+    except Image.DecompressionBombError:
+        raise ApplicationError(413, "图片超过 2400 万像素") from None
+    except (UnidentifiedImageError, OSError, SyntaxError, ValueError):
+        raise ApplicationError(422, "图片损坏或不可读") from None
+    return row["file_name"], mime, data
+
+
+def photo_mime(data: bytes) -> str | None:
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    return None
 
 
 def read_for_chat(user_id: str, session_id: str, attachment_id: str) -> tuple[str, str, bytes | None]:

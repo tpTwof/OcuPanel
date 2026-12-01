@@ -107,11 +107,13 @@
 
 ## 4. 文件与聊天附件
 
-`POST /api/patient/sessions/{id}/attachments` 接收 multipart 的重复 `files` 字段。支持 PDF、DOCX、TXT、Markdown、CSV、JPEG 和 PNG。单个最多 10 MiB，每次最多 10 个、合计最多 25 MiB。上传成功后在对话中请求 Agent 读取、整理或比较。附件内容通过会话内的 `read` 工具读取。旧粘贴资料入口返回 410。
+`POST /api/patient/sessions/{id}/attachments` 接收 multipart 的重复 `files` 字段。支持 PDF、DOCX、TXT、Markdown、CSV、JPEG 和 PNG。单个最多 10 MiB，每次最多 10 个、合计最多 25 MiB。上传成功后在对话中请求 Agent 读取、整理或比较。Agent 用 `read` 提取文档文字，用 `ocr(attachment_id, page=1)` 将 JPEG、PNG 或指定 PDF 页交给在线视觉模型识别。图片固定为第 1 页，PDF 页码从 1 开始。识别结果提供当前页、总页数、识别文本和可读状态。两个工具都校验账号和会话归属。旧粘贴资料入口返回 410。
 
 上传成功后返回本会话的全部附件，每项含 `attachment_id`、`file_name`、`size_bytes`。发送消息时把这一轮要带的附件放进 `attachment_ids`，它会写进该条消息的 `meta.attachment_ids`，前端据此在消息气泡外显示图片或文件名；同一附件仍可由 `read` 工具读取。
 
 `GET /api/files/attachments/{id}/content` 原样返回附件字节，媒体类型按扩展名给出（`image/png`、`application/pdf` 等），鉴权与删除接口一致：非所属账号 404。前端用它渲染图片缩略图，文档仍只显示文件名。删除未发送的附件用 `DELETE /api/files/attachments/{id}`。
+
+聊天 Agent 优先用 `inspect_image(attachment_id)` 识别 JPEG、PNG。确认是单眼彩色眼底照时返回画质和后续使用结论。文字图走 OCR，其他图片使用常规视觉描述。工具结果由聊天 Agent 整理进原有 NDJSON 回复。[工具字段与分流规则](眼底分析/接口文档.md#聊天附件与-agent-工具)
 
 ## 5. 聊天列表操作（已实现）
 

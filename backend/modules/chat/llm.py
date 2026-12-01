@@ -23,6 +23,7 @@ from collections.abc import Callable
 from typing import Any, Sequence
 
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, SystemMessage
+from langgraph.constants import TAG_NOSTREAM
 
 from core import config
 
@@ -259,7 +260,9 @@ class LLMClient:
             {"type": "image_url", "image_url": {"url": data_url}},
         ])
         try:
-            return _normalize_text(self._build_client().invoke([message]))
+            # 视觉调用可能发生在 Agent 工具内，结果只交回工具。
+            result = self._build_client().invoke([message], config={"tags": [TAG_NOSTREAM]})
+            return _normalize_text(result)
         except Exception as exc:
             raise LLMUnavailable(describe_llm_error(exc, self.base_url)) from exc
 

@@ -27,7 +27,8 @@ Linux 和 macOS 可用 `python3.13 -m venv .venv` 创建环境，再以 `./.venv
 
 服务端配置集中在 [`backend/.env.example`](.env.example)，修改本地 `backend/.env` 后重启服务。
 
-- 平台对话由 `PLATFORM_LLM_API_KEY`、`PLATFORM_LLM_BASE_URL` 和 `PLATFORM_LLM_MODEL` 配置，使用支持流式工具调用的 OpenAI 兼容模型。凭据留空时，问询仍可按本地规则与模板运行。
+- 平台对话由 `PLATFORM_LLM_API_KEY`、`PLATFORM_LLM_BASE_URL` 和 `PLATFORM_LLM_MODEL` 配置，使用支持流式工具调用的 OpenAI 兼容模型。平台模型不可用时，聊天显示生成错误。
+- 聊天图片的类型识别、画质评估和 OCR 使用同一平台模型的视觉输入。扫描版 PDF 由 PDFium 渲染为单页图片，再交给模型识别。
 - 语料检索、资料收集和数据保留的设置按用途列在配置模板中。真实资料收集的开关默认关闭，具体影响见各业务 README。
 - 上面的 Uvicorn 命令通过 `--host` 和 `--port` 指定监听地址。前端联调时，Vite 的代理地址应指向同一后端。
 
