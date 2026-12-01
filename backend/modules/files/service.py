@@ -186,6 +186,35 @@ def photo_mime(data: bytes) -> str | None:
     return None
 
 
+def record_fundus_review(user_id: str, session_id: str, attachment_id: str, data: bytes,
+                         image_type: str, quality: str | None, eligible: bool | None,
+                         started_at: float) -> None:
+    try:
+        row = chat_attachment(user_id, session_id, attachment_id)
+    except ApplicationError as error:
+        if error.status_code == 404:
+            return
+        raise
+    if row["file_blob"] == data:
+        repository.save_fundus_review(
+            attachment_id, hashlib.sha256(data).hexdigest(), image_type, quality, eligible, started_at,
+        )
+
+
+def fundus_research_photo(user_id: str, session_id: str, attachment_id: str) -> bytes | None:
+    with db.transaction(write=False):
+        row = chat_attachment(user_id, session_id, attachment_id)
+        review = repository.get_fundus_review(attachment_id)
+    if row["retention_until"] <= datetime.now(_ZONE).date().isoformat():
+        raise ApplicationError(404, "附件不存在")
+    data = row["file_blob"]
+    if (review is not None and review["image_type"] == "fundus"
+            and review["quality"] in {"good", "usable"} and review["eligible"] == 1
+            and review["image_sha256"] == hashlib.sha256(data).hexdigest()):
+        return data
+    return None
+
+
 def read_for_chat(user_id: str, session_id: str, attachment_id: str) -> tuple[str, str, bytes | None]:
     """读取会话附件。图片字节交给调用方的在线模型。"""
     row = chat_attachment(user_id, session_id, attachment_id)

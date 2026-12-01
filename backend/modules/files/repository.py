@@ -37,6 +37,15 @@ CREATE INDEX IF NOT EXISTS file_attachment_owner ON file_attachments(owner_user_
 CREATE INDEX IF NOT EXISTS file_attachment_guest ON file_attachments(guest_key_hash, created_at);
 CREATE INDEX IF NOT EXISTS file_attachment_retention ON file_attachments(retention_until);
 
+CREATE TABLE IF NOT EXISTS file_fundus_reviews (
+    attachment_id TEXT PRIMARY KEY REFERENCES file_attachments(attachment_id) ON DELETE CASCADE,
+    image_sha256 TEXT NOT NULL,
+    image_type TEXT NOT NULL,
+    quality TEXT,
+    eligible INTEGER,
+    started_at REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS file_confirmations (
     id             TEXT PRIMARY KEY,
     attachment_id  TEXT NOT NULL REFERENCES file_attachments(attachment_id) ON DELETE CASCADE,
@@ -100,6 +109,28 @@ def get_attachment(attachment_id: str) -> sqlite3.Row | None:
     with db.connect() as conn:
         return conn.execute(
             "SELECT * FROM file_attachments WHERE attachment_id = ?", (attachment_id,)
+        ).fetchone()
+
+
+def save_fundus_review(attachment_id: str, image_sha256: str, image_type: str,
+                       quality: str | None, eligible: bool | None, started_at: float) -> None:
+    with db.connect() as conn:
+        conn.execute(
+            """INSERT INTO file_fundus_reviews
+               (attachment_id, image_sha256, image_type, quality, eligible, started_at)
+               SELECT attachment_id, ?, ?, ?, ?, ? FROM file_attachments WHERE attachment_id = ?
+               ON CONFLICT(attachment_id) DO UPDATE SET
+                   image_sha256=excluded.image_sha256, image_type=excluded.image_type,
+                   quality=excluded.quality, eligible=excluded.eligible, started_at=excluded.started_at
+               WHERE excluded.started_at >= file_fundus_reviews.started_at""",
+            (image_sha256, image_type, quality, eligible, started_at, attachment_id),
+        )
+
+
+def get_fundus_review(attachment_id: str) -> sqlite3.Row | None:
+    with db.connect() as conn:
+        return conn.execute(
+            "SELECT * FROM file_fundus_reviews WHERE attachment_id = ?", (attachment_id,),
         ).fetchone()
 
 

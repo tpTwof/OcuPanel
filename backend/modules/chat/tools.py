@@ -12,6 +12,7 @@ from typing import Annotated, Literal
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
+from core import db
 from core.exceptions import ApplicationError
 from modules.chat.image_review import review_image
 from modules.chat.llm import LLMClient
@@ -68,6 +69,7 @@ class TurnTools:
         @tool
         def inspect_image(attachment_id: str) -> dict:
             """识别本会话的 JPEG 或 PNG。确认是单眼彩色眼底照时评估画质，其他图片按内容读取。"""
+            started_at = db.now()
             try:
                 name, mime, data = files.photo_for_chat(self.user_id, self.session_id, attachment_id)
             except ApplicationError as error:
@@ -78,6 +80,10 @@ class TurnTools:
             result = review_image(
                 lambda prompt: self.client.vision(prompt, data_url).strip(),
                 lambda: self._transcribe(data_url),
+            )
+            files.record_fundus_review(
+                self.user_id, self.session_id, attachment_id, data,
+                result["image_type"], result.get("quality"), result["eligible_for_fundus_review"], started_at,
             )
             return {"name": name, **result}
 
