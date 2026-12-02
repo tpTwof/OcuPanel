@@ -741,7 +741,7 @@ CREATE TABLE IF NOT EXISTS care_turns (
 CREATE INDEX IF NOT EXISTS idx_care_turn_session ON care_turns(session_id, updated_at);
 
 -- 多步任务：一次建议流程 / 技能处理一条 run。
--- state_json 只放结构化事实（待确认项、关键字段），不放患者原文。
+-- state_json 保存结构化任务状态与恢复请求快照。附件正文由各自的存储路径管理。
 CREATE TABLE IF NOT EXISTS care_runs (
     id                TEXT PRIMARY KEY,
     session_id        TEXT NOT NULL REFERENCES care_sessions(id) ON DELETE CASCADE,

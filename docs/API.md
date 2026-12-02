@@ -68,7 +68,7 @@
 
 会话详情返回 `session`、`messages`、`attachments`、`reminders`、`pending` 与摘要。建议就是一条普通消息，`kind` 为 `advice`。
 
-`pending` 是本会话里仍在生成的多步任务（目前是建议流程），每项含 `client_message_id`、`flow`、`status`、`updated_at`、`stale` 和 `steps_done`。`stale` 为 `true` 表示超过 `CHAT_TURN_STALE_SECONDS` 没有推进，前端可以提示"上次中断，继续"，并用原 `client_message_id` 加 `resume=true` 重发；没有未完成任务时为空数组。
+`pending` 是本会话里仍在生成的建议、OCR 或眼底分析任务，每项含 `client_message_id`、`flow`、`status`、`updated_at`、`stale` 和 `steps_done`。`stale` 为 `true` 表示超过 `CHAT_TURN_STALE_SECONDS` 没有推进，前端可以提示"上次中断，继续"，并用原 `client_message_id` 加 `resume=true` 重发。没有处于生成中的任务时返回空数组。
 
 ### 2.11 删除问询及资料
 
@@ -89,7 +89,7 @@
 | `client_message_id` | 必填，本轮幂等键。同一 ID 和内容复用已保存结果，内容变化返回 409 |
 | `text` | 患者这一轮说的话。最长 16,000 字（`CHAT_INPUT_MAX_CHARS`）。单发 `/suggest` 时按「给我一份建议」保存 |
 | `want_advice` | 前端发送 `/suggest` 时为 `true`，可省略正文。回复建议追问时直接发送即可 |
-| `resume` | 可选，恢复被中断的建议流程。用原 `client_message_id` 重发时带上，服务端复用已完成的步骤与状态块 |
+| `resume` | 可选。仅用原 `client_message_id` 加 `resume=true` 可继续建议、OCR 或眼底任务。模型失败后服务端从任务快照恢复原输入及附件，复用已完成步骤。若该消息已成功保存，则回放原回复。 |
 | `skill` | 可选，`ocr` 或 `fundus`，需带本轮附件。与 `want_advice=true` 互斥 |
 | `quote_message_id`、`corrects_message_id` | 可选会话内引用，两者至多一项 |
 | `attachment_ids` | 可选，本轮关联的本会话附件 ID。普通对话的附件用于展示 |
