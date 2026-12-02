@@ -470,7 +470,8 @@ class DialogueTests(ApiTestCase):
     # 输入与幂等
     # ------------------------------------------------------------------
     def test_input_is_limited_and_unknown_fields_are_rejected(self):
-        sensitive = "合成待保护文本" * 800
+        # 单条输入上限 16,000 字符；这里用 16,800 字符验证拒绝，且回显不带原文。
+        sensitive = "合成待保护文本" * 2400
         response = self.client.post(
             f"/api/patient/sessions/{self.session_id}/messages",
             headers={**self.headers, "Accept": "application/x-ndjson"},

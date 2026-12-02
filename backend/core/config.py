@@ -44,6 +44,28 @@ LLM_MAX_RETRIES = int(os.getenv("LLM_MAX_RETRIES", "1"))
 # 关闭 DeepSeek 的 thinking 模式以显著提速（1=关闭，默认关闭 thinking）
 LLM_DISABLE_THINKING = (os.getenv("LLM_DISABLE_THINKING", "1") != "0")
 
+# 上下文预算（按 token 估算，见 modules/chat/budget.py）。
+# 历史给大头、工具输出给小头：工具结果只活在当前轮、不进历史。
+CHAT_HISTORY_TOKENS = int(os.getenv("CHAT_HISTORY_TOKENS", "48000"))
+# 最近保留全文的轮数；更早的轮次压缩成摘录。
+CHAT_RECENT_TURNS = int(os.getenv("CHAT_RECENT_TURNS", "8"))
+# 单条用户输入上限（字符）。原来 4000，放不下粘贴的检查单。
+CHAT_INPUT_MAX_CHARS = int(os.getenv("CHAT_INPUT_MAX_CHARS", "16000"))
+CHAT_OUTPUT_TOKENS = int(os.getenv("CHAT_OUTPUT_TOKENS", "4096"))
+# 单次工具输出与整轮工具输出的上限（token 估算）。
+CHAT_TOOL_OUTPUT_TOKENS = int(os.getenv("CHAT_TOOL_OUTPUT_TOKENS", "10000"))
+CHAT_TOOL_TOTAL_TOKENS = int(os.getenv("CHAT_TOOL_TOTAL_TOKENS", "12000"))
+for _budget_name, _budget_value in (
+    ("CHAT_HISTORY_TOKENS", CHAT_HISTORY_TOKENS),
+    ("CHAT_RECENT_TURNS", CHAT_RECENT_TURNS),
+    ("CHAT_INPUT_MAX_CHARS", CHAT_INPUT_MAX_CHARS),
+    ("CHAT_OUTPUT_TOKENS", CHAT_OUTPUT_TOKENS),
+    ("CHAT_TOOL_OUTPUT_TOKENS", CHAT_TOOL_OUTPUT_TOKENS),
+    ("CHAT_TOOL_TOTAL_TOKENS", CHAT_TOOL_TOTAL_TOKENS),
+):
+    if _budget_value <= 0:
+        raise ValueError(f"{_budget_name} must be positive")
+
 # 患者问询
 # 旧版本访客会话保留天数，供启动时清理存量。
 PATIENT_GUEST_RETENTION_DAYS = int(os.getenv("PATIENT_GUEST_RETENTION_DAYS", "30"))

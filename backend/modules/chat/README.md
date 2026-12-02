@@ -5,7 +5,9 @@
 - `chat/` 顶层的 `router.py`、`service.py`、`repository.py` 处理消息、会话、取消和保存。`agent.py` 提供提示词、五段模板与段名判定，`tools.py` 注册附件读取、科普检索与读数比较，`streaming.py` 输出 NDJSON。
 - `utils/` 处理提醒、摘要和个人记录。摘要就是那条建议的全文快照。
 
-发送 `/suggest` 时带上 `want_advice=true`。模型判断信息足够就按五段模板写，信息不足时一次只问一个最关键的问题。单发命令按「给我一份建议」发送并保存。患者在追问后直接回复即可续接建议。建议轮可以通过 `read(attachment_id)` 提取本轮选择的文档文字。
+发送 `/suggest` 时带上 `want_advice=true`。模型判断信息足够就按五段模板写，信息不足时一次只问一个最关键的问题。单发命令按「给我一份建议」发送并保存。患者在追问后直接回复即可续接建议。建议轮可以通过 `read(attachment_id, offset=0)` 提取本轮选择的文档文字。
+
+上下文按 token 预算（`CHAT_HISTORY_TOKENS` 等，见 `core/config.py`）：历史默认 48k token，最近 8 轮保留全文、更早轮次压缩成摘录；单条输入 16k 字符；输出 4k token。工具输出按单次 10k、整轮 12k token 截断，`read` 返回 `total_chars`/`truncated`/`next_offset`，用同一 `attachment_id` 加 `next_offset` 续读；`ocr` 用 `next_page` 续页。每轮记录模型 usage（prompt/completion/缓存命中 token），不写患者原文。
 
 普通上传与发送只保存和展示附件。发送 `/ocr` 时，服务用 `ocr(attachment_id, page=1)` 抄录 JPEG、PNG 或 PDF 指定页，由 Agent 整理文字识别结果。
 

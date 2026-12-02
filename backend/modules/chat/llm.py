@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from typing import Any, Sequence
 
@@ -26,6 +27,8 @@ from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, Sys
 from langgraph.constants import TAG_NOSTREAM
 
 from core import config
+
+logger = logging.getLogger(__name__)
 
 
 class LLMUnavailable(RuntimeError):
@@ -226,17 +229,27 @@ class LLMClient:
             from langchain.agents import create_agent
 
             model = self._build_client().model_copy(update={
-                "temperature": 0.3, "max_tokens": 1536,
+                "temperature": 0.3, "max_tokens": config.CHAT_OUTPUT_TOKENS,
                 "extra_body": _thinking_options(self.base_url),
             })
             agent = create_agent(model, tools=list(tools), system_prompt=system)
             pieces: list[str] = []
+            usage: dict[str, int] = {}
             for event in agent.stream({"messages": messages}, config={"recursion_limit": 12},
                                       stream_mode=["messages"], version="v2"):
                 message = event["data"][0]
                 # 只取模型自己写的文字：工具返回的内容也会出现在这条流里。
                 if not isinstance(message, (AIMessage, AIMessageChunk)):
                     continue
+                meta = getattr(message, "usage_metadata", None)
+                if meta:
+                    # 分片里的用量通常是累计值，直接覆盖；真实计费以网关为准。
+                    details = meta.get("input_token_details") or {}
+                    usage = {
+                        "prompt": int(meta.get("input_tokens") or 0),
+                        "completion": int(meta.get("output_tokens") or 0),
+                        "cached": int(details.get("cache_read") or 0),
+                    }
                 text = _chunk_text(message)
                 if text:
                     pieces.append(text)
@@ -244,6 +257,11 @@ class LLMClient:
                         on_text(text)
         except Exception as exc:
             raise LLMUnavailable(describe_llm_error(exc, self.base_url)) from exc
+        if usage:
+            logger.info(
+                "chat_usage model=%s prompt_tokens=%s completion_tokens=%s cached_tokens=%s",
+                self.model, usage["prompt"], usage["completion"], usage["cached"],
+            )
         reply = "".join(pieces).strip()
         if not reply:
             raise LLMUnavailable("模型未返回可用文本。")

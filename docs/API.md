@@ -85,7 +85,7 @@
 | 字段 | 用途 |
 | --- | --- |
 | `client_message_id` | 必填，本轮幂等键。同一 ID 和内容复用已保存结果，内容变化返回 409 |
-| `text` | 患者这一轮说的话。最长 4,000 字。单发 `/suggest` 时按「给我一份建议」保存 |
+| `text` | 患者这一轮说的话。最长 16,000 字（`CHAT_INPUT_MAX_CHARS`）。单发 `/suggest` 时按「给我一份建议」保存 |
 | `want_advice` | 前端发送 `/suggest` 时为 `true`，可省略正文。回复建议追问时直接发送即可 |
 | `skill` | 可选，`ocr` 或 `fundus`，需带本轮附件。与 `want_advice=true` 互斥 |
 | `quote_message_id`、`corrects_message_id` | 可选会话内引用，两者至多一项 |

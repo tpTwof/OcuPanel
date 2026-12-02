@@ -1,8 +1,10 @@
 """Agent 可用的工具：读取附件、检索科普、比较眼压读数。
 
 工具只返回数据，不判断处置；回复怎么写由模型决定。
+工具输出按 token 预算截断：截断时显式返回 `truncated` 与续读位置，而不是静默切尾。
 """
 
+import json
 from base64 import b64encode
 from dataclasses import dataclass
 from datetime import date
@@ -12,8 +14,9 @@ from typing import Literal
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
-from core import db
+from core import config, db
 from core.exceptions import ApplicationError
+from modules.chat.budget import estimate_tokens, fit
 from modules.chat.image_review import review_image
 from modules.chat.llm import LLMClient
 from modules.files import service as files
@@ -55,12 +58,28 @@ class TurnTools:
     user_id: str
     session_id: str
     client: LLMClient
+    # 本轮已用掉的工具输出预算（token 估算），跨工具累计。
+    tool_tokens: int = 0
+
+    def _take(self, text: str) -> tuple[str, bool]:
+        """按单次与整轮预算取一段前缀；返回 (内容, 是否截断)。"""
+        remaining = max(0, config.CHAT_TOOL_TOTAL_TOKENS - self.tool_tokens)
+        budget = min(config.CHAT_TOOL_OUTPUT_TOKENS, remaining)
+        if budget <= 0:
+            return "", bool(text)
+        piece, truncated = fit(text, budget)
+        self.tool_tokens += estimate_tokens(piece)
+        return piece, truncated
+
+    def _charge(self, text: str) -> None:
+        """把没有截断语义的小结果也计入整轮预算。"""
+        self.tool_tokens += estimate_tokens(text)
 
     def _transcribe(self, data_url: str) -> str:
         text = self.client.vision(IMAGE_READ_INSTRUCTION, data_url).strip()
         if text == "［无法辨认］":
             return ""
-        return text[:16000]
+        return text
 
     @staticmethod
     def _data_url(mime: str, image: bytes) -> str:
@@ -92,15 +111,21 @@ class TurnTools:
                 raise
             return {"error": error.detail}
         content = self._transcribe(self._data_url(image.mime, image.data))
+        piece, truncated = self._take(content)
+        if truncated and not piece:
+            return {"error": "本轮工具输出预算已用完", "page": page, "page_count": image.page_count}
         return {
             "name": image.name, "page": page, "page_count": image.page_count,
-            "content": content, "readable": bool(content),
+            "content": piece, "total_chars": len(content), "truncated": truncated,
+            "next_page": page + 1 if truncated and page < image.page_count else None,
+            "readable": bool(piece),
         }
 
     def bind(self, document_ids: frozenset[str] = frozenset()):
         @tool
-        def read(attachment_id: str) -> dict:
-            """提取本轮建议所附的文档文字。"""
+        def read(attachment_id: str, offset: int = 0) -> dict:
+            """提取本轮建议所附的文档文字。超过单次上限时返回 truncated 与 next_offset，
+            用同一个 attachment_id 和 next_offset 续读。"""
             if attachment_id not in document_ids:
                 return {"error": "附件不存在"}
             try:
@@ -109,12 +134,28 @@ class TurnTools:
                 if error.status_code not in {404, 415}:
                     raise
                 return {"error": error.detail}
-            return {"name": name, "content": content, "readable": bool(content)}
+            total = len(content)
+            start = max(0, int(offset))
+            if start >= total:
+                return {"name": name, "content": "", "offset": start, "total_chars": total,
+                        "truncated": False, "next_offset": None, "readable": bool(content)}
+            piece, truncated = self._take(content[start:])
+            if truncated and not piece:
+                return {"error": "本轮工具输出预算已用完", "name": name,
+                        "total_chars": total, "offset": start}
+            return {
+                "name": name, "content": piece, "offset": start, "total_chars": total,
+                "truncated": truncated,
+                "next_offset": start + len(piece) if truncated else None,
+                "readable": bool(content),
+            }
 
         @tool
         def search_education(query: str) -> list[dict]:
             """检索眼健康科普，用于解释概念、检查和可能的原因。"""
-            return retrieve_patient_education(query)
+            result = retrieve_patient_education(query)
+            self._charge(json.dumps(result, ensure_ascii=False))
+            return result
 
         tools = [search_education, compare_readings]
         if document_ids:
