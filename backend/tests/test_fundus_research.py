@@ -3,11 +3,12 @@
 import io
 import unittest
 from dataclasses import replace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from PIL import Image
 
 from test_chat_routes import ApiTestCase
+from core import db
 from core.exceptions import ApplicationError
 from modules.chat.image_review import CLASSIFY_IMAGE
 from modules.chat.tools import TurnTools
@@ -43,9 +44,7 @@ class AttachmentResearchTests(ApiTestCase):
         client.vision.side_effect = lambda prompt, _: (
             "fundus" if prompt == CLASSIFY_IMAGE else f'{{"quality":"{quality}","issues":[]}}'
         )
-        inspect = next(tool for tool in TurnTools(self.owner, self.session, client).bind()
-                       if tool.name == "inspect_image")
-        return inspect.invoke({"attachment_id": attachment_id})
+        return TurnTools(self.owner, self.session, client).inspect_image(attachment_id)
 
     def test_clear_and_usable_pass_the_same_unmodified_original(self):
         for quality, score, signal in (
@@ -95,6 +94,23 @@ class AttachmentResearchTests(ApiTestCase):
         self.assertIsNone(files.fundus_research_photo(self.owner, self.session, attachment))
         self.client.delete(f"/api/files/attachments/{attachment}", headers=self.headers)
         self.assertIsNone(repository.get_fundus_review(attachment))
+
+    def test_enabled_chat_research_runs_only_for_a_current_approved_review(self):
+        attachment = self._upload()
+        scorer = Mock(return_value=[0.42])
+        with patch("core.config.FUNDUS_RESEARCH_ASSETS", "assets"), patch(
+            "modules.fundus_research.chat._scorer", return_value=scorer,
+        ):
+            self._inspect(attachment, "usable")
+            scorer.assert_called_once_with([self.original])
+            with db.connect() as conn:
+                result = conn.execute("SELECT status, score FROM file_fundus_research_results").fetchone()
+            self.assertEqual(tuple(result), ("completed", 0.42))
+            self._inspect(attachment, "reject")
+            scorer.assert_called_once()
+            with db.connect() as conn:
+                result = conn.execute("SELECT status FROM file_fundus_research_results").fetchone()
+            self.assertIsNone(result)
 
 
 class ResearchOutputTests(unittest.TestCase):

@@ -68,8 +68,9 @@ def check_attachment(
     user_id: str, session_id: str, attachment_id: str,
     score_batch: Callable[[Sequence[bytes]], Sequence[float]],
     *, threshold: float | None = None, missing_required_field: bool = False,
+    reviewed_at: float | None = None,
 ) -> ResearchResult:
-    photo = fundus_research_photo(user_id, session_id, attachment_id)
+    photo = fundus_research_photo(user_id, session_id, attachment_id, reviewed_at=reviewed_at)
     if photo is None:
         return ResearchResult(attachment_id, "not_eligible", "first_layer_not_approved")
     if missing_required_field:

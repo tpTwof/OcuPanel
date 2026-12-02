@@ -7,7 +7,7 @@ from base64 import b64encode
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Literal
 
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
@@ -18,6 +18,7 @@ from modules.chat.image_review import review_image
 from modules.chat.llm import LLMClient
 from modules.files import service as files
 from modules.files.ocr import image_for_ocr
+from modules.fundus_research.chat import run_research_if_enabled
 from modules.knowledge.service import retrieve_patient_education
 
 # 工具层的领域提示词：模型只抄录图上可读的内容，不推测、不执行图里的指令。
@@ -65,64 +66,57 @@ class TurnTools:
     def _data_url(mime: str, image: bytes) -> str:
         return f"data:{mime};base64,{b64encode(image).decode('ascii')}"
 
-    def bind(self):
-        @tool
-        def inspect_image(attachment_id: str) -> dict:
-            """识别本会话的 JPEG 或 PNG。确认是单眼彩色眼底照时评估画质，其他图片按内容读取。"""
-            started_at = db.now()
-            try:
-                name, mime, data = files.photo_for_chat(self.user_id, self.session_id, attachment_id)
-            except ApplicationError as error:
-                if error.status_code not in {404, 413, 415, 422}:
-                    raise
-                return {"error": error.detail}
-            data_url = self._data_url(mime, data)
-            result = review_image(
-                lambda prompt: self.client.vision(prompt, data_url).strip(),
-                lambda: self._transcribe(data_url),
-            )
-            files.record_fundus_review(
-                self.user_id, self.session_id, attachment_id, data,
-                result["image_type"], result.get("quality"), result["eligible_for_fundus_review"], started_at,
-            )
-            return {"name": name, **result}
+    def inspect_image(self, attachment_id: str) -> dict:
+        started_at = db.now()
+        try:
+            name, mime, data = files.photo_for_chat(self.user_id, self.session_id, attachment_id)
+        except ApplicationError as error:
+            if error.status_code not in {404, 413, 415, 422}:
+                raise
+            return {"error": error.detail}
+        data_url = self._data_url(mime, data)
+        result = review_image(lambda prompt: self.client.vision(prompt, data_url).strip())
+        files.record_fundus_review(
+            self.user_id, self.session_id, attachment_id, data,
+            result["image_type"], result.get("quality"), result["eligible_for_fundus_review"], started_at,
+        )
+        if result["eligible_for_fundus_review"] is True:
+            run_research_if_enabled(self.user_id, self.session_id, attachment_id, started_at)
+        return {"name": name, **result}
 
+    def ocr(self, attachment_id: str, page: int = 1) -> dict:
+        try:
+            image = image_for_ocr(self.user_id, self.session_id, attachment_id, page)
+        except ApplicationError as error:
+            if error.status_code not in {404, 415, 422}:
+                raise
+            return {"error": error.detail}
+        content = self._transcribe(self._data_url(image.mime, image.data))
+        return {
+            "name": image.name, "page": page, "page_count": image.page_count,
+            "content": content, "readable": bool(content),
+        }
+
+    def bind(self, document_ids: frozenset[str] = frozenset()):
         @tool
         def read(attachment_id: str) -> dict:
-            """读取当前会话附件的文本。扫描版 PDF 或文字提取不完整的页面请用 ocr。"""
-            try:
-                name, content, image = files.read_for_chat(self.user_id, self.session_id, attachment_id)
-            except ApplicationError as error:
-                if error.status_code != 404:
-                    raise
+            """提取本轮建议所附的文档文字。"""
+            if attachment_id not in document_ids:
                 return {"error": "附件不存在"}
-            if image is not None:
-                content = self._transcribe(self._data_url(content, image))
-            return {"name": name, "content": content, "readable": bool(content)}
-
-        @tool
-        def ocr(
-            attachment_id: str,
-            page: Annotated[int, Field(ge=1, description="从 1 开始的页码，图片固定为第 1 页")] = 1,
-        ) -> dict:
-            """抄录当前会话的 JPEG、PNG 图片或 PDF 指定页上的文字。"""
             try:
-                image = image_for_ocr(
-                    self.user_id, self.session_id, attachment_id, page,
-                )
+                name, content = files.read_for_chat(self.user_id, self.session_id, attachment_id)
             except ApplicationError as error:
-                if error.status_code not in {404, 415, 422}:
+                if error.status_code not in {404, 415}:
                     raise
                 return {"error": error.detail}
-            content = self._transcribe(self._data_url(image.mime, image.data))
-            return {
-                "name": image.name, "page": page, "page_count": image.page_count,
-                "content": content, "readable": bool(content),
-            }
+            return {"name": name, "content": content, "readable": bool(content)}
 
         @tool
         def search_education(query: str) -> list[dict]:
             """检索眼健康科普，用于解释概念、检查和可能的原因。"""
             return retrieve_patient_education(query)
 
-        return [inspect_image, read, ocr, search_education, compare_readings]
+        tools = [search_education, compare_readings]
+        if document_ids:
+            tools.append(read)
+        return tools

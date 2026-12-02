@@ -35,6 +35,9 @@ PLATFORM_LLM_MODEL = (
 
 DEFAULT_MODEL = "gpt-4.1"
 
+# 设置资产目录才启用聊天眼底技能的第二层研发推理。
+FUNDUS_RESEARCH_ASSETS = (os.getenv("FUNDUS_RESEARCH_ASSETS") or "").strip()
+
 # 单次模型调用超时（秒）与重试次数。不设上限时一个卡住的请求能拖死整条链路。
 LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "60"))
 LLM_MAX_RETRIES = int(os.getenv("LLM_MAX_RETRIES", "1"))

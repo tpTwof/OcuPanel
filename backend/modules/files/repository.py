@@ -46,6 +46,16 @@ CREATE TABLE IF NOT EXISTS file_fundus_reviews (
     started_at REAL NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS file_fundus_research_results (
+    attachment_id TEXT PRIMARY KEY REFERENCES file_fundus_reviews(attachment_id) ON DELETE CASCADE,
+    reviewed_at REAL NOT NULL,
+    model_revision TEXT NOT NULL,
+    task_version TEXT NOT NULL,
+    status TEXT NOT NULL,
+    reason TEXT,
+    score REAL
+);
+
 CREATE TABLE IF NOT EXISTS file_confirmations (
     id             TEXT PRIMARY KEY,
     attachment_id  TEXT NOT NULL REFERENCES file_attachments(attachment_id) ON DELETE CASCADE,
@@ -125,6 +135,11 @@ def save_fundus_review(attachment_id: str, image_sha256: str, image_type: str,
                WHERE excluded.started_at >= file_fundus_reviews.started_at""",
             (image_sha256, image_type, quality, eligible, started_at, attachment_id),
         )
+        conn.execute(
+            """DELETE FROM file_fundus_research_results WHERE attachment_id = ? AND reviewed_at !=
+               (SELECT started_at FROM file_fundus_reviews WHERE attachment_id = ?)""",
+            (attachment_id, attachment_id),
+        )
 
 
 def get_fundus_review(attachment_id: str) -> sqlite3.Row | None:
@@ -132,6 +147,21 @@ def get_fundus_review(attachment_id: str) -> sqlite3.Row | None:
         return conn.execute(
             "SELECT * FROM file_fundus_reviews WHERE attachment_id = ?", (attachment_id,),
         ).fetchone()
+
+
+def save_fundus_research_result(attachment_id: str, reviewed_at: float, model_revision: str,
+                                task_version: str, status: str, reason: str | None, score: float | None) -> None:
+    with db.connect() as conn:
+        conn.execute(
+            """INSERT INTO file_fundus_research_results
+               (attachment_id, reviewed_at, model_revision, task_version, status, reason, score)
+               SELECT attachment_id, started_at, ?, ?, ?, ?, ? FROM file_fundus_reviews
+               WHERE attachment_id = ? AND started_at = ? AND eligible = 1
+               ON CONFLICT(attachment_id) DO UPDATE SET reviewed_at=excluded.reviewed_at,
+                   model_revision=excluded.model_revision, task_version=excluded.task_version,
+                   status=excluded.status, reason=excluded.reason, score=excluded.score""",
+            (model_revision, task_version, status, reason, score, attachment_id, reviewed_at),
+        )
 
 
 def update_extraction(

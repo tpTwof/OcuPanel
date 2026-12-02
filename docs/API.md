@@ -85,10 +85,11 @@
 | 字段 | 用途 |
 | --- | --- |
 | `client_message_id` | 必填，本轮幂等键。同一 ID 和内容复用已保存结果，内容变化返回 409 |
-| `text` | 患者这一轮说的话。最长 4,000 字。点「给我建议」又没写正文时，这一轮按「给我一份建议」发送并保存 |
-| `want_advice` | 点了「给我建议」时为 `true`，可只传它不传 `text`；追问之后的下一条消息会自动续接，不需要再传 |
+| `text` | 患者这一轮说的话。最长 4,000 字。单发 `/suggest` 时按「给我一份建议」保存 |
+| `want_advice` | 前端发送 `/suggest` 时为 `true`，可省略正文。回复建议追问时直接发送即可 |
+| `skill` | 可选，`ocr` 或 `fundus`，需带本轮附件。与 `want_advice=true` 互斥 |
 | `quote_message_id`、`corrects_message_id` | 可选会话内引用，两者至多一项 |
-| `attachment_ids` | 可选，本会话上传附件的 ID。Agent 也能从上下文选择本会话附件 |
+| `attachment_ids` | 可选，本轮关联的本会话附件 ID。普通对话的附件用于展示 |
 
 回复一律逐段流式返回（`Accept: application/x-ndjson`），不存在一次性 JSON 响应。
 
@@ -107,13 +108,13 @@
 
 ## 4. 文件与聊天附件
 
-`POST /api/patient/sessions/{id}/attachments` 接收 multipart 的重复 `files` 字段。支持 PDF、DOCX、TXT、Markdown、CSV、JPEG 和 PNG。单个最多 10 MiB，每次最多 10 个、合计最多 25 MiB。上传成功后在对话中请求 Agent 读取、整理或比较。Agent 用 `read` 提取文档文字，用 `ocr(attachment_id, page=1)` 将 JPEG、PNG 或指定 PDF 页交给在线视觉模型识别。图片固定为第 1 页，PDF 页码从 1 开始。识别结果提供当前页、总页数、识别文本和可读状态。两个工具都校验账号和会话归属。旧粘贴资料入口返回 410。
+`POST /api/patient/sessions/{id}/attachments` 接收 multipart 的重复 `files` 字段。支持 PDF、DOCX、TXT、Markdown、CSV、JPEG 和 PNG。单个最多 10 MiB，每次最多 10 个、合计最多 25 MiB。上传和普通发送只保存与展示附件。建议轮可从本轮关联的文档提取可读文字。旧粘贴资料入口返回 410。
 
-上传成功后返回本会话的全部附件，每项含 `attachment_id`、`file_name`、`size_bytes`。发送消息时把这一轮要带的附件放进 `attachment_ids`，它会写进该条消息的 `meta.attachment_ids`，前端据此在消息气泡外显示图片或文件名；同一附件仍可由 `read` 工具读取。
+上传成功后返回本会话的全部附件，每项含 `attachment_id`、`file_name`、`size_bytes`。发送消息时把这一轮要带的附件放进 `attachment_ids`，它会写进该条消息的 `meta.attachment_ids`，前端据此在消息气泡外显示图片或文件名。
 
 `GET /api/files/attachments/{id}/content` 原样返回附件字节，媒体类型按扩展名给出（`image/png`、`application/pdf` 等），鉴权与删除接口一致：非所属账号 404。前端用它渲染图片缩略图，文档仍只显示文件名。删除未发送的附件用 `DELETE /api/files/attachments/{id}`。
 
-聊天 Agent 优先用 `inspect_image(attachment_id)` 识别 JPEG、PNG。确认是单眼彩色眼底照时返回画质和后续使用结论。文字图走 OCR，其他图片使用常规视觉描述。工具结果由聊天 Agent 整理进原有 NDJSON 回复。[工具字段与分流规则](眼底分析/接口文档.md#聊天附件与-agent-工具)
+发送 `skill=ocr` 时可关联 JPEG、PNG 或 PDF。图片固定第 1 页，PDF 默认第 1 页，正文可指定「第 2 页」或 `page 2`。发送 `skill=fundus` 时须关联一张 JPEG 或 PNG，确认是单眼彩色眼底照后才评估画质。两项技能都校验账号和会话归属，Agent 将结果整理进 NDJSON 回复。[技能工具字段](眼底分析/接口文档.md#聊天附件与-agent-工具)
 
 ## 5. 聊天列表操作（已实现）
 

@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import logging
+import re
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import PureWindowsPath
@@ -97,8 +98,16 @@ def _with_request_text(payload: MessageRequest) -> MessageRequest:
 
 def _validate_input(session_id: str, payload: MessageRequest, user: User) -> dict | None:
     _ensure_writable(_authorize(session_id, user))
+    suffixes = []
     for attachment_id in payload.attachment_ids:
-        files.chat_attachment(user["id"], session_id, attachment_id)
+        attachment = files.chat_attachment(user["id"], session_id, attachment_id)
+        if payload.skill:
+            suffixes.append(PureWindowsPath(attachment["file_name"]).suffix.lower())
+    image_types = {".jpeg", ".jpg", ".png"}
+    if payload.skill == "fundus" and (len(suffixes) != 1 or suffixes[0] not in image_types):
+        raise ApplicationError(422, "眼底分析需要一张 JPEG 或 PNG 图片")
+    if payload.skill == "ocr" and (not suffixes or set(suffixes) - (image_types | {".pdf"})):
+        raise ApplicationError(422, "OCR 识别需要 JPEG、PNG 图片或 PDF 附件")
     reference = None
     for message_id, expected_role in (
         (payload.quote_message_id, None), (payload.corrects_message_id, "user"),
@@ -125,11 +134,37 @@ async def submit_message(session_id: str, payload: MessageRequest, user: User, *
 
 
 def _advice_turn(payload: MessageRequest, messages: list[dict]) -> bool:
-    """这一轮是不是「给出建议」流程：点了按钮，或上一条回复是追问。"""
+    """建议追问之间允许先处理一条资料技能。"""
+    if payload.skill:
+        return False
     if payload.want_advice:
         return True
-    last = next((item for item in reversed(messages) if item["role"] == "assistant"), None)
+    last = next((item for item in reversed(messages)
+                 if item["role"] == "assistant" and not item["meta"].get("attachment_skill")), None)
     return bool(last and last["meta"].get("advice_pending"))
+
+
+def _skill_results(payload: MessageRequest, attachments: list[dict], tools: TurnTools) -> list[dict] | None:
+    if payload.skill == "fundus":
+        attachment_id, = payload.attachment_ids
+        logger.info("chat_attachment_skill skill=fundus")
+        result = tools.inspect_image(attachment_id)
+        if "image_type" in result:
+            result["image_type_label"] = {
+                "fundus": "已确认是单眼彩色眼底照",
+                "other": "确认不是单眼彩色眼底照",
+                "uncertain": "暂无法确认是否为单眼彩色眼底照",
+            }[result["image_type"]]
+        return [result]
+    if payload.skill == "ocr":
+        match = re.search(r"(?:第\s*)?(\d{1,6})\s*页|\bpage\s+(\d{1,6})\b", payload.text, re.IGNORECASE)
+        page = int(match.group(1) or match.group(2)) if match else 1
+        logger.info("chat_attachment_skill skill=ocr attachments=%d", len(attachments))
+        return [
+            tools.ocr(item["attachment_id"], page if item["file_name"].lower().endswith(".pdf") else 1)
+            for item in attachments
+        ]
+    return None
 
 
 def submit(session_id: str, payload: MessageRequest, user: User, *,
@@ -162,10 +197,16 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
         if client is None:
             raise LLMUnavailable("平台模型不可用")
         tools = TurnTools(user["id"], session_id, client)
+        by_id = {item["attachment_id"]: item for item in attachments}
+        selected = [by_id[attachment_id] for attachment_id in payload.attachment_ids if attachment_id in by_id]
+        documents = [item for item in selected if advice and item["file_name"].lower().endswith(
+            (".pdf", ".docx", ".txt", ".md", ".csv"),
+        )]
         text = client.stream_reply(
-            agent.build_messages(messages, payload, attachments, reference),
-            system=agent.system_prompt(advice),
-            tools=tools.bind(),
+            agent.build_messages(messages, payload, documents, reference,
+                                 skill_results=_skill_results(payload, selected, tools)),
+            system=agent.system_prompt(advice, payload.skill),
+            tools=tools.bind(frozenset(item["attachment_id"] for item in documents)),
             on_text=on_text,
         )
         with db.transaction():
@@ -191,9 +232,10 @@ def _save_reply(session: dict, payload: MessageRequest, digest: str, text: str,
     session_id = session["session_id"]
     delivered = advice and agent.is_advice(text)
     repository.remove_failed_attempt(session_id, payload.client_message_id)
+    fallback = {"ocr": "OCR 识别", "fundus": "眼底分析"}.get(payload.skill, "发送了一份资料")
     submitted = repository.add_message(
         session_id, role="user", kind="input",
-        text=payload.text or "发送了一份资料",
+        text=payload.text or fallback,
         meta={"input": payload.model_dump(exclude_defaults=True), "attachment_ids": payload.attachment_ids},
         client_message_id=payload.client_message_id,
         request_hash=digest, quote_message_id=payload.quote_message_id,
@@ -201,6 +243,8 @@ def _save_reply(session: dict, payload: MessageRequest, digest: str, text: str,
     )
     meta: dict[str, Any] = {"source": "model_advice" if delivered else "model_chat",
                             "disclosure": AI_DISCLOSURE}
+    if payload.skill:
+        meta["attachment_skill"] = payload.skill
     if delivered:
         meta["template"] = "advice_v1"
     elif advice:

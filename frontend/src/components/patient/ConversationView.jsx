@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { newMessageId } from '../../api.js'
-import { attachmentsOfMessage } from '../../patient/attachments.js'
+import { attachmentKind, attachmentsOfMessage } from '../../patient/attachments.js'
+import { chatSkillInput, selectChatSkill } from '../../patient/chatSkills.js'
 import { SAVED_NOTICE_MS, saveNotice } from '../../patient/chatNotice.js'
 import { useScrollIndicator } from '../../useScrollIndicator.js'
 import AttachmentItems from '../chat/AttachmentItems.jsx'
@@ -10,8 +11,7 @@ import Markdown from '../Markdown.jsx'
 import PatientHome from './PatientHome.jsx'
 import SessionPanel, { ReminderDialog } from './SessionPanel.jsx'
 
-const ADVICE_LABEL = '给我建议'
-// 没写正文就点按钮时，这一轮按这句话发出；后端保存的也是同一句。
+// 单独发送 /suggest 时，后端也按这句话保存。
 const ADVICE_REQUEST = '给我一份建议'
 // 只发附件、没有任何正文时，后端也是这样记的。
 const FILES_ONLY_REQUEST = '发送了一份资料'
@@ -21,6 +21,7 @@ export default function ConversationView({
   onReminder, onSummary, onDelete, onPersonal
 }) {
   const [text, setText] = useState('')
+  const [skillError, setSkillError] = useState('')
   const [pending, setPending] = useState(null)
   // 选好但还没发送的附件：先留在输入框里，可以逐个移除。
   const [draft, setDraft] = useState([])
@@ -31,6 +32,7 @@ export default function ConversationView({
   const [savedSection, setSavedSection] = useState(null)
   const [started, setStarted] = useState(false)
   const sending = useRef(false)
+  const input = useRef(null)
   // 对话区：可滚动时常驻显示圆角位置指示条，停在最新消息处时贴在底边。
   const { area: scroll, content: scrollContent, thumb: scrollThumb } = useScrollIndicator()
   const messages = current?.messages || []
@@ -79,13 +81,27 @@ export default function ConversationView({
     }
   }
 
-  const submit = async (wantAdvice = false) => {
-    const message = text.trim()
-    if (!wantAdvice && !message && !draft.length) return
+  const submit = async () => {
+    const { skill, text: message } = chatSkillInput(text)
+    const wantAdvice = skill === 'suggest'
+    if (!skill && !message && !draft.length) return
     const attachments = draft
-    const label = message || (wantAdvice ? ADVICE_REQUEST : FILES_ONLY_REQUEST)
+    const images = attachments.filter((item) => attachmentKind(item.file_name) === 'image')
+    if (skill === 'fundus' && (images.length !== 1 || attachments.length !== 1)) {
+      setSkillError('眼底分析需要一张 JPEG 或 PNG 图片。')
+      return
+    }
+    if (skill === 'ocr' && (!attachments.length
+        || !attachments.every((item) => attachmentKind(item.file_name) === 'image' || /\.pdf$/i.test(item.file_name)))) {
+      setSkillError('OCR 识别需要 JPEG、PNG 图片或 PDF 附件。')
+      return
+    }
+    setSkillError('')
+    const label = message || (wantAdvice ? ADVICE_REQUEST
+      : skill === 'ocr' ? 'OCR 识别' : skill === 'fundus' ? '眼底分析' : FILES_ONLY_REQUEST)
     const ok = await send({
       text: message, want_advice: wantAdvice,
+      skill: skill && !wantAdvice ? skill : undefined,
       attachment_ids: attachments.map((item) => item.attachment_id),
     }, label, attachments)
     if (ok) setText('')
@@ -136,8 +152,9 @@ export default function ConversationView({
       aria-label="发送消息" aria-busy={busy || Boolean(pending)}>
       <div className="chat-input-box">
         <AttachmentItems items={draft} className="chat-drafts" onRemove={removeDraft} />
-        <textarea className="chat-message-input" aria-label="消息" rows={1} maxLength={4000} value={text} disabled={busy}
-          onChange={(event) => setText(event.target.value)}
+        <textarea ref={input} className="chat-message-input" aria-label="消息" rows={1} maxLength={4000}
+          value={text} disabled={busy}
+          onChange={(event) => { setText(event.target.value); setSkillError('') }}
           placeholder="输入消息…"
           onKeyDown={(event) => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing
@@ -147,12 +164,12 @@ export default function ConversationView({
             }
           }} />
         <div className="chat-input-toolbar">
-          <div className="chat-shortcuts">
-            <button type="button" className="chat-chip" disabled={busy}
-              onClick={() => submit(true)}><span>{ADVICE_LABEL}</span></button>
-          </div>
+          <AttachmentPicker busy={busy} onUpload={uploadFiles} onSkill={(skill) => {
+            setText((previous) => selectChatSkill(previous, skill))
+            setSkillError('')
+            input.current?.focus()
+          }} />
           <div className="chat-input-actions">
-            <AttachmentPicker busy={busy} onUpload={uploadFiles} />
             <button type="submit" className="chat-send" aria-label="发送" title="发送"
               disabled={busy || Boolean(pending) || (!text.trim() && !draft.length)}>
               <span aria-hidden="true">
@@ -165,7 +182,9 @@ export default function ConversationView({
           </div>
         </div>
       </div>
-      {error && !reminderOpen ? <p className="error chat-error" role="alert">{error}</p> : null}
+      {(skillError || error) && !reminderOpen ? <p className="error chat-error" role="alert">
+        {skillError || error}
+      </p> : null}
     </form>
   )
 

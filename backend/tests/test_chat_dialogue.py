@@ -219,7 +219,7 @@ class DialogueTests(ApiTestCase):
         self.assertEqual(data["assistant_message"]["kind"], "conversation")
         search.assert_called_once_with("检查")
 
-    def test_read_pdf_and_image_via_the_same_tool(self):
+    def test_suggest_reads_text_pdf_and_ordinary_upload_stays_opaque(self):
         writer = PdfWriter()
         page = writer.add_blank_page(width=100, height=100)
         font = DictionaryObject({NameObject("/Type"): NameObject("/Font"),
@@ -244,19 +244,21 @@ class DialogueTests(ApiTestCase):
                 self.assertTrue(data["readable"])
                 return AIMessage(content=data["content"])
             turn = json.loads(messages[-1].content)
-            return call("read", attachment_id=turn["selected_attachments"][0])
+            if turn["selected_attachments"]:
+                return call("read", attachment_id=turn["selected_attachments"][0])
+            self.assertEqual(turn["attachments"], [])
+            self.assertEqual(turn["attached_files"], 1)
+            return AIMessage(content="请从加号菜单选择技能")
 
         self.model(callback)
-        with patch.object(llm.LLMClient, "vision", return_value="合成图片值") as vision:
-            _, pdf = self.reply("pdf", text="整理", attachment_ids=[pdf_id])
-            _, photo = self.reply("picture", text="整理", attachment_ids=[image_id])
+        with patch.object(llm.LLMClient, "vision") as vision:
+            _, pdf = self.reply("pdf", text="整理", want_advice=True, attachment_ids=[pdf_id])
+            _, photo = self.reply("picture", text="这张图片是什么？", attachment_ids=[image_id])
+            self.reply("only-attachment", attachment_ids=[image_id])
+            vision.assert_not_called()
         self.assertEqual(pdf["assistant_message"]["text"], "Synthetic PDF value")
-        self.assertEqual(photo["assistant_message"]["text"], "合成图片值")
-        # 这条消息自己带的附件写进 meta，前端据此在气泡里显示图片或文件名。
+        self.assertEqual(photo["assistant_message"]["text"], "请从加号菜单选择技能")
         self.assertEqual(photo["user_message"]["meta"]["attachment_ids"], [image_id])
-        # 读图指令由工具层给出，客户端只负责转发。
-        self.assertIn("抄录", vision.call_args.args[0])
-        self.assertTrue(vision.call_args.args[1].startswith("data:image/png;base64,"))
 
     def test_agent_uses_ocr_for_image_and_scanned_pdf_page(self):
         image = io.BytesIO()
@@ -268,25 +270,20 @@ class DialogueTests(ApiTestCase):
         scan_id = self.upload("scan.pdf", scan.getvalue())
 
         def callback(messages):
-            last = messages[-1]
-            if isinstance(last, ToolMessage):
-                result = json.loads(last.content)
-                if last.name == "read":
-                    self.assertFalse(result["readable"])
-                    return call("ocr", attachment_id=scan_id, page=2)
-                self.assertTrue(result["readable"])
-                self.assertEqual((result["page"], result["page_count"]),
-                                 (2, 2) if result["name"] == "scan.pdf" else (1, 1))
-                return AIMessage(content=result["content"])
-            selected, = json.loads(last.content)["selected_attachments"]
-            return call("read" if selected == scan_id else "ocr", attachment_id=selected)
+            result, = json.loads(messages[-1].content)["skill_results"]
+            self.assertTrue(result["readable"])
+            self.assertEqual((result["page"], result["page_count"]),
+                             (2, 2) if result["name"] == "scan.pdf" else (1, 1))
+            return AIMessage(content=result["content"])
 
         model = self.model(callback)
         with patch.object(llm.LLMClient, "vision", return_value="合成检查资料") as vision:
-            for turn_id, attachment_id in (("ocr-image", image_id), ("ocr-pdf", scan_id)):
-                text, _ = self.reply(turn_id, text="抄录检查单", attachment_ids=[attachment_id])
+            for turn_id, attachment_id, prompt in (
+                ("ocr-image", image_id, "抄录检查单"), ("ocr-pdf", scan_id, "第 2 页"),
+            ):
+                text, _ = self.reply(turn_id, text=prompt, skill="ocr", attachment_ids=[attachment_id])
                 self.assertEqual(text, "合成检查资料")
-        self.assertIn("ocr", model.bindings)
+        self.assertNotIn("ocr", model.bindings)
         self.assertEqual(vision.call_count, 2)
         for vision_call in vision.call_args_list:
             prefix, encoded = vision_call.args[1].split(",", 1)
@@ -309,16 +306,15 @@ class DialogueTests(ApiTestCase):
 
         owner = get_session(self.session_id)["user_id"]
         client = llm.LLMClient("fake")
-        ocr = next(tool for tool in TurnTools(owner, self.session_id, client).bind() if tool.name == "ocr")
+        ocr = TurnTools(owner, self.session_id, client).ocr
         with patch.object(client, "vision") as vision:
-            self.assertEqual(ocr.invoke({"attachment_id": foreign}), {"error": "附件不存在"})
-            self.assertEqual(ocr.invoke({"attachment_id": own, "page": 2}),
+            self.assertEqual(ocr(foreign), {"error": "附件不存在"})
+            self.assertEqual(ocr(own, page=2),
                              {"error": "PDF 页码应在 1 至 1 之间"})
             vision.assert_not_called()
 
-    def test_agent_routes_chat_photos_and_reports_fundus_eligibility(self):
-        from modules.chat.image_review import ASSESS_QUALITY, CLASSIFY_IMAGE, DESCRIBE_IMAGE
-        from modules.chat.tools import IMAGE_READ_INSTRUCTION
+    def test_fundus_skill_checks_type_and_only_assesses_fundus_quality(self):
+        from modules.chat.image_review import ASSESS_QUALITY, CLASSIFY_IMAGE
 
         image = io.BytesIO()
         Image.new("RGB", (20, 20)).save(image, format="PNG")
@@ -328,12 +324,8 @@ class DialogueTests(ApiTestCase):
         jpeg_id = self.upload("photo.jpg", jpeg.getvalue())
 
         def callback(messages):
-            if isinstance(messages[-1], ToolMessage):
-                return AIMessage(content=messages[-1].content)
-            self.assertIn("先调用 inspect_image", messages[0].content)
-            self.assertIn("只发图片时也先识别", messages[0].content)
             turn = json.loads(messages[-1].content)
-            return call("inspect_image", attachment_id=turn["selected_attachments"][0])
+            return AIMessage(content=json.dumps(turn["skill_results"][0]))
 
         model = self.model(callback)
         for quality, label, eligible in (
@@ -344,9 +336,10 @@ class DialogueTests(ApiTestCase):
                 issues = ["blur"] if quality in {"usable", "reject"} else []
                 response = json.dumps({"quality": quality, "issues": issues})
                 with patch.object(llm.LLMClient, "vision", side_effect=["fundus", response]) as vision:
-                    text, _ = self.reply(f"fundus-{quality}", text="看看图片", attachment_ids=[attachment_id])
+                    text, _ = self.reply(f"fundus-{quality}", text="看看图片", skill="fundus", attachment_ids=[attachment_id])
                 result = json.loads(text)
                 self.assertEqual(result["image_type"], "fundus")
+                self.assertEqual(result["image_type_label"], "已确认是单眼彩色眼底照")
                 self.assertEqual(result["quality"], quality)
                 self.assertEqual(result["quality_label"], label)
                 self.assertEqual(result["quality_issues"], ["模糊"] if issues else [])
@@ -354,37 +347,31 @@ class DialogueTests(ApiTestCase):
                 self.assertEqual([entry.args[0] for entry in vision.call_args_list],
                                  [CLASSIFY_IMAGE, ASSESS_QUALITY])
 
-        scenarios = (
-            ("text", ["合成检查单文字"], [IMAGE_READ_INSTRUCTION], "ocr", "other"),
-            ("text", ["［无法辨认］", "合成图片描述"], [IMAGE_READ_INSTRUCTION, DESCRIBE_IMAGE], "visual", "other"),
-            ("other", ["合成图片描述"], [DESCRIBE_IMAGE], "visual", "other"),
-            ("uncertain", ["合成图片描述"], [DESCRIBE_IMAGE], "visual", "uncertain"),
-        )
-        for index, (label, answers, prompts, method, image_type) in enumerate(scenarios):
-            with self.subTest(label=label, method=method):
-                with patch.object(llm.LLMClient, "vision", side_effect=[label, *answers]) as vision:
-                    text, _ = self.reply(f"other-{index}", text="", attachment_ids=[jpeg_id])
-                result = json.loads(text)
-                self.assertEqual(result, {
+        for label, image_type in (("text", "other"), ("other", "other"), ("uncertain", "uncertain")):
+            with self.subTest(label=label):
+                with patch.object(llm.LLMClient, "vision", return_value=label) as vision:
+                    text, _ = self.reply(f"other-{label}", skill="fundus", attachment_ids=[jpeg_id])
+                self.assertEqual(json.loads(text), {
                     "name": "photo.jpg", "image_type": image_type,
+                    "image_type_label": "暂无法确认是否为单眼彩色眼底照" if image_type == "uncertain"
+                    else "确认不是单眼彩色眼底照",
                     "eligible_for_fundus_review": None if image_type == "uncertain" else False,
-                    "image_read_method": method, "content": answers[-1],
                 })
-                self.assertEqual([entry.args[0] for entry in vision.call_args_list],
-                                 [CLASSIFY_IMAGE, *prompts])
+                vision.assert_called_once()
+                self.assertEqual(vision.call_args.args[0], CLASSIFY_IMAGE)
                 self.assertTrue(vision.call_args.args[1].startswith("data:image/jpeg;base64,"))
-        self.assertIn("inspect_image", model.bindings)
+        self.assertNotIn("inspect_image", model.bindings)
 
     def test_malformed_fundus_quality_ends_turn_without_saving_a_result(self):
         image = io.BytesIO()
         Image.new("RGB", (20, 20)).save(image, format="PNG")
         attachment_id = self.upload("invalid-quality.png", image.getvalue())
-        self.model(lambda messages: call("inspect_image", attachment_id=attachment_id))
+        self.model(lambda messages: AIMessage(content="unexpected"))
         with patch.object(
             llm.LLMClient, "vision",
             side_effect=["fundus", '{"quality":"good","issues":[],"diagnosis":"provider-only"}'],
         ):
-            events = self.turn("invalid-quality", text="看看图片", attachment_ids=[attachment_id])
+            events = self.turn("invalid-quality", text="看看图片", skill="fundus", attachment_ids=[attachment_id])
         self.assertEqual([event["type"] for event in events], ["start", "error"])
         self.assertNotIn("provider-only", json.dumps(events))
         self.assertEqual(repository.list_messages(self.session_id), [])
@@ -399,17 +386,16 @@ class DialogueTests(ApiTestCase):
 
         def callback(messages):
             last = messages[-1]
-            if isinstance(last, ToolMessage):
-                self.assertTrue(json.loads(last.content)["eligible_for_fundus_review"])
-                return AIMessage(content=reply)
             if isinstance(last.content, list):
                 if last.content[0]["text"] == CLASSIFY_IMAGE:
                     return AIMessage(content="fundus")
                 return AIMessage(content='{"quality":"good","issues":[]}')
-            return call("inspect_image", attachment_id=attachment_id)
+            result, = json.loads(last.content)["skill_results"]
+            self.assertTrue(result["eligible_for_fundus_review"])
+            return AIMessage(content=reply)
 
         self.model(callback)
-        streamed, data = self.reply("vision-stream", attachment_ids=[attachment_id])
+        streamed, data = self.reply("vision-stream", skill="fundus", attachment_ids=[attachment_id])
         self.assertEqual(streamed, reply)
         self.assertEqual(data["assistant_message"]["text"], reply)
 
@@ -431,19 +417,17 @@ class DialogueTests(ApiTestCase):
         truncated = self.upload("truncated.jpg", jpeg.getvalue()[:-8])
         owner = get_session(self.session_id)["user_id"]
         client = llm.LLMClient("fake")
-        inspect_image = next(
-            tool for tool in TurnTools(owner, self.session_id, client).bind() if tool.name == "inspect_image"
-        )
+        inspect_image = TurnTools(owner, self.session_id, client).inspect_image
         with patch.object(client, "vision") as vision:
-            self.assertEqual(inspect_image.invoke({"attachment_id": foreign}), {"error": "附件不存在"})
-            self.assertEqual(inspect_image.invoke({"attachment_id": document}),
+            self.assertEqual(inspect_image(foreign), {"error": "附件不存在"})
+            self.assertEqual(inspect_image(document),
                              {"error": "图片识别支持 JPEG 和 PNG 附件"})
-            self.assertEqual(inspect_image.invoke({"attachment_id": animation}),
+            self.assertEqual(inspect_image(animation),
                              {"error": "请选择单帧图片"})
-            self.assertEqual(inspect_image.invoke({"attachment_id": truncated}),
+            self.assertEqual(inspect_image(truncated),
                              {"error": "图片损坏或不可读"})
             with patch("modules.files.service.MAX_PHOTO_PIXELS", 399):
-                self.assertEqual(inspect_image.invoke({"attachment_id": photo}),
+                self.assertEqual(inspect_image(photo),
                                  {"error": "图片超过 2400 万像素"})
             vision.assert_not_called()
 
@@ -464,7 +448,8 @@ class DialogueTests(ApiTestCase):
             return call("read", attachment_id=attachment)
 
         self.model(callback)
-        text, data = self.reply("foreign-tool", text="读取另一个附件")
+        own = self.upload("own.txt", b"own-session")
+        text, data = self.reply("foreign-tool", text="读取另一个附件", want_advice=True, attachment_ids=[own])
         self.assertEqual(text, "附件不存在")
         self.assertNotIn("foreign-session", json.dumps(data, ensure_ascii=False))
         other_headers = self.login_headers("other-reader")

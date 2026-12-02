@@ -201,7 +201,9 @@ def record_fundus_review(user_id: str, session_id: str, attachment_id: str, data
         )
 
 
-def fundus_research_photo(user_id: str, session_id: str, attachment_id: str) -> bytes | None:
+def fundus_research_photo(
+    user_id: str, session_id: str, attachment_id: str, *, reviewed_at: float | None = None,
+) -> bytes | None:
     with db.transaction(write=False):
         row = chat_attachment(user_id, session_id, attachment_id)
         review = repository.get_fundus_review(attachment_id)
@@ -210,20 +212,18 @@ def fundus_research_photo(user_id: str, session_id: str, attachment_id: str) -> 
     data = row["file_blob"]
     if (review is not None and review["image_type"] == "fundus"
             and review["quality"] in {"good", "usable"} and review["eligible"] == 1
+            and (reviewed_at is None or review["started_at"] == reviewed_at)
             and review["image_sha256"] == hashlib.sha256(data).hexdigest()):
         return data
     return None
 
 
-def read_for_chat(user_id: str, session_id: str, attachment_id: str) -> tuple[str, str, bytes | None]:
-    """读取会话附件。图片字节交给调用方的在线模型。"""
+def read_for_chat(user_id: str, session_id: str, attachment_id: str) -> tuple[str, str]:
+    """提取会话文档的文字。"""
     row = chat_attachment(user_id, session_id, attachment_id)
     name = row["file_name"]
     data = row["file_blob"]
     suffix = PureWindowsPath(name).suffix.lower()
-    if suffix in {".png", ".jpg", ".jpeg"}:
-        mime = "image/png" if suffix == ".png" else "image/jpeg"
-        return name, mime, data
     try:
         if suffix == ".pdf":
             document = PdfReader(io.BytesIO(data))
@@ -232,16 +232,18 @@ def read_for_chat(user_id: str, session_id: str, attachment_id: str) -> tuple[st
             with ZipFile(io.BytesIO(data)) as document, document.open("word/document.xml") as xml:
                 raw = xml.read(2 * MAX_BYTES + 1)
                 if len(raw) > 2 * MAX_BYTES:
-                    return name, "", None
+                    return name, ""
             root = ElementTree.fromstring(raw)
             text = "\n".join("".join(p.itertext()) for p in root.iter(
                 "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}p",
             ))
-        else:
+        elif suffix in {".txt", ".md", ".csv"}:
             text = data.decode("utf-8-sig")
+        else:
+            raise ApplicationError(415, "请选择可提取文字的文档")
     except (PyPdfError, ElementTree.ParseError, BadZipFile, OSError, UnicodeError, ValueError, KeyError):
-        return name, "", None
-    return name, text.strip()[:16000], None
+        return name, ""
+    return name, text.strip()[:16000]
 
 
 def _retention(is_account: bool, now: float) -> str:

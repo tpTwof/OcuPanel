@@ -1006,37 +1006,6 @@ summary:active {
   gap: 12px;
 }
 
-.chat-shortcuts {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.chat-shortcuts .chat-chip {
-  padding: 0;
-  font-weight: 400;
-}
-
-.chat-shortcuts .chat-chip > span {
-  display: grid;
-  place-items: center;
-  min-height: 30px;
-  padding-inline: 10px;
-  border-radius: var(--radius-pill);
-  background: var(--color-paper-2);
-}
-
-@media (hover: hover) {
-  .chat-shortcuts .chat-chip:hover:not(:disabled) {
-    background: transparent;
-  }
-
-  .chat-shortcuts .chat-chip:hover:not(:disabled) > span {
-    background: var(--color-paper-3);
-  }
-}
-
 .chat-composer {
   display: grid;
   gap: 8px;
@@ -1111,6 +1080,98 @@ summary:active {
   background: transparent;
   font-size: var(--text-heading);
   line-height: 1;
+}
+
+.chat-attachment-menu {
+  position: fixed;
+  z-index: 20;
+  display: flex;
+  width: 31rem;
+  height: 16rem;
+  padding: 5px;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-panel);
+  background: var(--color-paper);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 10%);
+}
+
+.chat-attachment-menu:has(.chat-menu-thumb[data-visible])::after {
+  position: absolute;
+  inset: auto 9px 5px;
+  border-bottom: 1px solid var(--color-rule);
+  pointer-events: none;
+  content: '';
+}
+
+.chat-menu-scroll {
+  width: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  padding-inline-end: 7px;
+}
+
+.chat-menu-thumb {
+  --thumb-height: clamp(18px, calc(100% * var(--scroll-visible, 0) / 3), 58px);
+  position: absolute;
+  inset-block-start: calc(5px + (100% - 10px - var(--thumb-height)) * var(--scroll-progress, 0));
+  inset-inline-end: 4px;
+  display: none;
+  width: 4px;
+  height: var(--thumb-height);
+  border-radius: var(--radius-pill);
+  background: var(--color-scroll-thumb);
+  touch-action: none;
+  cursor: grab;
+}
+
+.chat-menu-thumb[data-visible] {
+  display: block;
+}
+
+.chat-menu-thumb:active {
+  cursor: grabbing;
+}
+
+.chat-menu-heading {
+  padding: 6px 9px;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}
+
+.chat-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 39px;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--color-ink);
+  font-size: 0.8125rem;
+  text-align: start;
+}
+
+.chat-menu-item:is(:hover, :focus-visible, :active) {
+  background: var(--color-paper-2);
+}
+
+.chat-menu-item svg,
+.chat-menu-name {
+  flex: none;
+}
+
+.chat-menu-item small {
+  color: #707075;
+  font-size: 0.6875rem;
+  line-height: 1.25;
+}
+
+@media (forced-colors: active) {
+  .chat-menu-scroll { scrollbar-width: thin; }
+  .chat-menu-thumb[data-visible] { display: none; }
 }
 
 /* 输入框里的草稿附件：图片缩略图或文件名，悬停/聚焦时出现移除键。 */
