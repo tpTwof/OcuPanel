@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js'
 import { CORRECTION, CYCLOPLEGIA, EYES, PLACEHOLDERS, REVIEW, SOURCES } from './eyeLabels.js'
 
 // 标签只有一份（eyeLabels.js）；这里转出，保持既有引用路径不变。
@@ -27,12 +28,11 @@ export const sourceLines = (text) => text.split(/\r\n|\n|\r/)
 const browserNewlines = (text) => text.replace(/\r\n|\r/g, '\n')
 export const hasValue = (text) => !ABSENT.has((text ?? '').trim())
 export const keyOf = ({ eye, metric }) => `${eye}:${metric}`
-export const selectedProject = (data) => data.project_label || PROJECTS[data.project]
-export const sourceName = (source) => source.name || SOURCES[source.type]
-export const displayed = (text) => hasValue(text) ? text : '未注明'
+export const selectedProject = (data) => data.project_label || t(PROJECTS[data.project])
+export const sourceName = (source) => source.name || t(SOURCES[source.type])
+export const displayed = (text) => hasValue(text) ? text : t('未注明')
 
-const timeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
-export const localTime = (timestamp) => timeFormat.format(new Date(timestamp))
+export { formatDateTime as localTime } from '../../patient/formatTime.js'
 
 // textarea 的选择区按 LF 计数，保存的原文可以包含 CRLF。
 export function replaceSourceRange(raw, start, end, replacement) {
@@ -115,13 +115,13 @@ export function transcription(draft) {
 }
 
 export function checkDraft(data) {
-  if (data.project === 'other' && !data.project_label) return '请填写原件项目名称。'
-  if (!data.source.text.trim()) return '请先填写原文，或从表单生成个人抄录供核对。'
-  if (data.source.text.length > 4000) return '原文最多保留 4000 个字符。'
+  if (data.project === 'other' && !data.project_label) return t('请填写原件项目名称。')
+  if (!data.source.text.trim()) return t('请先填写原文，或从表单生成个人抄录供核对。')
+  if (data.source.text.length > 4000) return t('原文最多保留 4000 个字符。')
   const lines = sourceLines(data.source.text)
   for (const value of data.measurements) {
-    if (value.source_line && !lines[value.source_line - 1]?.trim()) return '数值引用的原文行不存在或为空。'
-    if (data.review === 'confirmed' && !value.source_line) return '请为每个已核对的数值选择原文行。'
+    if (value.source_line && !lines[value.source_line - 1]?.trim()) return t('数值引用的原文行不存在或为空。')
+    if (data.review === 'confirmed' && !value.source_line) return t('请为每个已核对的数值选择原文行。')
   }
   return ''
 }
@@ -199,7 +199,7 @@ export function makeSampleTransport() {
   const stored = new Map(initial.map((record) => [record.id, { record, history: [] }]))
   function detail(id) {
     const value = stored.get(id)
-    if (!value) throw Object.assign(new Error('档案或记录不存在'), { status: 404 })
+    if (!value) throw Object.assign(new Error(t('档案或记录不存在')), { status: 404 })
     return value
   }
   return {

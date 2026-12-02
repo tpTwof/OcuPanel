@@ -1,3 +1,4 @@
+import { t } from '../i18n.js'
 import ConfirmDialog from './ConfirmDialog.jsx'
 
 const ACTIONS = {
@@ -19,11 +20,11 @@ export default function SessionActionDialog({ action, sessionTitle, busy, onConf
   const content = ACTIONS[action]
   return (
     <ConfirmDialog
-      title={content.title}
-      subject={`「${sessionTitle || '未命名问询'}」`}
-      detail={content.explanation}
-      confirmLabel={content.confirm}
-      progressLabel={content.progress}
+      title={t(content.title)}
+      subject={`「${sessionTitle || t('未命名问询')}」`}
+      detail={t(content.explanation)}
+      confirmLabel={t(content.confirm)}
+      progressLabel={t(content.progress)}
       danger={action === 'delete'}
       busy={busy}
       onConfirm={onConfirm}

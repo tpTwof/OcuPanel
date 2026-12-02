@@ -1,3 +1,5 @@
+import { formatCalendarDate } from '../../patient/formatTime.js'
+import { t } from '../../i18n.js'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 
 import {
@@ -6,8 +8,8 @@ import {
 } from './archiveData.js'
 
 function reading(item) {
-  if (!item || !hasValue(item.raw_value)) return '未注明'
-  return `${item.raw_value}${hasValue(item.unit) ? ` ${item.unit}` : '（单位或记法未注明）'}`
+  if (!item || !hasValue(item.raw_value)) return t('未注明')
+  return `${item.raw_value}${hasValue(item.unit) ? ` ${item.unit}` : t('（单位或记法未注明）')}`
 }
 
 function SourceOriginal({ data, target, expanded = false }) {
@@ -22,7 +24,7 @@ function SourceOriginal({ data, target, expanded = false }) {
   }, [target])
   return (
     <details className="tool-source" ref={disclosure} open={expanded || undefined}>
-      <summary>{ENTRY_MODES[data.source.entry_mode]} · 查看出处</summary>
+      <summary>{t(ENTRY_MODES[data.source.entry_mode])}{' ' + t('· 查看出处')}</summary>
       <ol className="archive-source-lines">
         {sourceLines(data.source.text).map((line, index) => {
           const active = index + 1 === target?.line
@@ -35,17 +37,16 @@ function SourceOriginal({ data, target, expanded = false }) {
 }
 
 function Context({ data }) {
-  const when = data.exam_date ? `${data.exam_date}${data.exam_time ? ` ${data.exam_time}` : ''}` : '日期待核对'
+  const when = data.exam_date ? `${formatCalendarDate(data.exam_date)}${data.exam_time ? ` ${data.exam_time}` : ''}` : t('日期待核对')
   return (
     <>
-      <p>{when} · {sourceName(data.source)} · {REVIEWS[data.review]}</p>
+      <p>{when} · {sourceName(data.source)} · {t(REVIEWS[data.review])}</p>
       {data.project !== 'other' ? (
-        <p className="archive-context">
-          方法 {displayed(data.method)}
-          {data.project === 'acuity' ? ` · ${CORRECTIONS[data.correction] ?? '矫正状态未注明'}` : ''}
-          {data.project === 'refraction' ? ` · 散瞳情况 ${CYCLOPLEGIA[data.cycloplegia] ?? '未注明'}` : ''}
+        <p className="archive-context">{t('方法') + ' '}{displayed(data.method)}
+          {data.project === 'acuity' ? ` · ${t(CORRECTIONS[data.correction] ?? '矫正状态未注明')}` : ''}
+          {data.project === 'refraction' ? t(' · 散瞳情况 {v1}', { v1: t(CYCLOPLEGIA[data.cycloplegia] ?? '未注明') }) : ''}
           {data.unit_note ? ` · ${data.unit_note}` : ''}
-          {data.project === 'eye_pressure' && data.exam_date && !data.exam_time ? ' · 时间未注明' : ''}
+          {data.project === 'eye_pressure' && data.exam_date && !data.exam_time ? t(' · 时间未注明') : ''}
         </p>
       ) : null}
     </>
@@ -59,29 +60,29 @@ export function ArchiveRecordView({ record }) {
     <div className="archive-record-view">
       <Context data={data} />
       {record.created_at ? (
-        <p className="tool-note">录入 {localTime(record.created_at)}{record.revision > 1 ? ` · 修订于 ${localTime(record.updated_at)}` : ''}</p>
-      ) : <p className="tool-note">本版本保存于 {localTime(record.updated_at)}</p>}
+        <p className="tool-note">{t('录入') + ' '}{localTime(record.created_at)}{record.revision > 1 ? t(' · 修订于 {v1}', { v1: localTime(record.updated_at) }) : ''}</p>
+      ) : <p className="tool-note">{t('本版本保存于') + ' '}{localTime(record.updated_at)}</p>}
       {data.measurements.length ? (
         <ul className="archive-readings">
           {data.measurements.map((item) => (
             <li key={keyOf(item)}>
-              <span>{EYES[item.eye]} {METRICS[item.metric]}</span>
+              <span>{t(EYES[item.eye])} {t(METRICS[item.metric])}</span>
               {item.source_line ? (
                 <button type="button" className="archive-source-link" onClick={() => setTarget({ line: item.source_line })}>
-                  {reading(item)}<span className="archive-line-label">第 {item.source_line} 行</span>
+                  {reading(item)}<span className="archive-line-label">{t('第{line}行', { line: item.source_line })}</span>
                 </button>
-              ) : <span>{reading(item)} · 原文行未注明</span>}
+              ) : <span>{reading(item)}{' ' + t('· 原文行未注明')}</span>}
             </li>
           ))}
         </ul>
-      ) : data.project !== 'other' ? <p className="tool-note">逐眼读数未载明。</p> : null}
+      ) : data.project !== 'other' ? <p className="tool-note">{t('逐眼读数未载明。')}</p> : null}
       <SourceOriginal data={data} target={target} />
     </div>
   )
 }
 
 function Reasons({ reasons }) {
-  return <ul className="archive-reasons">{reasons.map((reason) => <li key={reason}>{REASONS[reason]}</li>)}</ul>
+  return <ul className="archive-reasons">{reasons.map((reason) => <li key={reason}>{t(REASONS[reason])}</li>)}</ul>
 }
 
 export function ArchiveComparisonView({ comparison, onClose }) {
@@ -91,20 +92,20 @@ export function ArchiveComparisonView({ comparison, onClose }) {
   return (
     <section className="archive-panel" aria-labelledby={heading}>
       <div className="tool-heading-row">
-        <h2 id={heading}>两次检查对照</h2>
-        <button type="button" className="button tool-secondary" onClick={onClose}>关闭对照</button>
+        <h2 id={heading}>{t('两次检查对照')}</h2>
+        <button type="button" className="button tool-secondary" onClick={onClose}>{t('关闭对照')}</button>
       </div>
-      {reasons.length ? <><p>这两条记录的数值无法直接对照。</p><Reasons reasons={reasons} /></> : null}
+      {reasons.length ? <><p>{t('这两条记录的数值无法直接对照。')}</p><Reasons reasons={reasons} /></> : null}
       {pairs.length ? (
         <div className="archive-table-scroll">
           <table className="exam-table archive-compare-table">
             <thead>
-              <tr><th scope="col">眼别和指标</th>{records.map((record) => <th key={record.id} scope="col">{record.data.exam_date}</th>)}</tr>
+              <tr><th scope="col">{t('眼别和指标')}</th>{records.map((record) => <th key={record.id} scope="col">{formatCalendarDate(record.data.exam_date)}</th>)}</tr>
             </thead>
             <tbody>
               {pairs.map((pair) => (
                 <tr key={keyOf(pair)}>
-                  <th scope="row">{EYES[pair.eye]} {METRICS[pair.metric]}
+                  <th scope="row">{t(EYES[pair.eye])} {t(METRICS[pair.metric])}
                     {pair.reasons.length ? <Reasons reasons={pair.reasons} /> : null}
                   </th>
                   {records.map((record) => {
@@ -113,11 +114,11 @@ export function ArchiveComparisonView({ comparison, onClose }) {
                       <td key={record.id}>
                         {pair.comparable && item?.source_line ? (
                           <button type="button" className="archive-source-link" onClick={() => setTarget({ id: record.id, line: item.source_line })}>
-                            {reading(item)}<span className="archive-line-label">第 {item.source_line} 行</span>
+                            {reading(item)}<span className="archive-line-label">{t('第{line}行', { line: item.source_line })}</span>
                           </button>
                         ) : (
                           <button type="button" className="archive-source-link"
-                            onClick={() => setTarget({ id: record.id, line: item?.source_line })}>查看本次原文</button>
+                            onClick={() => setTarget({ id: record.id, line: item?.source_line })}>{t('查看本次原文')}</button>
                         )}
                       </td>
                     )
@@ -131,7 +132,7 @@ export function ArchiveComparisonView({ comparison, onClose }) {
       <div className="archive-compare-sources">
         {records.map((record) => (
           <article key={record.id}>
-            <h3>{selectedProject(record.data)}原文</h3>
+            <h3>{selectedProject(record.data)}{t('原文')}</h3>
             <Context data={record.data} />
             <SourceOriginal data={record.data} target={target?.id === record.id ? target : null} expanded={Boolean(reasons.length)} />
           </article>
@@ -144,23 +145,23 @@ export function ArchiveComparisonView({ comparison, onClose }) {
 function PrintSheet({ preview, sample }) {
   return (
     <article className="archive-print-sheet">
-      <h2>眼健康档案 · 就诊资料</h2>
+      <h2>{t('眼健康档案 · 就诊资料')}</h2>
       <p className="archive-print-name">{preview.member.nickname}</p>
-      <p>{sample ? '虚构样例。' : ''}本页汇总所选检查记录，供就诊时核对原件。</p>
+      <p>{sample ? t('虚构样例。') : ''}{t('本页汇总所选检查记录，供就诊时核对原件。')}</p>
       {preview.records.map(({ id, data }) => (
         <section className="archive-print-record" key={id}>
           <h3>{selectedProject(data)}</h3>
           <Context data={data} />
-          <p>{ENTRY_MODES[data.source.entry_mode]}</p>
+          <p>{t(ENTRY_MODES[data.source.entry_mode])}</p>
           {data.measurements.length ? (
             <ul className="archive-print-values">
               {data.measurements.map((item) => (
-                <li key={keyOf(item)}>{EYES[item.eye]} {METRICS[item.metric]} {reading(item)}
-                  {item.source_line ? ` · 原文第 ${item.source_line} 行` : ' · 原文行未注明'}</li>
+                <li key={keyOf(item)}>{t(EYES[item.eye])} {t(METRICS[item.metric])} {reading(item)}
+                  {item.source_line ? t(' · 原文第 {v1} 行', { v1: item.source_line }) : t(' · 原文行未注明')}</li>
               ))}
             </ul>
-          ) : <p>{data.project === 'other' ? '原文记录' : '逐眼读数未载明'}</p>}
-          <p className="archive-print-excerpt">{data.source.text.length <= 150 ? data.source.text : `${data.source.text.slice(0, 150)}…（完整原文见档案）`}</p>
+          ) : <p>{data.project === 'other' ? t('原文记录') : t('逐眼读数未载明')}</p>}
+          <p className="archive-print-excerpt">{data.source.text.length <= 150 ? data.source.text : t('{v1}…（完整原文见档案）', { v1: data.source.text.slice(0, 150) })}</p>
         </section>
       ))}
     </article>
@@ -181,16 +182,16 @@ export function ArchivePrintPreview({ preview, sample, busy, onPrint, onClose })
     return () => observer.disconnect()
   }, [preview])
   return (
-    <section className="tool-preview archive-print-preview" aria-label="打印预览">
+    <section className="tool-preview archive-print-preview" aria-label={t('打印预览')}>
       <div className="archive-print-controls tool-no-print">
         <div className="tool-heading-row">
-          <h2>打印预览</h2>
-          <button type="button" className="button tool-secondary" onClick={onClose} disabled={busy}>返回选择记录</button>
+          <h2>{t('打印预览')}</h2>
+          <button type="button" className="button tool-secondary" onClick={onClose} disabled={busy}>{t('返回选择记录')}</button>
         </div>
-        {overflow ? <p role="status">所选内容超过一页。可返回减选记录，或分页打印。</p> : null}
+        {overflow ? <p role="status">{t('所选内容超过一页。可返回减选记录，或分页打印。')}</p> : null}
         <div className="tool-actions">
           <button type="button" className="button" onClick={onPrint} disabled={busy}>
-            {overflow ? '分页打印或另存 PDF' : '打印或另存 PDF'}
+            {overflow ? t('分页打印或另存 PDF') : t('打印或另存 PDF')}
           </button>
         </div>
       </div>

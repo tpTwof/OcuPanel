@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js'
 import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
@@ -18,7 +19,7 @@ function MenuItem({ id, name, description, onClick }) {
       stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
       <path d={ICONS[id]} />
     </svg>
-    <span className="chat-menu-name">{name}</span>
+    <span className="chat-menu-name">{t(name)}</span>
     <small lang={id === 'upload' ? 'zh-CN' : 'en'}>{description}</small>
   </button>
 }
@@ -64,16 +65,16 @@ function AttachmentMenu({ id, bounds, onUpload, onSkill, onClose }) {
     items[next]?.focus()
   }
 
-  return <div className="chat-attachment-menu" id={id} style={bounds} role="menu" aria-label="添加与技能"
+  return <div className="chat-attachment-menu" id={id} style={bounds} role="menu" aria-label={t('添加与技能')}
     onKeyDown={moveFocus}>
     <div className="chat-menu-scroll" ref={area}>
       <div className="chat-menu-content" ref={content}>
-        <div role="group" aria-label="添加">
-          <div className="chat-menu-heading" aria-hidden="true">添加</div>
-          <MenuItem id="upload" name="上传文件" description="添加图片或检查资料" onClick={onUpload} />
+        <div role="group" aria-label={t('添加')}>
+          <div className="chat-menu-heading" aria-hidden="true">{t('添加')}</div>
+          <MenuItem id="upload" name="上传文件" description={t('添加图片或检查资料')} onClick={onUpload} />
         </div>
-        <div role="group" aria-label="技能">
-          <div className="chat-menu-heading" aria-hidden="true">技能</div>
+        <div role="group" aria-label={t('技能')}>
+          <div className="chat-menu-heading" aria-hidden="true">{t('技能')}</div>
           {CHAT_SKILLS.map((skill) => <MenuItem key={skill.id} {...skill} onClick={() => onSkill(skill.id)} />)}
         </div>
       </div>
@@ -130,7 +131,7 @@ export default function AttachmentPicker({ busy, onUpload, onSkill }) {
       }} />
     <button ref={trigger} type="button" className="chat-upload" disabled={busy}
       onClick={() => { if (!open) position(); setOpen(!open) }} aria-haspopup="menu" aria-expanded={open && !busy}
-      aria-controls={open && !busy ? menuId : undefined} aria-label="添加与技能" title="添加与技能">
+      aria-controls={open && !busy ? menuId : undefined} aria-label={t('添加与技能')} title={t('添加与技能')}>
       <span aria-hidden="true">+</span>
     </button>
     {open && !busy ? createPortal(<AttachmentMenu id={menuId} bounds={bounds} onClose={close}

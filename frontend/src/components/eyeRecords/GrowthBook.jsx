@@ -1,3 +1,5 @@
+import { formatCalendarDate } from '../../patient/formatTime.js'
+import { t } from '../../i18n.js'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
   createEyeChild, createEyeExam, createEyeSummary, deleteEyeChild, deleteEyeExam, fetchEyeChild,
@@ -19,7 +21,7 @@ import { demoSummary } from './trend.js'
 const SELECTION_LIMIT = 100
 // 撤回删除后的固定回执：服务端不再保存，设备上的文件由家长保管。
 const receipt = (nickname) =>
-  `已删除「${nickname}」的成长册及其中全部检查记录，服务端不再保存这些资料；已下载或打印到的文件由你保管。`
+  t('已删除「{v1}」的成长册及其中全部检查记录，服务端不再保存这些资料；已下载或打印到的文件由你保管。', { v1: nickname })
 const REVIEW_FALLBACK_HINT = '已修改数值，请对照检查单原文重新核对'
 // 与后端一致：改这些字段而未提交 review 时，核对状态回落为「待核对」。
 const STRUCTURE_FIELDS = ['eyes', 'exam_date', 'unit', 'method', 'correction', 'cycloplegia', 'source']
@@ -48,7 +50,7 @@ function LoadStatus({ result, retry, waiting }) {
   return (
     <div className="tool-actions">
       <p role="alert" className="tool-error">{result.error}</p>
-      <button type="button" className="button tool-secondary" onClick={retry}>重试</button>
+      <button type="button" className="button tool-secondary" onClick={retry}>{t('重试')}</button>
     </div>
   )
 }
@@ -61,7 +63,7 @@ function CreateChildForm({ busy, onSave }) {
     const nickname = data.get('nickname').trim()
     if (!nickname) {
       const input = event.currentTarget.elements.nickname
-      input.setCustomValidity('请填写孩子昵称')
+      input.setCustomValidity(t('请填写孩子昵称'))
       input.reportValidity()
       return
     }
@@ -71,19 +73,12 @@ function CreateChildForm({ busy, onSave }) {
   return (
     <form className="tool-form" onSubmit={submit} autoComplete="off">
       <fieldset className="tool-form-fields" disabled={busy}>
-        <label>孩子昵称
-          <input name="nickname" required maxLength={24} onInput={(event) => event.currentTarget.setCustomValidity('')} />
+        <label>{t('孩子昵称')}<input name="nickname" required maxLength={24} onInput={(event) => event.currentTarget.setCustomValidity('')} />
         </label>
-        <p id="growth-consent">
-          成长册用昵称和检查摘录整理复诊资料。内容保存在当前监护人账号下，
-          <strong>保存至你删除该孩子成长册或注销账号为止</strong>。请只填写必要信息。
-          可用「撤回同意并删除成长册」删除服务内资料，已经保存到设备的打印件由你保管。
-        </p>
+        <p id="growth-consent">{t('成长册用昵称和检查摘录整理复诊资料。内容保存在当前监护人账号下，')}<strong>{t('保存至你删除该孩子成长册或注销账号为止')}</strong>{t('。请只填写必要信息。 可用「撤回同意并删除成长册」删除服务内资料，已经保存到设备的打印件由你保管。')}</p>
         <label className="tool-check">
-          <input name="consent" type="checkbox" required aria-describedby="growth-consent" />
-          我是孩子的监护人，同意按以上说明保存这些资料。
-        </label>
-        <button type="submit" className="button">{busy ? '正在建册…' : '创建成长册'}</button>
+          <input name="consent" type="checkbox" required aria-describedby="growth-consent" />{t('我是孩子的监护人，同意按以上说明保存这些资料。')}</label>
+        <button type="submit" className="button">{busy ? t('正在建册…') : t('创建成长册')}</button>
       </fieldset>
     </form>
   )
@@ -146,7 +141,7 @@ function ChildTimeline({
   }
   const save = (payload, examId) => run(async () => {
     if (examId === 'new') {
-      if (!payload.source_text?.trim()) throw new Error('请输入检查单原文摘录。')
+      if (!payload.source_text?.trim()) throw new Error(t('请输入检查单原文摘录。'))
       await onCreate(payload)
       if (active.current) {
         setEditingId(null)
@@ -189,25 +184,19 @@ function ChildTimeline({
     <div className="tool-actions">
       <p role="alert" className="tool-error">{error}</p>
       {conflict ? (
-        <button type="button" className="button tool-secondary" disabled={locked} onClick={reread}>
-          重新读取
-        </button>
+        <button type="button" className="button tool-secondary" disabled={locked} onClick={reread}>{t('重新读取')}</button>
       ) : null}
     </div>
   ) : null
   return (
     <section className="tool-form-fields" aria-labelledby="growth-timeline">
       <div className="tool-heading-row">
-        <h2 id="growth-timeline">{child.nickname}的检查时间线</h2>
+        <h2 id="growth-timeline">{child.nickname}{t('的检查时间线')}</h2>
         <div className="tool-actions">
-          <button type="button" className="button tool-secondary" disabled={locked} onClick={onBack}>
-            返回总览
-          </button>
+          <button type="button" className="button tool-secondary" disabled={locked} onClick={onBack}>{t('返回总览')}</button>
           {canWrite ? (
             <button type="button" className="button" aria-haspopup="dialog" disabled={locked}
-              onClick={() => openExam('new')}>
-              添加检查
-            </button>
+              onClick={() => openExam('new')}>{t('添加检查')}</button>
           ) : null}
         </div>
       </div>
@@ -215,20 +204,19 @@ function ChildTimeline({
       {editingId || summaryOpen ? null : errorMessage}
       {hint ? <p role="status" className="tool-note">{hint}</p> : null}
       {canWrite && (editingId === 'new' || editingRecord) ? (
-        <ToolDialog title={editingRecord ? `修改${child.nickname}的检查记录` : `为${child.nickname}添加检查`}
+        <ToolDialog title={editingRecord ? t('修改{v1}的检查记录', { v1: child.nickname }) : t('为{v1}添加检查', { v1: child.nickname })}
           busy={locked} onClose={closeExam}
           help={editingRecord
-            ? '请只摘录本次记录所需的内容。要调整检查项目，可重新录入一条记录。'
-            : '请只摘录本次记录所需的内容。'}>
+            ? t('请只摘录本次记录所需的内容。要调整检查项目，可重新录入一条记录。')
+            : t('请只摘录本次记录所需的内容。')}>
           <ExamForm mode={editingRecord ? 'patch' : 'create'} initial={editingRecord} busy={locked}
             onSave={(payload) => save(payload, editingId)} onCancel={closeExam} />
           {errorMessage}
         </ToolDialog>
       ) : null}
-      <label className="tool-inline-label">项目
-        <select value={project} onChange={(event) => setProject(event.target.value)}>
-          <option value="">全部记录</option>
-          {Object.entries(PROJECTS).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}
+      <label className="tool-inline-label">{t('项目')}<select value={project} onChange={(event) => setProject(event.target.value)}>
+          <option value="">{t('全部记录')}</option>
+          {Object.entries(PROJECTS).map(([key, value]) => <option key={key} value={key}>{t(value.label)}</option>)}
         </select>
       </label>
       {visible.length ? (
@@ -236,65 +224,56 @@ function ChildTimeline({
           {visible.map((record) => (
             <li key={record.id}>
               <div className="tool-heading-row">
-                <h3>{PROJECTS[record.project].label}</h3>
+                <h3>{t(PROJECTS[record.project].label)}</h3>
                 <label className="tool-check">
                   <input type="checkbox" checked={selected.includes(record.id)}
-                    aria-label={`选入摘要：${record.exam_date || '日期待核对'}，${PROJECTS[record.project].label}`}
+                    aria-label={t('选入摘要：{v1}，{v2}', { v1: formatCalendarDate(record.exam_date) || t('日期待核对'), v2: t(PROJECTS[record.project].label) })}
                     disabled={locked || (selected.length >= SELECTION_LIMIT && !selected.includes(record.id))}
-                    onChange={(event) => toggle(record.id, event.target.checked)} />
-                  选入摘要
-                </label>
+                    onChange={(event) => toggle(record.id, event.target.checked)} />{t('选入摘要')}</label>
               </div>
               <ExamSource record={record} />
               <ExamDetails record={record} />
               <div className="tool-actions">
                 {canWrite ? (
                   <button type="button" className="button tool-secondary" aria-haspopup="dialog" disabled={locked}
-                    onClick={() => openExam(record.id)}>
-                    修改
-                  </button>
+                    onClick={() => openExam(record.id)}>{t('修改')}</button>
                 ) : null}
                 <button type="button" className="button tool-secondary" disabled={locked}
-                  onClick={() => remove(record.id)}>删除记录</button>
+                  onClick={() => remove(record.id)}>{t('删除记录')}</button>
               </div>
             </li>
           ))}
         </ul>
-      ) : <p className="tool-note">{project ? '这个项目还没有检查记录。' : '还没有检查记录。添加一份学校筛查或门诊检查开始。'}</p>}
+      ) : <p className="tool-note">{project ? t('这个项目还没有检查记录。') : t('还没有检查记录。添加一份学校筛查或门诊检查开始。')}</p>}
       <TrendChart records={records} project={project} />
       {records.length ? (
         <>
           <div className="tool-actions tool-no-print">
             <button type="button" className="button" aria-haspopup="dialog" disabled={locked || !selected.length}
-              onClick={() => { setError(''); setConflict(false); setSummaryOpen(true) }}>
-              准备复诊摘要
-            </button>
-            <span className="tool-note" role="status">已选 {selected.length} 条</span>
+              onClick={() => { setError(''); setConflict(false); setSummaryOpen(true) }}>{t('准备复诊摘要')}</button>
+            <span className="tool-note" role="status">{t('已选') + ' '}{selected.length}{' ' + t('条')}</span>
           </div>
           {summaryOpen ? (
-            <ToolDialog title="准备复诊摘要" busy={locked} onClose={() => setSummaryOpen(false)} compact
-              help="问题只用于本次摘要，离开页面后不再保存。">
+            <ToolDialog title={t('准备复诊摘要')} busy={locked} onClose={() => setSummaryOpen(false)} compact
+              help={t('问题只用于本次摘要，离开页面后不再保存。')}>
               {errorMessage}
               <div className="tool-form-fields">
-                <label>这次想问医生的问题（选填）
-                  <textarea value={question} onChange={(event) => setQuestion(event.target.value)}
+                <label>{t('这次想问医生的问题（选填）')}<textarea value={question} onChange={(event) => setQuestion(event.target.value)}
                     maxLength={300} rows="2" disabled={locked} />
                 </label>
-                <button type="button" className="button" disabled={locked || !selected.length} onClick={showSummary}>
-                  生成复诊摘要
-                </button>
+                <button type="button" className="button" disabled={locked || !selected.length} onClick={showSummary}>{t('生成复诊摘要')}</button>
               </div>
             </ToolDialog>
           ) : null}
         </>
       ) : null}
-      {demo ? <p className="tool-note">虚构资料演练，改动只在本机，刷新后清空。</p> : null}
+      {demo ? <p className="tool-note">{t('虚构资料演练，改动只在本机，刷新后清空。')}</p> : null}
       {pendingDelete ? (
         <ConfirmDialog
-          title="删除这条检查记录"
-          detail="删除后将从成长册和后续打印中移除，无法恢复。"
-          confirmLabel="删除记录"
-          progressLabel="正在删除…"
+          title={t('删除这条检查记录')}
+          detail={t('删除后将从成长册和后续打印中移除，无法恢复。')}
+          confirmLabel={t('删除记录')}
+          progressLabel={t('正在删除…')}
           busy={locked}
           onConfirm={() => run(async () => {
             await onDelete(pendingDelete)
@@ -322,7 +301,7 @@ function DemoBooks() {
   if (!child) {
     return (
       <div className="tool-no-print">
-        <p className="tool-note">虚构资料演练。请用样例或虚构数据。离开页面后，演练改动会清空。</p>
+        <p className="tool-note">{t('虚构资料演练。请用样例或虚构数据。离开页面后，演练改动会清空。')}</p>
         <ChildOverview rows={rows} canWrite locked={locked} notice=""
           onOpen={(id) => openChild(id)} onAdd={(id) => openChild(id, { add: true })} />
       </div>
@@ -344,7 +323,7 @@ function DemoBooks() {
         const { expected_revision, ...fields } = patch
         void expected_revision
         const current = (book[child.id] || []).find((record) => record.id === examId)
-        if (!current) throw new Error('这条记录不存在。')
+        if (!current) throw new Error(t('这条记录不存在。'))
         const next = { ...current, ...fields }
         if (!('review' in fields) && STRUCTURE_FIELDS.some((key) => key in fields)) next.review = 'pending'
         const saved = { ...next, updated_at: now(), revision: (current.revision || 1) + 1 }
@@ -368,7 +347,7 @@ function DemoBooks() {
 function AccountOverview({ children, canWrite, locked, notice, onOpen, onAdd }) {
   const load = useCallback(() => fetchEyeOverview(), [])
   const [result, retry] = useLoad(load)
-  if (!result.data) return <LoadStatus result={result} retry={retry} waiting="正在读取成长册总览…" />
+  if (!result.data) return <LoadStatus result={result} retry={retry} waiting={t('正在读取成长册总览…')} />
   // 以孩子列表为准合并总览口径：刚建好的孩子还没出现在本次总览响应里时，按 0 条显示，
   // 避免「建册成功了但列表里看不到」。
   const rows = children.map((child) => {
@@ -403,13 +382,11 @@ function AccountTimeline({ child, canWrite, locked, onLock, startAdding, onBack 
     }
   }
 
-  if (!result.data) return <LoadStatus result={result} waiting="正在读取检查记录…" retry={retry} />
+  if (!result.data) return <LoadStatus result={result} waiting={t('正在读取检查记录…')} retry={retry} />
   return (
     <>
       {result.error ? (
-        <p className="tool-error" role="alert">
-          重新读取失败：{result.error}。下面仍是上次读到的记录，可以再试一次。
-        </p>
+        <p className="tool-error" role="alert">{t('重新读取失败：')}{result.error}{t('。下面仍是上次读到的记录，可以再试一次。')}</p>
       ) : null}
       <ChildTimeline child={child} records={result.data} canWrite={canWrite} locked={locked} onLock={onLock}
         startAdding={startAdding} onBack={onBack} onReload={refresh}
@@ -436,7 +413,7 @@ function AccountTimeline({ child, canWrite, locked, onLock, startAdding, onBack 
 
 function AccountBooks({ canWrite, onDemo }) {
   const [result, retry] = useLoad(fetchEyeChildren)
-  if (!result.data) return <LoadStatus result={result} retry={retry} waiting="正在读取孩子的成长册…" />
+  if (!result.data) return <LoadStatus result={result} retry={retry} waiting={t('正在读取孩子的成长册…')} />
   return <AccountLibrary initialChildren={result.data} canWrite={canWrite} onDemo={onDemo} />
 }
 
@@ -479,32 +456,28 @@ function AccountLibrary({ initialChildren, canWrite, onDemo }) {
     <>
       <div className="tool-form-fields tool-no-print">
         {error && !adding ? <p role="alert" className="tool-error">{error}</p> : null}
-        {!canWrite ? <p className="tool-note">当前可整理、打印或删除已有记录。新增资料暂未开放。</p> : null}
+        {!canWrite ? <p className="tool-note">{t('当前可整理、打印或删除已有记录。新增资料暂未开放。')}</p> : null}
         <div className="tool-actions">
           {view.kind === 'timeline' ? (
-            <button className="button tool-secondary" type="button" disabled={locked} onClick={backToOverview}>
-              返回总览
-            </button>
+            <button className="button tool-secondary" type="button" disabled={locked} onClick={backToOverview}>{t('返回总览')}</button>
           ) : null}
           {canWrite ? (
             <button className={children.length ? 'button tool-secondary' : 'button'} type="button"
               aria-haspopup="dialog" disabled={locked} onClick={() => { setError(''); setAdding(true) }}>
-              {children.length ? '为另一名孩子建册' : '为孩子建册'}
+              {children.length ? t('为另一名孩子建册') : t('为孩子建册')}
             </button>
           ) : null}
-          <button className="button tool-secondary" type="button" disabled={locked} onClick={onDemo}>
-            查看虚构样例
-          </button>
+          <button className="button tool-secondary" type="button" disabled={locked} onClick={onDemo}>{t('查看虚构样例')}</button>
         </div>
         {canWrite && adding ? (
-          <ToolDialog title="为孩子建册" busy={locked} onClose={() => { setAdding(false); setError('') }} compact>
+          <ToolDialog title={t('为孩子建册')} busy={locked} onClose={() => { setAdding(false); setError('') }} compact>
             {error ? <p role="alert" className="tool-error">{error}</p> : null}
             <CreateChildForm busy={locked} onSave={(form) => run(async () => {
               const saved = await createEyeChild(form)
               setChildren((previous) => previous.some(({ id }) => id === saved.id) ? previous : [...previous, saved])
               setAdding(false)
               setView({ kind: 'overview' })
-              setNotice(`已为「${saved.nickname}」建册。${consentLine(saved)}。`)
+              setNotice(t('已为「{v1}」建册。{v2}。', { v1: saved.nickname, v2: consentLine(saved) }))
             })} />
           </ToolDialog>
         ) : null}
@@ -516,7 +489,7 @@ function AccountLibrary({ initialChildren, canWrite, onDemo }) {
         ) : (
           <>
             {notice ? <p role="status" className="tool-note">{notice}</p> : null}
-            <p className="tool-note">账号下还没有成长册。</p>
+            <p className="tool-note">{t('账号下还没有成长册。')}</p>
           </>
         )
       ) : child ? (
@@ -524,17 +497,15 @@ function AccountLibrary({ initialChildren, canWrite, onDemo }) {
           <AccountTimeline key={child.id} child={child} canWrite={canWrite} locked={locked}
             onLock={setLocked} startAdding={startAdding} onBack={backToOverview} />
           <div className="tool-no-print tool-delete">
-            <button type="button" className="button tool-secondary" disabled={locked} onClick={removeChild}>
-              撤回同意并删除成长册
-            </button>
+            <button type="button" className="button tool-secondary" disabled={locked} onClick={removeChild}>{t('撤回同意并删除成长册')}</button>
           </div>
           {confirmDeleteChild ? (
             <ConfirmDialog
-              title="撤回同意并删除成长册"
+              title={t('撤回同意并删除成长册')}
               subject={`「${child.nickname}」`}
-              detail="这个孩子的全部检查记录会从账号中删除，无法撤销；已经打印或另存的文件由你保管。"
-              confirmLabel="撤回并删除"
-              progressLabel="正在删除…"
+              detail={t('这个孩子的全部检查记录会从账号中删除，无法撤销；已经打印或另存的文件由你保管。')}
+              confirmLabel={t('撤回并删除')}
+              progressLabel={t('正在删除…')}
               busy={locked}
               onConfirm={() => run(async () => {
                 await deleteEyeChild(child.id)
@@ -560,17 +531,17 @@ export default function GrowthBook({ onLogin, onOpenDoctor, doctorPath }) {
   return (
     <main className="tool-page">
       <header className="tool-header tool-no-print">
-        <h1>儿童视力成长册</h1>
-        <p>按孩子整理学校筛查和眼科检查，选出要带去复诊的资料。</p>
-        <a href={doctorPath} onClick={onOpenDoctor}>有新的眼部症状？打开 AI 医生</a>
+        <h1>{t('儿童视力成长册')}</h1>
+        <p>{t('按孩子整理学校筛查和眼科检查，选出要带去复诊的资料。')}</p>
+        <a href={doctorPath} onClick={onOpenDoctor}>{t('有新的眼部症状？打开 AI 医生')}</a>
       </header>
       {token && !showDemo ? (
         <AccountBooks key={token} canWrite={canWrite} onDemo={() => setShowDemo(true)} />
       ) : (
         <>
           <div className="tool-no-print">
-            {token ? <button className="button tool-secondary" onClick={() => setShowDemo(false)}>返回我的成长册</button> : null}
-            {!token && canWrite ? <button className="button" onClick={onLogin}>登录后为孩子建册</button> : null}
+            {token ? <button className="button tool-secondary" onClick={() => setShowDemo(false)}>{t('返回我的成长册')}</button> : null}
+            {!token && canWrite ? <button className="button" onClick={onLogin}>{t('登录后为孩子建册')}</button> : null}
           </div>
           <DemoBooks />
         </>

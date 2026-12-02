@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js'
 import { useId, useState } from 'react'
 
 import { formatDateTime } from '../../patient/formatTime.js'
@@ -7,16 +8,16 @@ export default function SessionPanel({ current, busy, onClose, onDelete, onOpenR
   const materials = current.materials || []
 
   return (
-    <ToolDialog title="管理本次对话" onClose={onClose}>
+    <ToolDialog title={t('管理本次对话')} onClose={onClose}>
       <div className="button-row">
         <button type="button" className="button" aria-haspopup="dialog"
-          onClick={onOpenReminder} disabled={busy}>设一个提醒</button>
+          onClick={onOpenReminder} disabled={busy}>{t('设一个提醒')}</button>
         <button type="button" className="button danger" aria-haspopup="dialog"
-          onClick={onDelete} disabled={busy}>删除这次记录</button>
+          onClick={onDelete} disabled={busy}>{t('删除这次记录')}</button>
       </div>
       {materials.length ? (
         <section>
-          <h3 className="section-title">已保存的资料（只读原文）</h3>
+          <h3 className="section-title">{t('已保存的资料（只读原文）')}</h3>
           <ul className="material-list">
             {materials.map((item) => (
               <li key={item.material_id}>
@@ -48,24 +49,21 @@ export function ReminderDialog({ current, busy, error, onClose, onReminder }) {
   }
 
   return (
-    <ToolDialog title="复查与提醒" busy={busy} onClose={onClose} compact>
+    <ToolDialog title={t('复查与提醒')} busy={busy} onClose={onClose} compact>
       <form className="tool-form" onSubmit={submitReminder} aria-busy={busy}>
-        <p className="muted">
-          只记录原医嘱写明的时间，或你自己明确的计划。平台记录不代表已接诊、已预约或已到诊。
-          涉及停药、换药、加量或剂量不明的安排，请先向开方医生或药师确认。
-        </p>
+        <p className="muted">{t('只记录原医嘱写明的时间，或你自己明确的计划。平台记录不代表已接诊、已预约或已到诊。 涉及停药、换药、加量或剂量不明的安排，请先向开方医生或药师确认。')}</p>
         <label className="field">
-          <span className="field-label">时间或日期</span>
+          <span className="field-label">{t('时间或日期')}</span>
           <input
             className="input"
             value={reminder.due_text}
             onChange={(event) => setReminder({ ...reminder, due_text: event.target.value })}
-            placeholder="例如：12 月 3 日上午，按复查单"
+            placeholder={t('例如：12 月 3 日上午，按复查单')}
             disabled={busy}
           />
         </label>
         <label className="field">
-          <span className="field-label" id={`${fieldId}-source`}>来源</span>
+          <span className="field-label" id={`${fieldId}-source`}>{t('来源')}</span>
           <select
             className="input"
             aria-labelledby={`${fieldId}-source`}
@@ -75,12 +73,12 @@ export function ReminderDialog({ current, busy, error, onClose, onReminder }) {
             })}
             disabled={busy}
           >
-            <option value="original_order">原医嘱或复查单上写的</option>
-            <option value="patient_plan">我自己定的计划</option>
+            <option value="original_order">{t('原医嘱或复查单上写的')}</option>
+            <option value="patient_plan">{t('我自己定的计划')}</option>
           </select>
         </label>
         {reminder.source_kind === 'original_order' && orders.length ? <label className="field">
-          <span className="field-label" id={`${fieldId}-order`}>引用已保存的原文（可选）</span>
+          <span className="field-label" id={`${fieldId}-order`}>{t('引用已保存的原文（可选）')}</span>
           <select className="input" aria-labelledby={`${fieldId}-order`} disabled={busy}
             value={reminder.material_id ? `${reminder.material_id}:${reminder.material_line}` : ''}
             onChange={(event) => {
@@ -90,36 +88,31 @@ export function ReminderDialog({ current, busy, error, onClose, onReminder }) {
                 material_line: order?.line || null, source_text: ''
               })
             }}>
-            <option value="">手动填写原文</option>
+            <option value="">{t('手动填写原文')}</option>
             {orders.map((order) => <option key={`${order.materialId}:${order.line}`}
-              value={`${order.materialId}:${order.line}`}>
-              资料 {order.materialId.slice(0, 8)} 第 {order.line} 行 · {order.text}
+              value={`${order.materialId}:${order.line}`}>{t('资料') + ' '}{order.materialId.slice(0, 8)}{' ' + t('第') + ' '}{order.line}{' ' + t('行 ·') + ' '}{order.text}
             </option>)}
           </select>
         </label> : null}
         {reminder.material_id ? null : (
           <label className="field">
             <span className="field-label">
-              {reminder.source_kind === 'original_order' ? '原医嘱原文（必填）' : '备注（可选）'}
+              {reminder.source_kind === 'original_order' ? t('原医嘱原文（必填）') : t('备注（可选）')}
             </span>
             <textarea
               className="input"
               rows={2}
               value={reminder.source_text}
               onChange={(event) => setReminder({ ...reminder, source_text: event.target.value })}
-              placeholder="例如：三个月后复查眼压"
+              placeholder={t('例如：三个月后复查眼压')}
               disabled={busy}
             />
           </label>
         )}
         {submitted && error ? <p className="error" role="alert">{error}</p> : null}
         <div className="button-row">
-          <button className="button primary" type="submit" disabled={busy || !reminder.due_text.trim()}>
-            记录提醒
-          </button>
-          <button className="button" type="button" onClick={onClose} disabled={busy}>
-            取消
-          </button>
+          <button className="button primary" type="submit" disabled={busy || !reminder.due_text.trim()}>{t('记录提醒')}</button>
+          <button className="button" type="button" onClick={onClose} disabled={busy}>{t('取消')}</button>
         </div>
       </form>
     </ToolDialog>

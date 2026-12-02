@@ -1,3 +1,4 @@
+import { t } from '../i18n.js'
 import { newMessageId } from '../api.js'
 import { makeItem, validAppointment } from './content.js'
 
@@ -21,7 +22,7 @@ function openDatabase() {
         request.result.createObjectStore('sheets', { keyPath: 'id' })
         request.result.createObjectStore('metadata')
       }
-      request.onblocked = () => reject(new Error('准备单存储正在被其他标签页占用'))
+      request.onblocked = () => reject(new Error(t('准备单存储正在被其他标签页占用')))
       request.onerror = () => reject(request.error)
       request.onsuccess = () => {
         const database = request.result
@@ -49,7 +50,7 @@ async function transact(stores, mode, work) {
   const transaction = database.transaction(stores, mode)
   const complete = new Promise((resolve, reject) => {
     transaction.oncomplete = resolve
-    transaction.onabort = () => reject(transaction.error ?? new Error('本机准备单事务已取消'))
+    transaction.onabort = () => reject(transaction.error ?? new Error(t('本机准备单事务已取消')))
   })
   try {
     const [result] = await Promise.all([work(transaction), complete])
@@ -66,9 +67,9 @@ function newSheet(content, reviewLegacyItem = false) {
 }
 
 function getCurrent(sheet, expectedRevision) {
-  if (!sheet) throw new LocalSheetError(404, '准备单不存在')
+  if (!sheet) throw new LocalSheetError(404, t('准备单不存在'))
   if (expectedRevision !== undefined && sheet.revision !== expectedRevision) {
-    throw new LocalSheetError(409, '这份准备单已更新，请查看最新版本')
+    throw new LocalSheetError(409, t('这份准备单已更新，请查看最新版本'))
   }
   return sheet
 }
@@ -154,19 +155,19 @@ function convertLegacy(raw) {
   try {
     parsed = JSON.parse(raw)
   } catch {
-    throw new Error('无法读取旧版准备单')
+    throw new Error(t('无法读取旧版准备单'))
   }
   const { details, items, newItem, questions } = parsed ?? {}
   if (!['person', 'campus', 'appointment'].every((field) => typeof details?.[field] === 'string') ||
       !Array.isArray(items) || !items.every((item) => typeof item?.text === 'string' && typeof item.included === 'boolean') ||
       typeof newItem !== 'string' || !Array.isArray(questions) ||
       !questions.every((question) => typeof question === 'string')) {
-    throw new Error('无法读取旧版准备单')
+    throw new Error(t('无法读取旧版准备单'))
   }
   const [date, time] = details.appointment.split('T')
   if (details.appointment && (!/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?$/.test(details.appointment) ||
       !validAppointment(date, time))) {
-    throw new Error('无法读取旧版预约时间')
+    throw new Error(t('无法读取旧版预约时间'))
   }
   const convertedItems = items.map(({ text, included }) => makeItem(text, included))
   if (newItem.trim()) convertedItems.push(makeItem(newItem.trim()))

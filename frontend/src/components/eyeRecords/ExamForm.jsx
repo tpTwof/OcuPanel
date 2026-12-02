@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js'
 import { useRef, useState } from 'react'
 import { newMessageId } from '../../api.js'
 import { CORRECTION, CYCLOPLEGIA, EYES, PROJECTS, REVIEW, SOURCES } from './examDetails.js'
@@ -46,7 +47,7 @@ export function diffPatch(draft, initial) {
 }
 
 function options(labels) {
-  return Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{label}</option>)
+  return Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)
 }
 
 export default function ExamForm({ busy, onSave, onCancel, mode = 'create', initial = null }) {
@@ -89,51 +90,43 @@ export default function ExamForm({ busy, onSave, onCancel, mode = 'create', init
     <form className="tool-form" onSubmit={submit} autoComplete="off">
       <fieldset disabled={busy} className="tool-form-fields">
         <div className="tool-fields">
-          <label>{editing ? '检查项目（不可修改）' : '检查项目'}
+          <label>{editing ? t('检查项目（不可修改）') : t('检查项目')}
             <select value={project} disabled={editing} onChange={(event) => setProject(event.target.value)}>{options(
               Object.fromEntries(Object.entries(PROJECTS).map(([key, value]) => [key, value.label]))
             )}</select>
           </label>
-          <label>资料来源
-            <select name="source" required defaultValue={initial?.source || ''}>
-              <option value="">请选择</option>{options(SOURCES)}
+          <label>{t('资料来源')}<select name="source" required defaultValue={initial?.source || ''}>
+              <option value="">{t('请选择')}</option>{options(SOURCES)}
             </select>
           </label>
-          <label>学校或机构名称（选填）
-            <input name="source_name" maxLength={100} defaultValue={initial?.source_name || ''} />
+          <label>{t('学校或机构名称（选填）')}<input name="source_name" maxLength={100} defaultValue={initial?.source_name || ''} />
           </label>
-          <label>检查日期（待确认可留空）
-            <input name="exam_date" type="date" defaultValue={initial?.exam_date || ''} />
+          <label>{t('检查日期（待确认可留空）')}<input name="exam_date" type="date" defaultValue={initial?.exam_date || ''} />
           </label>
         </div>
-        <label>检查单原文摘录
-          <textarea name="source_text" rows="4" required maxLength={4000}
+        <label>{t('检查单原文摘录')}<textarea name="source_text" rows="4" required maxLength={4000}
             defaultValue={initial?.source_text || ''} />
         </label>
-        <p className="tool-note">请保留原文的眼别、正负号和测量条件。</p>
-        <label>原文核对状态
-          <select value={review} onChange={(event) => setReview(event.target.value)}>{options(REVIEW)}</select>
+        <p className="tool-note">{t('请保留原文的眼别、正负号和测量条件。')}</p>
+        <label>{t('原文核对状态')}<select value={review} onChange={(event) => setReview(event.target.value)}>{options(REVIEW)}</select>
         </label>
         {review !== 'laterality_conflict' ? (
           <div key={project} className="tool-form-fields">
             <div className="tool-fields">
-              <label>{PROJECTS[project].unit}
+              <label>{t(PROJECTS[project].unit)}
                 <input name="unit" maxLength={100} defaultValue={initial?.unit || ''} />
               </label>
-              <label>原件载明的测量方法
-                <input name="method" maxLength={100} defaultValue={initial?.method || ''} />
+              <label>{t('原件载明的测量方法')}<input name="method" maxLength={100} defaultValue={initial?.method || ''} />
               </label>
               {project === 'acuity' ? (
-                <label>矫正状态
-                  <select name="correction" defaultValue={initial?.correction || ''}>
-                    <option value="">未注明</option>{options(CORRECTION)}
+                <label>{t('矫正状态')}<select name="correction" defaultValue={initial?.correction || ''}>
+                    <option value="">{t('未注明')}</option>{options(CORRECTION)}
                   </select>
                 </label>
               ) : null}
               {project === 'refraction' ? (
-                <label>散瞳情况
-                  <select name="cycloplegia" defaultValue={initial?.cycloplegia || ''}>
-                    <option value="">未注明</option>{options(CYCLOPLEGIA)}
+                <label>{t('散瞳情况')}<select name="cycloplegia" defaultValue={initial?.cycloplegia || ''}>
+                    <option value="">{t('未注明')}</option>{options(CYCLOPLEGIA)}
                   </select>
                 </label>
               ) : null}
@@ -141,9 +134,9 @@ export default function ExamForm({ busy, onSave, onCancel, mode = 'create', init
             <div className="tool-fields">
               {Object.entries(EYES).map(([eye, label]) => (
                 <fieldset key={eye} className="tool-eye">
-                  <legend>{label}</legend>
+                  <legend>{t(label)}</legend>
                   {Object.entries(PROJECTS[project].fields).map(([key, fieldLabel]) => (
-                    <label key={key}>{fieldLabel}
+                    <label key={key}>{t(fieldLabel)}
                       <input name={`${eye}-${key}`} maxLength={100}
                         defaultValue={initial?.eyes?.[eye]?.[key] || ''} />
                     </label>
@@ -152,13 +145,13 @@ export default function ExamForm({ busy, onSave, onCancel, mode = 'create', init
               ))}
             </div>
           </div>
-        ) : <p className="tool-note">此次将保存原文及眼别冲突标记。</p>}
+        ) : <p className="tool-note">{t('此次将保存原文及眼别冲突标记。')}</p>}
         <div className="tool-actions">
           <button type="submit" className="button">
-            {busy ? '正在保存…' : (editing ? '保存修改' : '保存检查')}
+            {busy ? t('正在保存…') : (editing ? t('保存修改') : t('保存检查'))}
           </button>
           <button type="button" className="button tool-secondary" onClick={onCancel}>
-            {editing ? '取消修改' : '取消录入'}
+            {editing ? t('取消修改') : t('取消录入')}
           </button>
         </div>
       </fieldset>

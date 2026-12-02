@@ -1,3 +1,5 @@
+import { t } from '../i18n.js'
+import { formatHistoryMonth } from '../patient/formatTime.js'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { groupSessionHistory } from '../patient/sessionHistory.js'
@@ -98,16 +100,16 @@ export default function Sidebar({
 
   return (
     <nav ref={sidebar} className={`workspace-rail doctor-sidebar${expanded ? '' : ' doctor-sidebar-compact'}`}
-      aria-label="AI 医生导航">
+      aria-label={t('AI 医生导航')}>
       <div className="doctor-sidebar-heading">
-        <a href={HOME_PATH} className="brand" aria-label="OcuPanel · AI 医生"
+        <a href={HOME_PATH} className="brand" aria-label={t('OcuPanel · AI 医生')}
           onClick={(event) => navigate(() => onNavigate(event))}>
           {expanded ? <span className="brand-name">OcuPanel</span> : null}
         </a>
         <div className="doctor-sidebar-controls">
           <button ref={sidebarToggle} type="button" className="nav-button sidebar-icon-button"
-            aria-label={expanded ? '收起侧边栏' : '展开侧边栏'}
-            title={expanded ? '收起侧边栏' : '展开侧边栏'} aria-expanded={expanded}
+            aria-label={expanded ? t('收起侧边栏') : t('展开侧边栏')}
+            title={expanded ? t('收起侧边栏') : t('展开侧边栏')} aria-expanded={expanded}
             aria-controls="doctor-history" onClick={() => {
               setActionSessionId(null)
               setMoreOpen(false)
@@ -121,18 +123,18 @@ export default function Sidebar({
             </svg>
           </button>
           <button type="button" className={expanded ? 'nav-button doctor-new' : 'nav-button sidebar-icon-button'}
-            aria-label="新建对话" title={expanded ? undefined : '新建对话'} onClick={() => navigate(onNew)}>
-            {expanded ? '新建对话' : <span aria-hidden="true">+</span>}
+            aria-label={t('新建对话')} title={expanded ? undefined : t('新建对话')} onClick={() => navigate(onNew)}>
+            {expanded ? t('新建对话') : <span aria-hidden="true">+</span>}
           </button>
         </div>
       </div>
 
       <div className="doctor-history-frame" hidden={!expanded}>
         <div className="doctor-history" id="doctor-history" ref={history}>
-          <h2 className="sidebar-title">对话记录</h2>
+          <h2 className="sidebar-title">{t('对话记录')}</h2>
           {historyGroups.length ? historyGroups.map((group) => (
             <div className="history-group" key={group.label}>
-              <h3 className="history-group-title">{group.label}</h3>
+              <h3 className="history-group-title">{t(formatHistoryMonth(group.label))}</h3>
               <ul className="history-list">
                 {group.sessions.map((item) => {
                   const id = item.session_id
@@ -148,30 +150,26 @@ export default function Sidebar({
                 })}
               </ul>
             </div>
-          )) : <p className="muted small">开始问询后，记录会出现在这里。</p>}
+          )) : <p className="muted small">{t('开始问询后，记录会出现在这里。')}</p>}
         </div>
         <span className="doctor-history-thumb" ref={historyThumb} aria-hidden="true" />
       </div>
 
       <div className="sidebar-footer" ref={footer} hidden={!expanded}>
         <button type="button" className="nav-button sidebar-account-toggle" ref={moreButton}
-          aria-label="更多工作区操作" title="更多工作区操作" aria-expanded={moreOpen}
+          aria-label={t('更多工作区操作')} title={t('更多工作区操作')} aria-expanded={moreOpen}
           aria-controls="doctor-sidebar-more" onClick={() => setMoreOpen((open) => !open)}>
           <AccountAvatar user={user} />
           <span aria-hidden="true">⋯</span>
         </button>
         <div className="doctor-sidebar-links" id="doctor-sidebar-more" hidden={!moreOpen}>
-          <button type="button" className="nav-button" onClick={() => navigate(onOpenTools)}>就医工具</button>
+          <button type="button" className="nav-button" onClick={() => navigate(onOpenTools)}>{t('就医工具')}</button>
           <button type="button" className="nav-button"
             aria-current={view === 'personal' && page === HOME_PATH ? 'page' : undefined}
-            onClick={() => navigate(onPersonal)}>
-            摘要与日历
-          </button>
-          <button type="button" className="nav-button" onClick={() => navigate(onOpenSettings)}>
-            设置与隐私
-          </button>
+            onClick={() => navigate(onPersonal)}>{t('摘要与日历')}</button>
+          <button type="button" className="nav-button" onClick={() => navigate(onOpenSettings)}>{t('设置与隐私')}</button>
           <button type="button" className="nav-button" onClick={() => navigate(user ? onLogout : onLogin)}>
-            {user ? '退出登录' : '登录或注册'}
+            {user ? t('退出登录') : t('登录或注册')}
           </button>
         </div>
       </div>

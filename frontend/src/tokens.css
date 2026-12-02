@@ -40,3 +40,36 @@
     --gutter: clamp(16px, 4vw, 32px);
   }
 }
+
+@supports (color: light-dark(white, black)) {
+  :root[data-appearance='dark'] {
+    color-scheme: dark;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root[data-appearance='system'] {
+      color-scheme: dark;
+    }
+  }
+
+  :root {
+    --color-paper: light-dark(#fff, #181a1c);
+    --color-paper-2: light-dark(#f5f5f7, #222528);
+    --color-paper-3: light-dark(#ebebed, #303438);
+    --color-ink: light-dark(#1d1d1f, #f2f3f4);
+    --color-ink-2: light-dark(#38383b, #d5d8dc);
+    --color-muted: light-dark(#626266, #b2b8bf);
+    --color-rule: light-dark(#dedee2, #51565d);
+    --color-focus: light-dark(#545459, #9bc6ff);
+    --color-danger: light-dark(#a22724, #ffa6a3);
+    --color-danger-paper: light-dark(#fff2f0, #482b2d);
+    --color-selection: light-dark(#e1e1e5, #3a4658);
+    --color-scroll-thumb: light-dark(#d5d5da, #6d7580);
+  }
+}
+
+@media print {
+  :root:is([data-appearance='dark'], [data-appearance='system']) {
+    color-scheme: light;
+  }
+}

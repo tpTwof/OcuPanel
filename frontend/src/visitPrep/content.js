@@ -1,4 +1,6 @@
+import { t } from '../i18n.js'
 import { newMessageId } from '../api.js'
+import { formatCalendarDate } from '../patient/formatTime.js'
 // 路径常量与详情路由的唯一来源是 `routes.js`：这里只做转出。
 // 否则 `next` 白名单与准备单路由会各写一份正则，改一处必漏一处。
 import { detailRoute, EDIT_PATH, isVisitPath, LIST_PATH } from '../routes.js'
@@ -18,7 +20,7 @@ export function makeItem(text, included = false) {
 export function newDraft() {
   return {
     title: '', subject_label: '', location: '', date: '', time: '',
-    items: ['检查单原件', '已有就诊资料', '预约凭证'].map((text) => makeItem(text)),
+    items: ['检查单原件', '已有就诊资料', '预约凭证'].map((text) => makeItem(t(text))),
     questions: ['', '', ''],
     newItem: '',
   }
@@ -53,7 +55,7 @@ export function hasPrintableContent(content) {
 }
 
 export function formatAppointment(appointment) {
-  return [appointment?.date, appointment?.time].filter(Boolean).join(' ')
+  return [formatCalendarDate(appointment?.date), appointment?.time].filter(Boolean).join(' ')
 }
 
 export function validAppointment(date, time) {
@@ -67,16 +69,16 @@ export function validAppointment(date, time) {
 const tooLong = (value, limit) => value && [...value].length > limit
 
 export function validateDraft(draft, scope) {
-  if (draft.time && !draft.date) return '请补充预约日期，或清空预约时间。'
-  if (!validAppointment(draft.date, draft.time)) return '请填写有效的预约日期和时间。'
-  if (draft.newItem.trim()) return '请先添加或清空正在填写的自定义物品。'
+  if (draft.time && !draft.date) return t('请补充预约日期，或清空预约时间。')
+  if (!validAppointment(draft.date, draft.time)) return t('请填写有效的预约日期和时间。')
+  if (draft.newItem.trim()) return t('请先添加或清空正在填写的自定义物品。')
   if (scope === 'account') {
     const content = toContent(draft)
-    if (content.items.length > limits.items) return '账号准备单最多保存 50 项物品，请先移除多余物品。'
+    if (content.items.length > limits.items) return t('账号准备单最多保存 50 项物品，请先移除多余物品。')
     if (tooLong(content.title, limits.title) || tooLong(content.subject_label, limits.subject_label) ||
         tooLong(content.location, limits.location) || content.items.some((item) => tooLong(item.text, limits.item)) ||
         content.questions.some((text) => tooLong(text, limits.question))) {
-      return '旧版准备单含有超出长度限制的文字，请调整后再保存到账号。'
+      return t('旧版准备单含有超出长度限制的文字，请调整后再保存到账号。')
     }
   }
   return ''

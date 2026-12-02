@@ -1,3 +1,5 @@
+import { t } from './i18n.js'
+
 const envBase = import.meta.env.VITE_API_BASE_URL
 export const API_BASE_URL =
   envBase === undefined || envBase === '' ? '' : envBase.replace(/\/$/, '')
@@ -56,19 +58,19 @@ function headers(extra = {}, token) {
   return next
 }
 
-/** 把后端错误体里的 detail 翻成一句中文；解析不了就用原文。 */
+/** 本地化已知的错误提示，保留未收录的服务端详情。 */
 function detailFromText(raw) {
   try {
     const body = JSON.parse(raw)
     if (body?.detail) {
       return Array.isArray(body.detail)
-        ? body.detail.map((item) => item.msg).filter(Boolean).join('。')
-        : String(body.detail)
+        ? body.detail.map((item) => item.msg).filter(Boolean).map((message) => t(message)).join(t('。'))
+        : t(String(body.detail))
     }
   } catch {
     /* 非 JSON 响应，保持原文 */
   }
-  return raw
+  return t(raw)
 }
 
 async function readErrorDetail(res) {
@@ -82,19 +84,19 @@ async function callApi({ url, init = {}, read = (res) => res.json(), authenticat
     res = await fetch(url, { ...init, headers: authenticated ? headers(init.headers, token) : init.headers })
   } catch (error) {
     if (error?.name === 'AbortError' || error?.name === 'TimeoutError') {
-      throw new Error('服务响应超时，请稍后重试。')
+      throw new Error(t('服务响应超时，请稍后重试。'))
     }
     // 断网与服务端 5xx 要分开描述：前者可以重试，后者要看后端日志
-    throw new Error('无法连接服务。请检查网络；如果服务刚重启，稍等几秒再试。')
+    throw new Error(t('无法连接服务。请检查网络；如果服务刚重启，稍等几秒再试。'))
   }
 
   if (!res.ok) {
     const message = await readErrorDetail(res)
     if (res.status === 401) {
       if (authenticated && getToken() === token) setToken('')
-      throw new AuthError(message || '登录已过期，请重新登录')
+      throw new AuthError(message || t('登录已过期，请重新登录'))
     }
-    const error = new Error(message || `请求失败（${res.status}）`)
+    const error = new Error(message || t('请求失败（{v1}）', { v1: res.status }))
     error.status = res.status
     throw error
   }
@@ -107,7 +109,7 @@ const STREAM_TYPE = 'application/x-ndjson'
 
 async function readStream(response, onProgress) {
   if (!response.body || !response.headers.get('Content-Type')?.includes(STREAM_TYPE)) {
-    throw new Error('服务暂时无法返回流式回复，请重试。')
+    throw new Error(t('服务暂时无法返回流式回复，请重试。'))
   }
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
   let buffer = ''
@@ -124,11 +126,11 @@ async function readStream(response, onProgress) {
         try {
           event = JSON.parse(line)
         } catch {
-          throw new Error('回复格式异常，请重试。')
+          throw new Error(t('回复格式异常，请重试。'))
         }
         if (event.type === 'done') return event.data
         if (event.type === 'error') {
-          const error = new Error(event.detail)
+          const error = new Error(t(event.detail))
           error.status = event.status
           throw error
         }
@@ -136,7 +138,7 @@ async function readStream(response, onProgress) {
         onProgress(event)
       }
     }
-    throw new Error('回复传输中断，请重试。')
+    throw new Error(t('回复传输中断，请重试。'))
   } finally {
     void reader.cancel().catch(() => {})
     reader.releaseLock()
@@ -482,12 +484,12 @@ async function filesCall(path, init = {}) {
       headers: { ...headers({}, token), ...(init.headers || {}) },
     })
   } catch {
-    throw new Error('无法连接服务。请检查网络后重试。')
+    throw new Error(t('无法连接服务。请检查网络后重试。'))
   }
   if (!res.ok) {
     const detail = await readErrorDetail(res)
     if (res.status === 401 && getToken() === token) setToken('')
-    const error = new Error(detail || `请求失败（${res.status}）`)
+    const error = new Error(detail || t('请求失败（{v1}）', { v1: res.status }))
     error.status = res.status
     throw error
   }
@@ -503,12 +505,12 @@ export async function fetchAttachmentBlob(attachmentId) {
       cache: 'no-store', headers: headers({}, token),
     })
   } catch {
-    throw new Error('无法连接服务。请检查网络后重试。')
+    throw new Error(t('无法连接服务。请检查网络后重试。'))
   }
   if (!res.ok) {
     const detail = await readErrorDetail(res)
     if (res.status === 401 && getToken() === token) setToken('')
-    const error = new Error(detail || `请求失败（${res.status}）`)
+    const error = new Error(detail || t('请求失败（{v1}）', { v1: res.status }))
     error.status = res.status
     throw error
   }

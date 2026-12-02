@@ -1,3 +1,4 @@
+import { t } from '../i18n.js'
 // 通用的破坏性操作确认框：替代 window.confirm，
 // 保留对话框、焦点与键盘操作，请求期间禁用按钮，失败时把原因留在框里。
 
@@ -38,7 +39,7 @@ export default function ConfirmDialog({
       const outcome = await onConfirm()
       if (outcome !== false) onClose()
     } catch (failure) {
-      setError(failure?.message || '暂时无法完成操作，请重试。')
+      setError(failure?.message || t('暂时无法完成操作，请重试。'))
     } finally {
       setWorking(false)
     }
@@ -52,10 +53,10 @@ export default function ConfirmDialog({
         {error ? <p className="error" role="alert">{error}</p> : null}
         <div className="button-row">
           <button type="submit" className={danger ? 'button danger' : 'button primary'} disabled={pending}>
-            {pending ? (progressLabel || '正在处理…') : confirmLabel}
+            {pending ? (progressLabel || t('正在处理…')) : confirmLabel}
           </button>
           {/* 破坏性操作默认把焦点放在取消上，避免一个回车就删掉。 */}
-          <button ref={cancel} type="button" className="button" disabled={pending} onClick={onClose}>取消</button>
+          <button ref={cancel} type="button" className="button" disabled={pending} onClick={onClose}>{t('取消')}</button>
         </div>
       </form>
     </ToolDialog>

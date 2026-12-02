@@ -1,3 +1,4 @@
+import { t } from '../i18n.js'
 import { useCallback, useId, useLayoutEffect, useRef } from 'react'
 
 const ICONS = {
@@ -64,13 +65,13 @@ export default function HistorySessionMenu({ session, title, busy, open, setOpen
   return (
     <>
       <button ref={trigger} type="button" className="nav-button history-actions-toggle"
-        aria-label={`管理对话：${title}`} aria-expanded={open}
+        aria-label={t('管理对话：{v1}', { v1: title })} aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         onClick={() => setOpenSessionId((current) => current === sessionId ? null : sessionId)}>
         <span aria-hidden="true">⋯</span>
       </button>
       {open ? <div ref={popup} id={menuId} className="history-actions" popover="auto"
-        role="group" aria-label="对话操作" onKeyDown={(event) => {
+        role="group" aria-label={t('对话操作')} onKeyDown={(event) => {
           if (event.key !== 'Escape') return
           event.preventDefault()
           dismiss()
@@ -85,7 +86,7 @@ export default function HistorySessionMenu({ session, title, busy, open, setOpen
               strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d={ICONS[action]} />
             </svg>
-            {label}
+            {t(label)}
           </button>
         ))}
       </div> : null}

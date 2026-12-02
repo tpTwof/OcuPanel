@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js'
 // 一组附件：图片显示缩略图，文档显示类型角标 + 文件名。
 // 传了 onRemove 就变成输入框里的草稿，鼠标悬停或键盘聚焦时出现移除键。
 
@@ -21,7 +22,7 @@ export default function AttachmentItems({ items, className = '', onRemove }) {
       ? <div className="chat-draft" key={item.attachment_id}>
         <Item attachment={item} />
         <button type="button" className="chat-draft-remove"
-          aria-label={`移除附件：${item.file_name}`} title="移除"
+          aria-label={t('移除附件：{v1}', { v1: item.file_name })} title={t('移除')}
           onClick={() => onRemove(item)}>
           <span aria-hidden="true">×</span>
         </button>

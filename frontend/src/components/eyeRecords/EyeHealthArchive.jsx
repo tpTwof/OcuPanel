@@ -1,3 +1,5 @@
+import { formatCalendarDate } from '../../patient/formatTime.js'
+import { t } from '../../i18n.js'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 
 import { archiveTransport, enableSelfArchive, fetchArchiveAvailability, fetchArchiveMembers, getToken } from '../../api.js'
@@ -35,18 +37,16 @@ function ConsentForm({ member, version, title, onEnabled, onRefresh, onClose }) 
   }
   return (
     <ToolDialog title={title} busy={saving} onClose={onClose} compact
-      help={`同意说明版本 ${version}。`}>
+      help={t('同意说明版本 {v1}。', { v1: version })}>
       <form className="tool-form archive-form" onSubmit={save}>
-        <p>为便于跨设备查看、对照和打印，档案在当前账号下保存你提交的称呼、检查原文和整理后的读数。可在时间线逐条删除检查记录。已打印或另存的副本由你自行保管。</p>
+        <p>{t('为便于跨设备查看、对照和打印，档案在当前账号下保存你提交的称呼、检查原文和整理后的读数。可在时间线逐条删除检查记录。已打印或另存的副本由你自行保管。')}</p>
         <fieldset className="tool-form-fields" disabled={saving}>
-          <label>档案称呼
-            <input value={nickname} onChange={(event) => setNickname(event.target.value)} maxLength={24} required />
+          <label>{t('档案称呼')}<input value={nickname} onChange={(event) => setNickname(event.target.value)} maxLength={24} required />
           </label>
           <label className="tool-check">
-            <input type="checkbox" required key={version} />我已阅读并同意为上述目的保存本人检查资料
-          </label>
+            <input type="checkbox" required key={version} />{t('我已阅读并同意为上述目的保存本人检查资料')}</label>
           {error ? <p className="tool-error" role="alert">{error}</p> : null}
-          <button className="button" type="submit" disabled={saving}>{saving ? '正在保存…' : '确认并启用'}</button>
+          <button className="button" type="submit" disabled={saving}>{saving ? t('正在保存…') : t('确认并启用')}</button>
         </fieldset>
       </form>
     </ToolDialog>
@@ -58,9 +58,9 @@ function TimelineSection({ status, page, busy, selected, onSelect, onDetail, onM
   const dated = status === 'dated'
   return (
     <section className="archive-timeline" aria-labelledby={heading}>
-      <h2 id={heading}>{dated ? '检查时间线' : '日期待核对'}</h2>
-      {!page ? <p className="tool-note">正在读取…</p> : null}
-      {page?.items.length === 0 ? <p className="tool-note">{dated ? '还没有已注明检查日期的记录。' : '没有日期待核对的记录。'}</p> : null}
+      <h2 id={heading}>{dated ? t('检查时间线') : t('日期待核对')}</h2>
+      {!page ? <p className="tool-note">{t('正在读取…')}</p> : null}
+      {page?.items.length === 0 ? <p className="tool-note">{dated ? t('还没有已注明检查日期的记录。') : t('没有日期待核对的记录。')}</p> : null}
       {page?.items.length ? (
         <ul className="archive-timeline-list">
           {page.items.map((item) => {
@@ -70,23 +70,21 @@ function TimelineSection({ status, page, busy, selected, onSelect, onDetail, onM
               <li key={item.id}>
                 <div>
                   <button type="button" className="archive-record-link" onClick={() => onDetail(item.id)} disabled={busy}>
-                    <strong>{title}</strong> <span>{item.exam_date ?? '日期待核对'}</span>
+                    <strong>{title}</strong> <span>{formatCalendarDate(item.exam_date) ?? t('日期待核对')}</span>
                   </button>
-                  <p className="archive-timeline-meta">{item.source_name || SOURCES[item.source_type]} · {REVIEWS[item.review]}</p>
-                  <p className="tool-note">录入 {localTime(item.created_at)}</p>
+                  <p className="archive-timeline-meta">{item.source_name || t(SOURCES[item.source_type])} · {t(REVIEWS[item.review])}</p>
+                  <p className="tool-note">{t('录入') + ' '}{localTime(item.created_at)}</p>
                 </div>
                 <label className="tool-check">
-                  <input type="checkbox" aria-label={`选择${title} ${item.exam_date ?? '日期待核对'} ${item.source_name || SOURCES[item.source_type]}`}
-                    checked={selectedItem} onChange={() => onSelect(item.id)} disabled={busy || (!selectedItem && selected.length >= 100)} />
-                  选择
-                </label>
+                  <input type="checkbox" aria-label={t('选择{v1} {v2} {v3}', { v1: title, v2: formatCalendarDate(item.exam_date) ?? t('日期待核对'), v3: item.source_name || t(SOURCES[item.source_type]) })}
+                    checked={selectedItem} onChange={() => onSelect(item.id)} disabled={busy || (!selectedItem && selected.length >= 100)} />{t('选择')}</label>
               </li>
             )
           })}
         </ul>
       ) : null}
       {page?.next_cursor ? (
-        <button type="button" className="button tool-secondary" onClick={() => onMore(status, page.next_cursor)} disabled={busy}>载入更多</button>
+        <button type="button" className="button tool-secondary" onClick={() => onMore(status, page.next_cursor)} disabled={busy}>{t('载入更多')}</button>
       ) : null}
     </section>
   )
@@ -99,16 +97,16 @@ function DetailPanel({ detail, canWrite, busy, onEdit, onDelete, onClose }) {
   return (
     <section className={panelClass}>
       <div className="tool-heading-row">
-        <h2>{selectedProject(record.data)}记录</h2>
-        <button type="button" className="button tool-secondary" onClick={onClose} disabled={busy}>关闭详情</button>
+        <h2>{selectedProject(record.data)}{t('记录')}</h2>
+        <button type="button" className="button tool-secondary" onClick={onClose} disabled={busy}>{t('关闭详情')}</button>
       </div>
       <ArchiveRecordView record={record} />
       {history.length ? (
         <details className="archive-history">
-          <summary>查看更正前的内容（{history.length} 个版本）</summary>
+          <summary>{t('查看更正前的内容（')}{history.length}{' ' + t('个版本）')}</summary>
           {history.map((version) => (
             <section key={version.revision} className="archive-version">
-              <h3>版本 {version.revision}</h3>
+              <h3>{t('版本') + ' '}{version.revision}</h3>
               <ArchiveRecordView record={version} />
             </section>
           ))}
@@ -116,17 +114,17 @@ function DetailPanel({ detail, canWrite, busy, onEdit, onDelete, onClose }) {
       ) : null}
       {confirming ? (
         <div className="archive-version">
-          <p>删除后，检查及其历史版本将从档案和打印候选中移除。</p>
+          <p>{t('删除后，检查及其历史版本将从档案和打印候选中移除。')}</p>
           <div className="tool-actions">
-            <button type="button" className="button" onClick={() => onDelete(record.id)} disabled={busy}>确认删除</button>
-            <button type="button" className="button tool-secondary" onClick={() => setConfirming(false)} disabled={busy}>取消删除</button>
+            <button type="button" className="button" onClick={() => onDelete(record.id)} disabled={busy}>{t('确认删除')}</button>
+            <button type="button" className="button tool-secondary" onClick={() => setConfirming(false)} disabled={busy}>{t('取消删除')}</button>
           </div>
         </div>
       ) : (
         <div className="tool-actions">
           {canWrite ? <button type="button" className="button" aria-haspopup="dialog"
-            onClick={() => onEdit(record)} disabled={busy}>更正</button> : null}
-          <button type="button" className="button tool-secondary" onClick={() => setConfirming(true)} disabled={busy}>删除这条记录</button>
+            onClick={() => onEdit(record)} disabled={busy}>{t('更正')}</button> : null}
+          <button type="button" className="button tool-secondary" onClick={() => setConfirming(true)} disabled={busy}>{t('删除这条记录')}</button>
         </div>
       )}
     </section>
@@ -222,7 +220,7 @@ function ArchiveWorkspace({ member, transport, sample, token, canWrite, onRefres
     if (!current()) return
     setEditor(null)
     if (view?.kind === 'detail' && view.detail.record.id === id) setView(null)
-    setNotice(`已${id ? '更正' : '保存'}${selectedProject(record.data)}记录。`)
+    setNotice(t('已{v1}{v2}记录。', { v1: id ? '更正' : '保存', v2: selectedProject(record.data) }))
     refresh()
   }, { form: true })
 
@@ -231,7 +229,7 @@ function ArchiveWorkspace({ member, transport, sample, token, canWrite, onRefres
     if (!current()) return
     setSelected((items) => items.filter((item) => item !== id))
     setView(null)
-    setNotice('已删除这条记录。')
+    setNotice(t('已删除这条记录。'))
     refresh()
   })
 
@@ -250,7 +248,7 @@ function ArchiveWorkspace({ member, transport, sample, token, canWrite, onRefres
     if (!current()) return
     if (JSON.stringify(latest) !== JSON.stringify(view.preview)) {
       setView({ kind: 'preview', preview: latest })
-      setNotice('所选记录已更新。请先核对新版打印预览。')
+      setNotice(t('所选记录已更新。请先核对新版打印预览。'))
       return
     }
     window.print()
@@ -264,15 +262,15 @@ function ArchiveWorkspace({ member, transport, sample, token, canWrite, onRefres
       {error ? (
         <div className="tool-no-print tool-actions">
           <p role="alert" className="tool-error">{error}</p>
-          <button type="button" className="button tool-secondary" disabled={busy} onClick={() => { setError(''); refresh() }}>重新读取时间线</button>
+          <button type="button" className="button tool-secondary" disabled={busy} onClick={() => { setError(''); refresh() }}>{t('重新读取时间线')}</button>
         </div>
       ) : null}
       {view?.kind === 'preview' ? (
         <ArchivePrintPreview preview={view.preview} sample={sample} busy={busy} onPrint={print} onClose={() => setView(null)} />
       ) : null}
       {editor && canWrite ? (
-        <ToolDialog title={editor.record ? '更正检查记录' : '添加检查记录'} busy={busy} onClose={closeEditor}
-          help="无法核实检查日期时可先保存原文，之后再核对日期。">
+        <ToolDialog title={editor.record ? t('更正检查记录') : t('添加检查记录')} busy={busy} onClose={closeEditor}
+          help={t('无法核实检查日期时可先保存原文，之后再核对日期。')}>
           <ArchiveForm key={editor.record?.id ?? 'new'} record={editor.record} busy={busy} onSave={save}
             onReadLatest={async (id) => {
               try {
@@ -296,13 +294,13 @@ function ArchiveWorkspace({ member, transport, sample, token, canWrite, onRefres
       {!view || view.kind === 'detail' || view.kind === 'compare' ? (
         <div className="tool-no-print archive-records">
           <div className="archive-selection">
-            <div className="tool-actions" aria-label={`${member.nickname}的检查操作`}>
+            <div className="tool-actions" aria-label={t('{v1}的检查操作', { v1: member.nickname })}>
               {canWrite ? <button type="button" className="button" aria-haspopup="dialog" disabled={busy}
-                onClick={() => setEditor({ record: null })}>添加检查记录</button> : null}
-              <button type="button" className="button tool-secondary" disabled={busy || selected.length !== 2} onClick={showComparison}>对照两条</button>
-              <button type="button" className="button tool-secondary" disabled={busy || !selected.length} onClick={showPreview}>预览打印</button>
+                onClick={() => setEditor({ record: null })}>{t('添加检查记录')}</button> : null}
+              <button type="button" className="button tool-secondary" disabled={busy || selected.length !== 2} onClick={showComparison}>{t('对照两条')}</button>
+              <button type="button" className="button tool-secondary" disabled={busy || !selected.length} onClick={showPreview}>{t('预览打印')}</button>
             </div>
-            <p className="tool-note" aria-live="polite">{selected.length ? `已选择 ${selected.length} 条检查记录。` : '可选两条记录对照，或勾选要带去就诊的记录。'}</p>
+            <p className="tool-note" aria-live="polite">{selected.length ? t('已选择 {v1} 条检查记录。', { v1: selected.length }) : t('可选两条记录对照，或勾选要带去就诊的记录。')}</p>
           </div>
           {DATE_STATUSES.map((status) => (
             <TimelineSection key={status} status={status} page={pages[status]} busy={busy} selected={selected}
@@ -348,44 +346,43 @@ export default function EyeHealthArchive({ token, onLogin, onNavigate }) {
   const member = members?.find(({ id }) => id === memberId)
   const canWrite = member?.kind === 'self' ? flags?.collection_enabled : flags?.child_collection_enabled
   const needsConsent = member?.kind === 'self' && member.consent_version !== flags?.consent_version
-  const consentTitle = member?.consent_at ? '重新确认资料收集说明' : '启用本人档案'
+  const consentTitle = member?.consent_at ? t('重新确认资料收集说明') : t('启用本人档案')
   const workspace = sample ? SAMPLE_MEMBER : member?.consent_at ? member : null
 
   return (
     <main className="tool-page archive-page">
       <header className="tool-header tool-no-print">
-        <h1>眼健康档案</h1>
-        <p>整理历次检查，核对数值的出处，选出复诊时要带的资料。</p>
-        {sample ? <p className="archive-sample-note" role="status">虚构样例。请仅使用虚构资料，演练内容在当前页面临时保存。</p> : null}
+        <h1>{t('眼健康档案')}</h1>
+        <p>{t('整理历次检查，核对数值的出处，选出复诊时要带的资料。')}</p>
+        {sample ? <p className="archive-sample-note" role="status">{t('虚构样例。请仅使用虚构资料，演练内容在当前页面临时保存。')}</p> : null}
         <div className="tool-actions">
-          {!token ? <button type="button" className="button tool-secondary" onClick={onLogin}>登录查看我的档案</button> : (
+          {!token ? <button type="button" className="button tool-secondary" onClick={onLogin}>{t('登录查看我的档案')}</button> : (
               <button type="button" className="button tool-secondary" onClick={() => {
                 setConsentOpen(false)
                 setSample(!sample)
               }}>
-              {sample ? '返回我的档案' : '试用虚构样例'}
+              {sample ? t('返回我的档案') : t('试用虚构样例')}
             </button>
           )}
         </div>
       </header>
       {!sample ? (
         <div className="tool-no-print archive-members">
-          {error ? <div className="tool-actions"><p role="alert" className="tool-error">{error}</p><button className="button tool-secondary" type="button" onClick={load}>重试</button></div> : null}
-          {!error && !members ? <p role="status">正在读取档案成员…</p> : null}
+          {error ? <div className="tool-actions"><p role="alert" className="tool-error">{error}</p><button className="button tool-secondary" type="button" onClick={load}>{t('重试')}</button></div> : null}
+          {!error && !members ? <p role="status">{t('正在读取档案成员…')}</p> : null}
           {members ? (
             <div className="tool-actions">
-              <label className="tool-inline-label">档案成员
-                <select value={memberId} onChange={(event) => {
+              <label className="tool-inline-label">{t('档案成员')}<select value={memberId} onChange={(event) => {
                   setConsentOpen(false)
                   setMemberId(event.target.value)
                 }}>
                   {members.map((item) => <option key={item.id} value={item.id}>{item.nickname}</option>)}
                 </select>
               </label>
-              {members.length === 1 ? <a href={GROWTH_PATH} onClick={onNavigate}>前往成长册建立儿童档案</a> : null}
+              {members.length === 1 ? <a href={GROWTH_PATH} onClick={onNavigate}>{t('前往成长册建立儿童档案')}</a> : null}
             </div>
           ) : null}
-          {member && !canWrite ? <p className="tool-note">当前成员的资料收集暂未开放。已有资料仍可查看和导出。</p> : null}
+          {member && !canWrite ? <p className="tool-note">{t('当前成员的资料收集暂未开放。已有资料仍可查看和导出。')}</p> : null}
           {needsConsent && canWrite ? (
             <div className="tool-actions">
               <button type="button" className="button" aria-haspopup="dialog"

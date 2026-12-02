@@ -1043,7 +1043,7 @@ summary:active {
 }
 
 .chat-message-input::placeholder {
-  color: #858585;
+  color: var(--color-muted);
 }
 
 @media (forced-colors: active) {
@@ -1164,7 +1164,7 @@ summary:active {
 }
 
 .chat-menu-item small {
-  color: #707075;
+  color: var(--color-muted);
   font-size: 0.6875rem;
   line-height: 1.25;
 }
@@ -1371,6 +1371,92 @@ summary:active {
 
 .settings-content > :is(p, ul, .settings-rows, .settings-archive-list, .settings-privacy) {
   max-width: 46em;
+}
+
+.display-options {
+  min-inline-size: 0;
+  margin: 0 0 16px;
+  padding: 12px;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-panel);
+  background: var(--color-paper-2);
+}
+
+.display-options legend {
+  padding-inline: 6px;
+  font-weight: 600;
+}
+
+.appearance-options,
+.language-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: 8px;
+}
+
+.display-option {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-block-size: var(--hit-area);
+  padding: 8px 10px;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-control);
+  background: var(--color-paper);
+  cursor: pointer;
+}
+
+.display-option:has(input:checked) {
+  border-color: var(--color-focus);
+  background: var(--color-selection);
+}
+
+.display-option:has(input:focus-visible) {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.appearance-preview {
+  display: flex;
+  order: -1;
+  flex-basis: 100%;
+  gap: 6px;
+  align-items: stretch;
+  aspect-ratio: 2.4;
+  padding: 7px;
+  border: 1px solid var(--color-rule);
+  border-radius: 8px;
+  background: #fbfbfc;
+  color: #536781;
+}
+
+.appearance-preview[data-preview='dark'] {
+  background: #1b1e22;
+  color: #a0b1c8;
+}
+
+.appearance-preview[data-preview='system'] {
+  background: linear-gradient(to right, #fbfbfc 50%, #1b1e22 50%);
+  color: #7086a4;
+}
+
+.appearance-preview-rail {
+  flex: 1;
+  border-inline-end: 1px solid currentColor;
+}
+
+.appearance-preview-chat {
+  flex: 3;
+  align-self: center;
+  block-size: 13px;
+  margin-inline: 8px;
+  border-block: 2px solid currentColor;
+}
+
+.display-save-status {
+  margin-block: 12px 0;
+  color: var(--color-danger);
 }
 
 .settings-rows,

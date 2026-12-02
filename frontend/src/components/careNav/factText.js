@@ -1,3 +1,5 @@
+import { t } from '../../i18n.js'
+
 // 就医导航的展示口径（纯函数）：过期字段不显示值、不显示「已核实」；
 // 非 verified 的外跳一律不提供。页面和单测共用这一份判断。
 
@@ -9,7 +11,7 @@ const STATE_LABELS = {
 }
 
 export function stateLabel(state) {
-  return STATE_LABELS[state] || '待院区确认'
+  return t(STATE_LABELS[state] || '待院区确认')
 }
 
 /** 只有 verified 的值可以展示；其余状态一律空串。 */
@@ -23,11 +25,11 @@ export function factNotice(field) {
   if (!field) return ''
   switch (field.verification_state) {
     case 'expired':
-      return field.pending_text || '该资料已过有效期，暂不展示。'
+      return field.pending_text || t('该资料已过有效期，暂不展示。')
     case 'pending_review':
-      return field.pending_text || '待院区确认，暂不展示。'
+      return field.pending_text || t('待院区确认，暂不展示。')
     case 'withdrawn':
-      return '已由维护人撤下，暂不展示。'
+      return t('已由维护人撤下，暂不展示。')
     default:
       return ''
   }
@@ -37,9 +39,9 @@ export function factNotice(field) {
 export function verificationDetail(field) {
   if (!field) return ''
   const parts = []
-  if (field.source_label) parts.push(`出处：${field.source_label}`)
-  if (field.verified_at) parts.push(`核实：${field.verified_at}`)
-  parts.push(field.valid_until ? `有效期至：${field.valid_until}` : '有效期：长期')
+  if (field.source_label) parts.push(t('出处：{v1}', { v1: field.source_label }))
+  if (field.verified_at) parts.push(t('核实：{v1}', { v1: field.verified_at }))
+  parts.push(field.valid_until ? t('有效期至：{v1}', { v1: field.valid_until }) : t('有效期：长期'))
   return parts.join(' · ')
 }
 
@@ -53,5 +55,5 @@ export function canOpenLink(link) {
 /** 跳转前的确认文案：必须同时含目标机构与网址。 */
 export function linkPrompt(link) {
   if (!link) return ''
-  return `即将打开 ${link.target_org || '目标机构'} 的页面：${link.url || ''}。预约是否成功仍以该官方渠道为准。`
+  return t('即将打开 {v1} 的页面：{v2}。预约是否成功仍以该官方渠道为准。', { v1: link.target_org || t('目标机构'), v2: link.url || '' })
 }

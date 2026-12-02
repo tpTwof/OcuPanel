@@ -1,3 +1,6 @@
+import { t } from '../../i18n.js'
+import { formatDateTime as formatLocalizedTime } from '../../patient/formatTime.js'
+import { getLanguage } from '../../preferences.js'
 // 成长册的中文标签、时间格式化、时间线排序与演练态数据。
 // 这里只放纯数据与纯函数：没有 React，没有请求，可被 `node --test` 直接导入。
 
@@ -19,8 +22,9 @@ const pad = (value) => String(value).padStart(2, '0')
 
 /** epoch 秒 → `YYYY-MM-DD HH:mm`（本地时间，不引日期库）。 */
 export function formatDateTime(seconds) {
-  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) return '时间待核对'
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) return t('时间待核对')
   const date = new Date(seconds * 1000)
+  if (getLanguage() === 'en') return formatLocalizedTime(date)
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} `
     + `${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
@@ -77,7 +81,7 @@ export function sortExams(records) {
 }
 
 const CONSENT_VERSION_LABEL = (child) =>
-  `同意版本 ${child.consent_version || '未注明'}，${child.consent_at ? formatDateTime(child.consent_at) : '时间待核对'} 同意`
+  t('同意版本 {v1}，{v2} 同意', { v1: child.consent_version || '未注明', v2: child.consent_at ? formatDateTime(child.consent_at) : '时间待核对' })
 
 /** 总览行里的一句同意记录：可查证同意的是哪一版、何时同意。 */
 export function consentLine(child) {

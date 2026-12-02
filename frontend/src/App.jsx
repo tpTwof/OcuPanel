@@ -1,3 +1,4 @@
+import { t } from './i18n.js'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
 import PersonalView from './components/PersonalView.jsx'
@@ -29,6 +30,7 @@ import {
   uploadChatFiles
 } from './api.js'
 import { chatFilesError } from './uploads.js'
+import { getLanguage, subscribeToPreferences } from './preferences.js'
 
 // App 只做三件事：管视图、管当前记录、把结果合并进状态。
 // 分级与行动内容全部来自后端，前端不参与判断，也不缓存患者原文。
@@ -62,7 +64,8 @@ function mergeResult(previous, data) {
 }
 
 export default function App() {
-  return <ProjectShell DoctorWorkspace={DoctorWorkspace} />
+  const language = useSyncExternalStore(subscribeToPreferences, getLanguage)
+  return <ProjectShell DoctorWorkspace={DoctorWorkspace} language={language} />
 }
 
 const narrowDoctorWorkspace = window.matchMedia('(max-width: 46rem)')
@@ -434,7 +437,7 @@ function DoctorWorkspace({ page, authenticatedUser, onLogin, onNavigate, onLeave
     const token = getToken()
     if (!token || !accountSessions.length || pendingScopes.current.has('settings')) return
     if (accountSessions.some((item) => pendingScopes.current.has(`change:${item.session_id}`))) {
-      setError('有问询记录正在更新，请稍后重试。')
+      setError(t('有问询记录正在更新，请稍后重试。'))
       return
     }
     setError('')
@@ -546,7 +549,7 @@ function DoctorWorkspace({ page, authenticatedUser, onLogin, onNavigate, onLeave
         onLogout={requestLogout}
       />}
       {!sectionOpen && narrow && sidebarOpen ? <button type="button" tabIndex={-1} className="sidebar-backdrop"
-        aria-label="关闭侧边栏" onClick={toggleSidebar} /> : null}
+        aria-label={t('关闭侧边栏')} onClick={toggleSidebar} /> : null}
 
       <div className="doctor-workspace-content" ref={workspaceContent} hidden={sectionOpen}>
         <main ref={mainPanel} className={isChat ? 'app-main app-main-chat' : 'app-main'}
@@ -609,20 +612,20 @@ function DoctorWorkspace({ page, authenticatedUser, onLogin, onNavigate, onLeave
       ) : null}
       {confirmDialog?.kind === 'deleteAll' ? (
         <ConfirmDialog
-          title="清空问询记录"
-          detail={`当前账号的 ${confirmDialog.count} 条 AI 医生问询记录会一起删除，相关资料、提醒和摘要无法恢复。`}
-          confirmLabel="确认清空"
-          progressLabel="正在清空…"
+          title={t('清空问询记录')}
+          detail={t('当前账号的 {v1} 条 AI 医生问询记录会一起删除，相关资料、提醒和摘要无法恢复。', { v1: confirmDialog.count })}
+          confirmLabel={t('确认清空')}
+          progressLabel={t('正在清空…')}
           busy={busyScopes.has('settings')}
           onConfirm={confirmDeleteAll}
           onClose={() => setConfirmDialog(null)} />
       ) : null}
       {confirmDialog?.kind === 'logout' ? (
         <ConfirmDialog
-          title="退出登录"
-          detail="登录记录仍保存在服务端，重新登录后可以继续查看。这一台设备会立即退出。"
-          confirmLabel="退出登录"
-          progressLabel="正在退出…"
+          title={t('退出登录')}
+          detail={t('登录记录仍保存在服务端，重新登录后可以继续查看。这一台设备会立即退出。')}
+          confirmLabel={t('退出登录')}
+          progressLabel={t('正在退出…')}
           danger={false}
           onConfirm={confirmLogout}
           onClose={() => setConfirmDialog(null)} />

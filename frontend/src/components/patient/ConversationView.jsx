@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { newMessageId } from '../../api.js'
@@ -97,8 +98,8 @@ export default function ConversationView({
       return
     }
     setSkillError('')
-    const label = message || (wantAdvice ? ADVICE_REQUEST
-      : skill === 'ocr' ? 'OCR 识别' : skill === 'fundus' ? '眼底分析' : FILES_ONLY_REQUEST)
+    const label = message || (wantAdvice ? t(ADVICE_REQUEST)
+      : skill === 'ocr' ? t('OCR 识别') : skill === 'fundus' ? t('眼底分析') : t(FILES_ONLY_REQUEST))
     const ok = await send({
       text: message, want_advice: wantAdvice,
       skill: skill && !wantAdvice ? skill : undefined,
@@ -149,13 +150,13 @@ export default function ConversationView({
 
   const composer = () => (
     <form className="chat-composer" onSubmit={(event) => { event.preventDefault(); void submit() }}
-      aria-label="发送消息" aria-busy={busy || Boolean(pending)}>
+      aria-label={t('发送消息')} aria-busy={busy || Boolean(pending)}>
       <div className="chat-input-box">
         <AttachmentItems items={draft} className="chat-drafts" onRemove={removeDraft} />
-        <textarea ref={input} className="chat-message-input" aria-label="消息" rows={1} maxLength={4000}
+        <textarea ref={input} className="chat-message-input" aria-label={t('消息')} rows={1} maxLength={4000}
           value={text} disabled={busy}
           onChange={(event) => { setText(event.target.value); setSkillError('') }}
-          placeholder="输入消息…"
+          placeholder={t('输入消息…')}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing
                 && event.nativeEvent.keyCode !== 229) {
@@ -170,7 +171,7 @@ export default function ConversationView({
             input.current?.focus()
           }} />
           <div className="chat-input-actions">
-            <button type="submit" className="chat-send" aria-label="发送" title="发送"
+            <button type="submit" className="chat-send" aria-label={t('发送')} title={t('发送')}
               disabled={busy || Boolean(pending) || (!text.trim() && !draft.length)}>
               <span aria-hidden="true">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -183,25 +184,25 @@ export default function ConversationView({
         </div>
       </div>
       {(skillError || error) && !reminderOpen ? <p className="error chat-error" role="alert">
-        {skillError || error}
+        {t(skillError || error)}
       </p> : null}
     </form>
   )
 
   return (
-    <section className={showWelcome ? 'chat chat-start' : 'chat'} aria-label="眼科健康助手" hidden={hidden}>
+    <section className={showWelcome ? 'chat chat-start' : 'chat'} aria-label={t('眼科健康助手')} hidden={hidden}>
       {!showWelcome ? <header className="chat-heading">
         <div className="chat-heading-title">
-          <h1 title={current?.session?.title}>{current?.session?.title || 'AI 眼科健康助手'}</h1>
+          <h1 title={current?.session?.title}>{current?.session?.title || t('AI 眼科健康助手')}</h1>
         </div>
         {current?.session ? <button type="button" className="link-button"
-          aria-haspopup="dialog" onClick={() => setManagementOpen(true)}>管理本次对话</button> : null}
+          aria-haspopup="dialog" onClick={() => setManagementOpen(true)}>{t('管理本次对话')}</button> : null}
       </header> : null}
 
       <div className="chat-scroll-frame">
-        <div className="chat-scroll" ref={scroll} tabIndex={0} role="region" aria-label="本次对话">
+        <div className="chat-scroll" ref={scroll} tabIndex={0} role="region" aria-label={t('本次对话')}>
           <div className="chat-scroll-content" ref={scrollContent}>
-            <ol className="message-list" role="log" aria-label="对话消息" aria-live="polite" aria-relevant="additions">
+            <ol className="message-list" role="log" aria-label={t('对话消息')} aria-live="polite" aria-relevant="additions">
               {showWelcome ? <PatientHome /> : null}
               {messages.map((message) => {
                 const assistant = message.role === 'assistant'
@@ -209,13 +210,13 @@ export default function ConversationView({
                 const advice = assistant && message.kind === 'advice'
                 const attached = attachmentsOfMessage(message, files)
                 return <li className={`message message-${message.role}`} key={message.id}>
-                  <span className="visually-hidden">{assistant ? 'AI 眼科助手' : '患者'}</span>
+                  <span className="visually-hidden">{assistant ? t('AI 眼科助手') : t('患者')}</span>
                   <AttachmentItems items={attached} className="message-attachments" />
                   <div className="chat-bubble">
                     {message.text ? <Markdown className="message-text" text={message.text} /> : null}
-                    {message.status === 'failed' ? <p className="error">本条消息处理失败。</p> : null}
+                    {message.status === 'failed' ? <p className="error">{t('本条消息处理失败。')}</p> : null}
                     {advice ? <button type="button" className="link-button" disabled={busy}
-                      onClick={() => saveSummary(message.id)}>保存摘要</button> : null}
+                      onClick={() => saveSummary(message.id)}>{t('保存摘要')}</button> : null}
                   </div>
                 </li>
               })}
@@ -229,9 +230,7 @@ export default function ConversationView({
                 <li className="message message-assistant" aria-live="off"><div className="chat-bubble">
                   {pending.text ? <Markdown className="message-text chat-streaming" text={pending.text} />
                     : <span className="chat-pending" role="status">
-                      <span className="spinner" aria-hidden="true" />
-                      正在生成回复…
-                    </span>}
+                      <span className="spinner" aria-hidden="true" />{t('正在生成回复…')}</span>}
                 </div></li>
               </> : null}
             </ol>
@@ -243,14 +242,14 @@ export default function ConversationView({
 
       <footer className="chat-footer">
         {!showWelcome && notice ? <div className="chat-save-feedback">
-          <span role="status">{notice.text}</span>
+          <span role="status">{t(notice.text)}</span>
           {notice.section ? <button type="button" className="link-button" onClick={() => {
             onPersonal(notice.section)
             setSavedSection(null)
-          }}>查看</button> : null}
+          }}>{t('查看')}</button> : null}
         </div> : null}
         {showWelcome ? null : composer()}
-        <p className="chat-disclosure">回复由 AI 生成，仅供健康信息与就医准备。</p>
+        <p className="chat-disclosure">{t('回复由 AI 生成，仅供健康信息与就医准备。')}</p>
       </footer>
       {!hidden && current?.session && managementOpen ? (
         <SessionPanel current={current} busy={busy} onClose={() => setManagementOpen(false)}

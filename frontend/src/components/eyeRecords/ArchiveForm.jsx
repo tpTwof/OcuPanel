@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js'
 import { useMemo, useRef, useState } from 'react'
 
 import { newMessageId } from '../../api.js'
@@ -8,7 +9,7 @@ import {
 import { ArchiveRecordView } from './ArchiveViews.jsx'
 
 function options(labels) {
-  return Object.entries(labels).map(([key, label]) => <option key={key} value={key}>{label}</option>)
+  return Object.entries(labels).map(([key, label]) => <option key={key} value={key}>{t(label)}</option>)
 }
 
 function pending(review) {
@@ -23,27 +24,24 @@ function MeasurementFields({ draft, lines, onChange }) {
   const slots = measurementSlots(draft.project)
   return Object.entries(EYES).map(([eye, label]) => (
     <fieldset key={eye} className="archive-eye-fields">
-      <legend>{label}</legend>
+      <legend>{t(label)}</legend>
       {slots.filter((slot) => slot.eye === eye).map((slot) => {
         const key = keyOf(slot)
         const value = draft.values[key]
-        const name = METRICS[slot.metric]
+        const metric = t(METRICS[slot.metric])
         return (
           <div className="archive-measurement-fields" key={key}>
-            <label>{name}原值
-              <input value={value?.raw_value ?? ''} maxLength={100}
+            <label>{t('{metric}原值', { metric })}<input value={value?.raw_value ?? ''} maxLength={100}
                 onChange={(event) => onChange(slot, { raw_value: event.target.value, source_line: null })} />
             </label>
-            <label>{name}的单位或记法
-              <input value={value?.unit ?? ''} maxLength={100} placeholder="未注明"
+            <label>{t('{metric}的单位或记法', { metric })}<input value={value?.unit ?? ''} maxLength={100} placeholder={t('未注明')}
                 onChange={(event) => onChange(slot, { unit: event.target.value })} />
             </label>
-            <label className="archive-line-field">{name}对应原文行
-              <select value={value?.source_line ?? ''} disabled={!value?.raw_value?.trim()}
+            <label className="archive-line-field">{t('{metric}对应原文行', { metric })}<select value={value?.source_line ?? ''} disabled={!value?.raw_value?.trim()}
                 onChange={(event) => onChange(slot, { source_line: Number(event.target.value) || null })}>
-                <option value="">未关联</option>
+                <option value="">{t('未关联')}</option>
                 {lines.map((line, index) => line.trim()
-                  ? <option key={index} value={index + 1}>第 {index + 1} 行　{line.trim().slice(0, 60)}</option>
+                  ? <option key={index} value={index + 1}>{t('第{line}行', { line: index + 1 })} · {line.trim().slice(0, 60)}</option>
                   : null)}
               </select>
             </label>
@@ -106,7 +104,7 @@ export default function ArchiveForm({ record, busy, onSave, onCancel, onReadLate
     const start = textarea.selectionStart
     const merged = replaceSourceRange(draft.source.text, start, textarea.selectionEnd, text)
     if (merged.length > 4000) {
-      setError('原文最多保留 4000 个字符。请缩小粘贴范围。')
+      setError(t('原文最多保留 4000 个字符。请缩小粘贴范围。'))
       return
     }
     setError('')
@@ -150,52 +148,43 @@ export default function ArchiveForm({ record, busy, onSave, onCancel, onReadLate
     <form className="tool-form archive-form" onSubmit={submit}>
       <fieldset className="tool-form-fields" disabled={busy}>
         <div className="tool-fields">
-          <label>检查项目
-            <select value={draft.project} disabled={Boolean(record)} onChange={(event) => changeProject(event.target.value)}>
+          <label>{t('检查项目')}<select value={draft.project} disabled={Boolean(record)} onChange={(event) => changeProject(event.target.value)}>
               {options(PROJECTS)}
             </select>
           </label>
           {draft.project === 'other' ? (
-            <label>原件项目名称
-              <input value={draft.project_label ?? ''} required maxLength={100} onChange={(event) => field('project_label', event.target.value)} />
+            <label>{t('原件项目名称')}<input value={draft.project_label ?? ''} required maxLength={100} onChange={(event) => field('project_label', event.target.value)} />
             </label>
           ) : null}
-          <label>检查日期（可留空）
-            <input type="date" value={draft.exam_date ?? ''} onChange={(event) => field('exam_date', event.target.value)} />
+          <label>{t('检查日期（可留空）')}<input type="date" value={draft.exam_date ?? ''} onChange={(event) => field('exam_date', event.target.value)} />
           </label>
           {draft.project !== 'other' ? (
-            <label>原件所载的测量时间
-              <input type="time" value={draft.exam_date ? draft.exam_time ?? '' : ''} disabled={!draft.exam_date}
+            <label>{t('原件所载的测量时间')}<input type="time" value={draft.exam_date ? draft.exam_time ?? '' : ''} disabled={!draft.exam_date}
                 onChange={(event) => field('exam_time', event.target.value)} />
             </label>
           ) : null}
-          <label>来源类型
-            <select value={draft.source.type} onChange={(event) => source('type', event.target.value)}>{options(SOURCES)}</select>
+          <label>{t('来源类型')}<select value={draft.source.type} onChange={(event) => source('type', event.target.value)}>{options(SOURCES)}</select>
           </label>
-          <label>来源名称
-            <input value={draft.source.name ?? ''} maxLength={100} onChange={(event) => source('name', event.target.value)} />
+          <label>{t('来源名称')}<input value={draft.source.name ?? ''} maxLength={100} onChange={(event) => source('name', event.target.value)} />
           </label>
           {draft.project !== 'other' ? (
             <>
-              <label>测量方法
-                <input value={draft.method ?? ''} maxLength={100} placeholder="未注明" onChange={(event) => field('method', event.target.value)} />
+              <label>{t('测量方法')}<input value={draft.method ?? ''} maxLength={100} placeholder={t('未注明')} onChange={(event) => field('method', event.target.value)} />
               </label>
-              <label>原件上的计量说明
-                <input value={draft.unit_note ?? ''} maxLength={100} placeholder="选填" onChange={(event) => field('unit_note', event.target.value)} />
+              <label>{t('原件上的计量说明')}<input value={draft.unit_note ?? ''} maxLength={100} placeholder={t('选填')} onChange={(event) => field('unit_note', event.target.value)} />
               </label>
             </>
           ) : null}
           {draft.project === 'acuity' || draft.project === 'refraction' ? (
-            <label>{draft.project === 'acuity' ? '矫正状态' : '散瞳情况'}
+            <label>{draft.project === 'acuity' ? t('矫正状态') : t('散瞳情况')}
               <select value={(draft.project === 'acuity' ? draft.correction : draft.cycloplegia) ?? ''}
                 onChange={(event) => field(draft.project === 'acuity' ? 'correction' : 'cycloplegia', event.target.value)}>
-                <option value="">未注明</option>
+                <option value="">{t('未注明')}</option>
                 {options(draft.project === 'acuity' ? CORRECTIONS : CYCLOPLEGIA)}
               </select>
             </label>
           ) : null}
-          <label>录入方式
-            <select value={draft.source.entry_mode} onChange={(event) => source('entry_mode', event.target.value)}>
+          <label>{t('录入方式')}<select value={draft.source.entry_mode} onChange={(event) => source('entry_mode', event.target.value)}>
               {options({ manual: ENTRY_MODES.manual, paste: ENTRY_MODES.paste })}
             </select>
           </label>
@@ -203,39 +192,38 @@ export default function ArchiveForm({ record, busy, onSave, onCancel, onReadLate
         {draft.project !== 'other' && draft.review !== 'laterality_conflict'
           ? <MeasurementFields draft={draft} lines={lines} onChange={changeValue} /> : null}
         {draft.source.entry_mode === 'manual' && draft.project !== 'other' && draft.review !== 'laterality_conflict' ? (
-          <button type="button" className="button tool-secondary" onClick={fillTranscription}>按表单生成个人抄录</button>
+          <button type="button" className="button tool-secondary" onClick={fillTranscription}>{t('按表单生成个人抄录')}</button>
         ) : null}
-        <label>{draft.source.entry_mode === 'manual' ? '个人抄录' : '检查单原文'}
+        <label>{draft.source.entry_mode === 'manual' ? t('个人抄录') : t('检查单原文')}
           <textarea rows={5} maxLength={4000} value={draft.source.text} onPaste={pasteOriginal}
             onChange={(event) => source('text', editSourceText(draft.source.text, event.target.value))} />
         </label>
         {draft.source.text ? (
           <details className="tool-source">
-            <summary>核对原文行号</summary>
+            <summary>{t('核对原文行号')}</summary>
             <ol className="archive-source-lines">{lines.map((line, index) => <li key={index}>{line || '\u00a0'}</li>)}</ol>
           </details>
         ) : null}
-        <label>原文、数值及测量条件的核对状态
-          <select value={draft.review} onChange={(event) => setDraft({ ...draft, review: event.target.value })}>
+        <label>{t('原文、数值及测量条件的核对状态')}<select value={draft.review} onChange={(event) => setDraft({ ...draft, review: event.target.value })}>
             {options(REVIEWS)}
           </select>
         </label>
-        {draft.review === 'laterality_conflict' ? <p className="tool-note">这条记录将保留原文和眼别冲突标记。</p> : null}
+        {draft.review === 'laterality_conflict' ? <p className="tool-note">{t('这条记录将保留原文和眼别冲突标记。')}</p> : null}
         {error ? <p className="tool-error" role="alert">{error}</p> : null}
         {latest ? (
           <aside className="archive-version">
-            <h3>刚保存的版本 {latest.revision}</h3>
+            <h3>{t('刚保存的版本') + ' '}{latest.revision}</h3>
             <ArchiveRecordView record={latest} />
             <button type="button" className="button tool-secondary" onClick={() => {
               setExpectedRevision(latest.revision)
               setLatest(null)
               setError('')
-            }}>已核对差异，继续编辑草稿</button>
+            }}>{t('已核对差异，继续编辑草稿')}</button>
           </aside>
         ) : null}
         <div className="tool-actions">
-          <button type="submit" className="button" disabled={busy || Boolean(latest)}>{busy ? '处理中…' : record ? '保存更正' : '保存记录'}</button>
-          <button type="button" className="button tool-secondary" onClick={onCancel}>取消</button>
+          <button type="submit" className="button" disabled={busy || Boolean(latest)}>{busy ? t('处理中…') : record ? t('保存更正') : t('保存记录')}</button>
+          <button type="button" className="button tool-secondary" onClick={onCancel}>{t('取消')}</button>
         </div>
       </fieldset>
     </form>

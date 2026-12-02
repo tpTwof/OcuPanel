@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js'
 // 儿童视力规划的中文标签、窗口文案、来源标注与日期格式化。
 //
 // 这里只有纯数据与纯函数：不 import React、不发请求，方便逐条核对文案，
@@ -5,6 +6,8 @@
 // 前端不推算、不补日期、不改写时限。
 
 import { PROJECTS, REVIEW, SOURCES } from './examDetails.js'
+import { formatCalendarDate, formatDateTime as formatLocalizedTime } from '../../patient/formatTime.js'
+import { getLanguage } from '../../preferences.js'
 
 /**
  * 规划说明版本。后端 `modules/eye_records/service.py` 的 `NOTICE_VERSION`，
@@ -80,7 +83,8 @@ const pad = (value) => String(value).padStart(2, '0')
  */
 export function formatDateTime(value) {
   const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return '时间待核对'
+  if (Number.isNaN(date.getTime())) return t('时间待核对')
+  if (getLanguage() === 'en') return formatLocalizedTime(date)
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} `
     + `${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
@@ -98,11 +102,11 @@ export function todayISO() {
  * @returns {string} 窗口文案
  */
 export function windowOf(start, end) {
-  if (!start && !end) return '按接诊机构安排'
-  if (start && end && start === end) return start
-  if (start && end) return `${start} 至 ${end}`
-  if (start) return `${start} 起（结束日期按接诊机构安排）`
-  return `${end} 前`
+  if (!start && !end) return t('按接诊机构安排')
+  if (start && end && start === end) return formatCalendarDate(start)
+  if (start && end) return t('{start} 至 {end}', { start: formatCalendarDate(start), end: formatCalendarDate(end) })
+  if (start) return t('{start} 起（结束日期按接诊机构安排）', { start: formatCalendarDate(start) })
+  return t('{end} 前', { end: formatCalendarDate(end) })
 }
 
 /**
@@ -111,9 +115,8 @@ export function windowOf(start, end) {
  * @returns {string} 窗口文案
  */
 export function windowText(milestone) {
-  const text = windowOf(milestone.due_start, milestone.due_end)
-  if (text === '按接诊机构安排' && milestone.date_note) return milestone.date_note
-  return text
+  if (!milestone.due_start && !milestone.due_end && milestone.date_note) return t(milestone.date_note)
+  return windowOf(milestone.due_start, milestone.due_end)
 }
 
 /**
@@ -124,8 +127,8 @@ export function windowText(milestone) {
  * @returns {string} 来源标注
  */
 export function windowSource(milestone) {
-  if (milestone.date_note && milestone.date_note.startsWith('家长')) return VALUE_SOURCES.parent
-  return VALUE_SOURCES[milestone.basis_kind] || '来源未注明'
+  if (milestone.date_note && milestone.date_note.startsWith('家长')) return t(VALUE_SOURCES.parent)
+  return t(VALUE_SOURCES[milestone.basis_kind] || '来源未注明')
 }
 
 /**
@@ -134,7 +137,7 @@ export function windowSource(milestone) {
  * @returns {string} 依据文案
  */
 export function basisText(milestone) {
-  const label = BASIS_KINDS[milestone.basis_kind] || '来源未注明'
+  const label = t(BASIS_KINDS[milestone.basis_kind] || '来源未注明')
   if (milestone.basis_kind === 'parent') return label
   return `${label}（${milestone.basis_ref}）`
 }
@@ -160,11 +163,11 @@ export function adviceOf(plan, milestone) {
  * @returns {string} 文案
  */
 export function bringText(item, recordsById) {
-  if (item.kind === 'text') return item.text || '家长补充的资料'
-  if (!recordsById) return '一份检查记录（按原件核对）'
+  if (item.kind === 'text') return item.text || t('家长补充的资料')
+  if (!recordsById) return t('一份检查记录（按原件核对）')
   const exam = recordsById.get(item.exam_id)
-  if (!exam) return '一条已删除的检查记录（请对照原件）'
-  return `检查记录：${examSummary(exam)}`
+  if (!exam) return t('一条已删除的检查记录（请对照原件）')
+  return t('检查记录：{exam}', { exam: examSummary(exam) })
 }
 
 /**
@@ -173,9 +176,9 @@ export function bringText(item, recordsById) {
  * @returns {string} 摘要
  */
 export function examSummary(exam) {
-  const project = PROJECTS[exam.project]?.label || '检查'
-  const date = exam.exam_date || '日期待核对'
-  return `${date} · ${project} · ${REVIEW[exam.review] || '核对状态未注明'}`
+  const project = t(PROJECTS[exam.project]?.label || '检查')
+  const date = formatCalendarDate(exam.exam_date) || t('日期待核对')
+  return `${date} · ${project} · ${t(REVIEW[exam.review] || '核对状态未注明')}`
 }
 
 /**
@@ -189,7 +192,7 @@ export function isBlockedExam(exam) {
 
 /** 检查记录的来源中文名。 */
 export function sourceLabel(source) {
-  return SOURCES[source] || '来源未注明'
+  return t(SOURCES[source] || '来源未注明')
 }
 
 /**
@@ -198,8 +201,8 @@ export function sourceLabel(source) {
  * @returns {string} 文案
  */
 export function nextDueText(nextDue) {
-  if (!nextDue) return '没有待完成的节点'
-  return `下一次：${windowOf(nextDue.due_start, nextDue.due_end)}`
+  if (!nextDue) return t('没有待完成的节点')
+  return t('下一次：{window}', { window: windowOf(nextDue.due_start, nextDue.due_end) })
 }
 
 /**
@@ -237,11 +240,11 @@ export function visibleRecords(records, picked, snapshots) {
  * @returns {string} 说明
  */
 export function planStatusHint(status) {
-  if (status === 'draft') return '草稿还没生效。逐项核对并确认后才会开始提醒。'
-  if (status === 'active') return '计划已生效。可以记录完成与未完成，也可以暂停或结束。'
-  if (status === 'paused') return '计划已暂停，暂停期间不出现在提醒列表里。'
-  if (status === 'completed') return '计划已结束。已完成的节点仍留在打印件里。'
-  return '计划已撤回。'
+  if (status === 'draft') return t('草稿还没生效。逐项核对并确认后才会开始提醒。')
+  if (status === 'active') return t('计划已生效。可以记录完成与未完成，也可以暂停或结束。')
+  if (status === 'paused') return t('计划已暂停，暂停期间不出现在提醒列表里。')
+  if (status === 'completed') return t('计划已结束。已完成的节点仍留在打印件里。')
+  return t('计划已撤回。')
 }
 
 /**

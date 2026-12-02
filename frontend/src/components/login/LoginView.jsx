@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 
 import { fetchMe, getToken, subscribeToToken } from '../../api.js'
@@ -40,14 +41,12 @@ export default function LoginView({ onDone }) {
     return (
       <main className="login-page">
         <div className="login-card">
-          <h1 className="section-title">你已登录</h1>
+          <h1 className="section-title">{t('你已登录')}</h1>
           <p className="muted">
-            {me ? `你已登录：${me.display_name || me.username}` : '你已登录。'}
-            {target === HOME_PATH ? '' : ' 继续可回到刚才的页面。'}
+            {me ? t('你已登录：{v1}', { v1: me.display_name || me.username }) : t('你已登录。')}
+            {target === HOME_PATH ? '' : t(' 继续可回到刚才的页面。')}
           </p>
-          <button type="button" className="button primary block" onClick={() => onDone(target)}>
-            继续
-          </button>
+          <button type="button" className="button primary block" onClick={() => onDone(target)}>{t('继续')}</button>
         </div>
       </main>
     )

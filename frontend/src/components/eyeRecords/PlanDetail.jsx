@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js'
 // 一份计划的详情与操作：逐项核对、激活、完成、未完成、暂停、恢复、结束、打印、重新规划。
 //
 // 前端只做提示，状态迁移都由后端判定：未逐项确认时激活按钮不可用并说明原因，
@@ -64,7 +65,7 @@ export default function PlanDetail({
     setFormError('')
   }
   const failureMessage = formError ? <p role="alert" className="tool-error">{formError}</p> : null
-  const emergencyLink = emergency ? <a href={emergency.href} onClick={emergency.onClick}>打开儿童急症指引</a> : null
+  const emergencyLink = emergency ? <a href={emergency.href} onClick={emergency.onClick}>{t('打开儿童急症指引')}</a> : null
 
   const changeDate = (id, field, value) => setEdits((previous) => ({
     ...previous, [id]: { ...previous[id], [field]: value },
@@ -90,10 +91,10 @@ export default function PlanDetail({
       const edit = edits[milestone.id]
       if (!edit) continue
       if (Boolean(edit.due_start) !== Boolean(edit.due_end)) {
-        return `第 ${milestone.seq} 项：开始和结束日期要么都填，要么都留空。`
+        return t('第 {v1} 项：开始和结束日期要么都填，要么都留空。', { v1: milestone.seq })
       }
       if (edit.due_start && edit.due_end && edit.due_start > edit.due_end) {
-        return `第 ${milestone.seq} 项：开始日期不能晚于结束日期。`
+        return t('第 {v1} 项：开始日期不能晚于结束日期。', { v1: milestone.seq })
       }
     }
     return ''
@@ -109,7 +110,7 @@ export default function PlanDetail({
 
   const activate = async () => {
     if (unconfirmed.length) {
-      setFormError(`还有 ${unconfirmed.length} 项没有勾选「我已核对」，所以现在不能激活。`)
+      setFormError(t('还有 {v1} 项没有勾选「我已核对」，所以现在不能激活。', { v1: unconfirmed.length }))
       return
     }
     const problem = dateProblem()
@@ -130,7 +131,7 @@ export default function PlanDetail({
 
   const submitComplete = async (event) => {
     event.preventDefault()
-    if (!examId) { setFormError('请选一条这个孩子的检查记录。'); return }
+    if (!examId) { setFormError(t('请选一条这个孩子的检查记录。')); return }
     setFormError('')
     const ok = await onCompleteMilestone(openForm.id, { exam_id: examId, completed_on: completedOn })
     if (ok) closeForm()
@@ -139,7 +140,7 @@ export default function PlanDetail({
   const submitSkip = async (event) => {
     event.preventDefault()
     const note = skipNote.trim()
-    if (skipReason === 'other' && !note) { setFormError('选「其它原因」时，请补一句说明。'); return }
+    if (skipReason === 'other' && !note) { setFormError(t('选「其它原因」时，请补一句说明。')); return }
     setFormError('')
     const ok = await onSkipMilestone(openForm.id, { reason: skipReason, note: note ? note.slice(0, MAX_NOTE) : null })
     if (ok) closeForm()
@@ -152,30 +153,26 @@ export default function PlanDetail({
   return (
     <section className="cv-detail" aria-labelledby="cv-detail-title">
       <div className="tool-heading-row">
-        <h2 id="cv-detail-title">复查计划</h2>
+        <h2 id="cv-detail-title">{t('复查计划')}</h2>
         <div className="tool-actions">
-          <span className="cv-badge">{PLAN_STATUS[plan.status] || plan.status}</span>
-          <button type="button" className="button tool-secondary" onClick={onBack} disabled={busy}>
-            返回计划列表
-          </button>
+          <span className="cv-badge">{t(PLAN_STATUS[plan.status]) || plan.status}</span>
+          <button type="button" className="button tool-secondary" onClick={onBack} disabled={busy}>{t('返回计划列表')}</button>
         </div>
       </div>
       <p>{planStatusHint(plan.status)}</p>
       {openForm ? null : feedback}
-      <p className="tool-note">
-        规划规则版本 {plan.rule_version} · 急症清单版本 {plan.emergency_rule_version} ·
-        第 {plan.revision} 版 · 更新于 {formatDateTime(plan.updated_at)}
-        {plan.activated_at ? ` · 生效于 ${formatDateTime(plan.activated_at)}` : ''}
+      <p className="tool-note">{t('规划规则版本') + ' '}{plan.rule_version}{' ' + t('· 急症清单版本') + ' '}{plan.emergency_rule_version}{' ' + t('· 第') + ' '}{plan.revision}{' ' + t('版 · 更新于') + ' '}{formatDateTime(plan.updated_at)}
+        {plan.activated_at ? t(' · 生效于 {v1}', { v1: formatDateTime(plan.activated_at) }) : ''}
       </p>
 
       <section className="cv-basis-summary" aria-labelledby="cv-basis-title">
-        <h3 id="cv-basis-title">这份计划依据什么</h3>
+        <h3 id="cv-basis-title">{t('这份计划依据什么')}</h3>
         <ul className="cv-inline-list">
           {plan.basis.exam_ids.map((id) => (
             <li key={id}>
               {recordsById.get(id)
                 ? examSummary(recordsById.get(id))
-                : '一条已被删除的检查记录（请对照原件）'}
+                : t('一条已被删除的检查记录（请对照原件）')}
             </li>
           ))}
         </ul>
@@ -184,19 +181,18 @@ export default function PlanDetail({
             {plan.basis.advice.map((item) => (
               <li key={item.exam_id}>
                 「{item.quote}」
-                <span className="cv-value-source">
-                  （原件摘录{item.written_on ? ` · 书写日期 ${item.written_on}` : ''}）
+                <span className="cv-value-source">{t('（原件摘录')}{item.written_on ? t(' · 书写日期 {v1}', { v1: item.written_on }) : ''}）
                 </span>
               </li>
             ))}
           </ul>
         ) : (
-          <p className="tool-note">没有抄到写明时间的医嘱原文，日期只来自平台规则或家长自定。</p>
+          <p className="tool-note">{t('没有抄到写明时间的医嘱原文，日期只来自平台规则或家长自定。')}</p>
         )}
         {plan.basis.parent_note ? (
-          <p className="cv-quote">家长补充：{plan.basis.parent_note}<span className="cv-value-source">（家长自填）</span></p>
+          <p className="cv-quote">{t('家长补充：')}{plan.basis.parent_note}<span className="cv-value-source">{t('（家长自填）')}</span></p>
         ) : null}
-        <p className="tool-note">随访节奏：{plan.basis.template_key}<span className="cv-value-source">（平台规则）</span></p>
+        <p className="tool-note">{t('随访节奏：')}{plan.basis.template_key}<span className="cv-value-source">{t('（平台规则）')}</span></p>
       </section>
 
       <ol className="cv-milestones">
@@ -207,37 +203,29 @@ export default function PlanDetail({
               <div className="cv-milestone-actions">
                 <div className="tool-actions">
                   <button type="button" className="button tool-secondary" aria-haspopup="dialog" disabled={busy}
-                    onClick={() => openMilestoneForm(milestone.id, 'complete')}>标记完成</button>
+                    onClick={() => openMilestoneForm(milestone.id, 'complete')}>{t('标记完成')}</button>
                   <button type="button" className="button tool-secondary" aria-haspopup="dialog" disabled={busy}
-                    onClick={() => openMilestoneForm(milestone.id, 'skip')}>标记未完成</button>
+                    onClick={() => openMilestoneForm(milestone.id, 'skip')}>{t('标记未完成')}</button>
                 </div>
                 {openForm?.id === milestone.id && openForm.kind === 'complete' ? (
-                  <ToolDialog title={`标记第 ${milestone.seq} 项完成`} busy={busy}
+                  <ToolDialog title={t('标记第 {v1} 项完成', { v1: milestone.seq })} busy={busy}
                     onClose={closeForm} footerAction={emergencyLink} compact>
                     <form className="cv-subform" onSubmit={submitComplete}>
-                      <label>用哪一次检查作为这次复查
-                        <select value={examId} onChange={(event) => setExamId(event.target.value)} required>
-                          <option value="">请选一条检查记录</option>
+                      <label>{t('用哪一次检查作为这次复查')}<select value={examId} onChange={(event) => setExamId(event.target.value)} required>
+                          <option value="">{t('请选一条检查记录')}</option>
                           {records.map((exam) => (
                             <option key={exam.id} value={exam.id}>{examSummary(exam)}</option>
                           ))}
                         </select>
                       </label>
-                      <label>检查日期
-                        <input type="date" value={completedOn} required
+                      <label>{t('检查日期')}<input type="date" value={completedOn} required
                           onChange={(event) => setCompletedOn(event.target.value)} />
                       </label>
                       {records.length ? null : (
-                        <p className="tool-note">
-                          这个孩子还没有检查记录。先在
-                          <a href={GROWTH_PATH} onClick={onNavigate}>成长册</a>
-                          添加一次，再来标记完成。
-                        </p>
+                        <p className="tool-note">{t('这个孩子还没有检查记录。先在')}<a href={GROWTH_PATH} onClick={onNavigate}>{t('成长册')}</a>{t('添加一次，再来标记完成。')}</p>
                       )}
                       <div className="tool-actions">
-                        <button type="submit" className="button" disabled={busy || !examId || !records.length}>
-                          记录完成
-                        </button>
+                        <button type="submit" className="button" disabled={busy || !examId || !records.length}>{t('记录完成')}</button>
                       </div>
                     </form>
                     {failureMessage}
@@ -245,25 +233,23 @@ export default function PlanDetail({
                   </ToolDialog>
                 ) : null}
                 {openForm?.id === milestone.id && openForm.kind === 'skip' ? (
-                  <ToolDialog title={`标记第 ${milestone.seq} 项未完成`} busy={busy}
+                  <ToolDialog title={t('标记第 {v1} 项未完成', { v1: milestone.seq })} busy={busy}
                     onClose={closeForm} footerAction={emergencyLink} compact
-                    help="这里记录未完成的原因。复查节点保留在计划中，紧急程度保持原样。">
+                    help={t('这里记录未完成的原因。复查节点保留在计划中，紧急程度保持原样。')}>
                     <form className="cv-subform" onSubmit={submitSkip}>
-                      <label>这次为什么没去
-                        <select value={skipReason} onChange={(event) => setSkipReason(event.target.value)}>
+                      <label>{t('这次为什么没去')}<select value={skipReason} onChange={(event) => setSkipReason(event.target.value)}>
                           {SKIP_REASONS.map((item) => (
-                            <option key={item.value} value={item.value}>{item.label}</option>
+                            <option key={item.value} value={item.value}>{t(item.label)}</option>
                           ))}
                         </select>
                       </label>
                       {skipReason === 'other' ? (
-                        <label>补一句说明（必填，最多 {MAX_NOTE} 字）
-                          <input value={skipNote} maxLength={MAX_NOTE} required
+                        <label>{t('补一句说明（必填，最多') + ' '}{MAX_NOTE}{' ' + t('字）')}<input value={skipNote} maxLength={MAX_NOTE} required
                             onChange={(event) => setSkipNote(event.target.value)} />
                         </label>
                       ) : null}
                       <div className="tool-actions">
-                        <button type="submit" className="button" disabled={busy}>记录未完成</button>
+                        <button type="submit" className="button" disabled={busy}>{t('记录未完成')}</button>
                       </div>
                     </form>
                     {failureMessage}
@@ -277,121 +263,101 @@ export default function PlanDetail({
 
       {plan.notices.length ? (
         <ul className="cv-notices">
-          {plan.notices.map((text) => <li key={text}>{text}</li>)}
+          {plan.notices.map((text) => <li key={text}>{t(text)}</li>)}
         </ul>
       ) : null}
 
       {draft ? (
         <section className="cv-actions" aria-labelledby="cv-draft-actions">
-          <h3 id="cv-draft-actions">草稿核对</h3>
-          <p className="tool-note">
-            全部 {pending.length} 项都勾选「我已核对」后才能激活。激活后开始按窗口生成站内提醒。
-          </p>
+          <h3 id="cv-draft-actions">{t('草稿核对')}</h3>
+          <p className="tool-note">{t('全部') + ' '}{pending.length}{' ' + t('项都勾选「我已核对」后才能激活。激活后开始按窗口生成站内提醒。')}</p>
           {unconfirmed.length ? (
-            <p className="tool-note">
-              还有 {unconfirmed.length} 项没有勾选，所以现在不能激活。
-            </p>
+            <p className="tool-note">{t('还有') + ' '}{unconfirmed.length}{' ' + t('项没有勾选，所以现在不能激活。')}</p>
           ) : null}
-          {closed ? <p className="tool-note">视力规划暂时停止新增和修改，草稿可以查看但不能激活。</p> : null}
+          {closed ? <p className="tool-note">{t('视力规划暂时停止新增和修改，草稿可以查看但不能激活。')}</p> : null}
           <div className="tool-actions">
             <button type="button" className="button" aria-haspopup="dialog" disabled={busy || closed}
-              onClick={() => openMilestoneForm(null, 'review')}>核对草稿</button>
-            <button type="button" className="button tool-secondary" disabled={busy} onClick={removePlan}>
-              撤回并删除计划
-            </button>
+              onClick={() => openMilestoneForm(null, 'review')}>{t('核对草稿')}</button>
+            <button type="button" className="button tool-secondary" disabled={busy} onClick={removePlan}>{t('撤回并删除计划')}</button>
           </div>
           {openForm?.kind === 'review' ? (
-            <ToolDialog title="核对复查计划草稿" busy={busy} onClose={closeForm} footerAction={emergencyLink}
-              help="可以先保存核对结果，稍后继续。全部核对并激活后才会生成提醒。">
+            <ToolDialog title={t('核对复查计划草稿')} busy={busy} onClose={closeForm} footerAction={emergencyLink}
+              help={t('可以先保存核对结果，稍后继续。全部核对并激活后才会生成提醒。')}>
               <ol className="cv-milestones">
                 {pending.map((milestone) => (
                   <MilestoneCard key={milestone.id} milestone={milestone} plan={plan} recordsById={recordsById}
                     showWatch={false} footer={(
                       <fieldset className="cv-confirm" disabled={busy || closed}>
-                        <legend>核对这一项</legend>
+                        <legend>{t('核对这一项')}</legend>
                         <div className="cv-dates">
-                          <label>开始日期
-                            <input type="date" value={edits[milestone.id]?.due_start ?? ''}
+                          <label>{t('开始日期')}<input type="date" value={edits[milestone.id]?.due_start ?? ''}
                               required={Boolean(milestone.due_start)}
                               onChange={(event) => changeDate(milestone.id, 'due_start', event.target.value)} />
                           </label>
-                          <label>结束日期
-                            <input type="date" value={edits[milestone.id]?.due_end ?? ''}
+                          <label>{t('结束日期')}<input type="date" value={edits[milestone.id]?.due_end ?? ''}
                               required={Boolean(milestone.due_end)}
                               onChange={(event) => changeDate(milestone.id, 'due_end', event.target.value)} />
                           </label>
                         </div>
                         <p className="tool-note">
                           {milestone.due_start
-                            ? '这个日期来自上面的依据。可以改早；改晚不能超过平台规则的上限，超出会被拒绝。'
-                            : '还没有日期：留空就写「按接诊机构安排」。要自己填，请把起止两天都填上。'}
+                            ? t('这个日期来自上面的依据。可以改早；改晚不能超过平台规则的上限，超出会被拒绝。')
+                            : t('还没有日期：留空就写「按接诊机构安排」。要自己填，请把起止两天都填上。')}
                         </p>
                         <label className="tool-check">
                           <input type="checkbox" checked={Boolean(edits[milestone.id]?.confirmed)}
-                            onChange={(event) => changeConfirmed(milestone.id, event.target.checked)} />
-                          我已按原件核对过这一项的时间、去向和要带的东西
-                        </label>
+                            onChange={(event) => changeConfirmed(milestone.id, event.target.checked)} />{t('我已按原件核对过这一项的时间、去向和要带的东西')}</label>
                       </fieldset>
                     )} />
                 ))}
               </ol>
-              {unconfirmed.length ? <p className="tool-note">还有 {unconfirmed.length} 项未核对。</p> : null}
+              {unconfirmed.length ? <p className="tool-note">{t('还有') + ' '}{unconfirmed.length}{' ' + t('项未核对。')}</p> : null}
               {failureMessage}
               {feedback}
               <div className="tool-actions">
                 <button type="button" className="button" disabled={busy || closed || unconfirmed.length > 0}
-                  onClick={activate}>确认无误，激活计划</button>
+                  onClick={activate}>{t('确认无误，激活计划')}</button>
                 <button type="button" className="button tool-secondary" disabled={busy || closed}
-                  onClick={saveEdits}>只保存核对结果</button>
+                  onClick={saveEdits}>{t('只保存核对结果')}</button>
               </div>
             </ToolDialog>
           ) : null}
         </section>
       ) : (
         <section className="cv-actions" aria-labelledby="cv-plan-actions">
-          <h3 id="cv-plan-actions">接下来可以做什么</h3>
+          <h3 id="cv-plan-actions">{t('接下来可以做什么')}</h3>
           <div className="tool-actions">
             {plan.status === 'active' ? (
               <button type="button" className="button tool-secondary" disabled={busy}
-                onClick={() => onPatch({ expected_revision: plan.revision, action: 'pause' })}>
-                暂停计划
-              </button>
+                onClick={() => onPatch({ expected_revision: plan.revision, action: 'pause' })}>{t('暂停计划')}</button>
             ) : null}
             {plan.status === 'paused' ? (
               <button type="button" className="button tool-secondary" disabled={busy}
-                onClick={() => onPatch({ expected_revision: plan.revision, action: 'resume' })}>
-                恢复计划
-              </button>
+                onClick={() => onPatch({ expected_revision: plan.revision, action: 'resume' })}>{t('恢复计划')}</button>
             ) : null}
             {plan.status === 'active' || plan.status === 'paused' ? (
-              <button type="button" className="button tool-secondary" disabled={busy} onClick={finishPlan}>
-                结束这份计划
-              </button>
+              <button type="button" className="button tool-secondary" disabled={busy} onClick={finishPlan}>{t('结束这份计划')}</button>
             ) : null}
-            <button type="button" className="button" disabled={busy} onClick={onPrint}>打印带走</button>
+            <button type="button" className="button" disabled={busy} onClick={onPrint}>{t('打印带走')}</button>
             {plan.status !== 'completed' ? (
               <button type="button" className="button tool-secondary" aria-haspopup="dialog" disabled={busy || closed}
-                onClick={onReplan}>按新记录重新规划</button>
+                onClick={onReplan}>{t('按新记录重新规划')}</button>
             ) : null}
-            <button type="button" className="button tool-secondary" disabled={busy} onClick={onBack}>
-              返回计划列表
-            </button>
-            <button type="button" className="button tool-secondary" disabled={busy} onClick={removePlan}>
-              撤回并删除计划
-            </button>
+            <button type="button" className="button tool-secondary" disabled={busy} onClick={onBack}>{t('返回计划列表')}</button>
+            <button type="button" className="button tool-secondary" disabled={busy} onClick={removePlan}>{t('撤回并删除计划')}</button>
           </div>
           {plan.status === 'completed' ? (
-            <p className="tool-note">这份计划已结束。要接着排下一段，请新建一份计划。</p>
+            <p className="tool-note">{t('这份计划已结束。要接着排下一段，请新建一份计划。')}</p>
           ) : null}
         </section>
       )}
 
       {confirm === 'finish' ? (
         <ConfirmDialog
-          title="结束这份计划"
-          detail="还没完成的节点会标为「已被新安排替代」，已完成的记录仍保留在打印件里。"
-          confirmLabel="结束计划"
-          progressLabel="正在结束…"
+          title={t('结束这份计划')}
+          detail={t('还没完成的节点会标为「已被新安排替代」，已完成的记录仍保留在打印件里。')}
+          confirmLabel={t('结束计划')}
+          progressLabel={t('正在结束…')}
           danger={false}
           busy={busy}
           onConfirm={async () => {
@@ -403,10 +369,10 @@ export default function PlanDetail({
       ) : null}
       {confirm === 'delete' ? (
         <ConfirmDialog
-          title="撤回并删除这份计划"
-          detail="删除后无法恢复；已经打印或另存的文件由你保管。"
-          confirmLabel="撤回并删除"
-          progressLabel="正在删除…"
+          title={t('撤回并删除这份计划')}
+          detail={t('删除后无法恢复；已经打印或另存的文件由你保管。')}
+          confirmLabel={t('撤回并删除')}
+          progressLabel={t('正在删除…')}
           busy={busy}
           onConfirm={async () => {
             await onDelete()

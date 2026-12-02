@@ -1,3 +1,4 @@
+import { t } from '../i18n.js'
 import { useState } from 'react'
 
 import { getToken, login, register, setToken } from '../api.js'
@@ -20,11 +21,11 @@ export default function LoginPage({
     setError('')
     const username = form.username.trim()
     if (!username || (mode === 'register' && username.length < 3)) {
-      setError(mode === 'register' ? '用户名至少 3 个字符' : '请输入用户名')
+      setError(mode === 'register' ? t('用户名至少 3 个字符') : t('请输入用户名'))
       return
     }
     if (mode === 'register' && form.password !== form.confirmPassword) {
-      setError('两次输入的密码不一致')
+      setError(t('两次输入的密码不一致'))
       return
     }
     const token = getToken()
@@ -47,12 +48,12 @@ export default function LoginPage({
   return (
     <div className="login">
       <div className="login-card">
-        <h1 className="section-title">{mode === 'login' ? '登录' : '注册'}</h1>
-        <p className="muted">{description}</p>
+        <h1 className="section-title">{mode === 'login' ? t('登录') : t('注册')}</h1>
+        <p className="muted">{t(description)}</p>
 
         <form onSubmit={submit}>
           <label className="field">
-            <span className="field-label">用户名</span>
+            <span className="field-label">{t('用户名')}</span>
             <input
               className="input"
               name="username"
@@ -65,7 +66,7 @@ export default function LoginPage({
             />
           </label>
           <label className="field">
-            <span className="field-label">密码</span>
+            <span className="field-label">{t('密码')}</span>
             <input
               className="input"
               name="password"
@@ -81,13 +82,13 @@ export default function LoginPage({
           </label>
           {mode === 'register' ? <>
             <label className="field">
-              <span className="field-label">确认密码</span>
+              <span className="field-label">{t('确认密码')}</span>
               <input className="input" name="confirmPassword" type="password" autoComplete="new-password"
                 required minLength={6} maxLength={128} value={form.confirmPassword} disabled={busy}
                 onChange={(event) => setForm({ ...form, confirmPassword: event.target.value })} />
             </label>
             <label className="field">
-              <span className="field-label">昵称（可选）</span>
+              <span className="field-label">{t('昵称（可选）')}</span>
               <input
                 className="input"
                 value={form.displayName}
@@ -101,7 +102,7 @@ export default function LoginPage({
           {error ? <p className="error" role="alert">{error}</p> : null}
 
           <button className="button primary block" type="submit" disabled={busy}>
-            {busy ? '请稍候…' : mode === 'login' ? '登录' : '注册并登录'}
+            {busy ? t('请稍候…') : mode === 'login' ? t('登录') : t('注册并登录')}
           </button>
         </form>
 
@@ -116,10 +117,10 @@ export default function LoginPage({
               setMode(mode === 'login' ? 'register' : 'login')
             }}
           >
-            {mode === 'login' ? '没有账号？注册' : '已有账号？登录'}
+            {mode === 'login' ? t('没有账号？注册') : t('已有账号？登录')}
           </button>
           {onClose ? <button type="button" className="link-button" disabled={busy} onClick={onClose}>
-            {closeLabel}
+            {t(closeLabel)}
           </button> : null}
         </div>
       </div>

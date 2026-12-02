@@ -1,3 +1,4 @@
+import { t } from '../i18n.js'
 import {
   ARCHIVE_PATH, CARE_NAV_PATH, CLINIC_GUIDE_PATH, EDIT_PATH, GROWTH_PATH, PLAN_PATH,
   isCampusDetailPath, isVisitPath,
@@ -30,14 +31,14 @@ const TOOL_GROUPS = [
 
 export default function ToolsWorkspace({ page, panelRef, onNavigate, onBack, children }) {
   const navigation = TOOL_GROUPS.map(({ label, items }) => (
-    <section className="section-rail-group" key={label} aria-label={label}>
-      <h3>{label}</h3>
+    <section className="section-rail-group" key={label} aria-label={t(label)}>
+      <h3>{t(label)}</h3>
       <ul className="section-rail-list">
         {items.map((item) => (
           <li key={item.path}>
             <a className="nav-button" href={item.path} onClick={onNavigate}
               aria-current={page === item.path || item.matches?.(page) ? 'page' : undefined}>
-              {item.label}
+              {t(item.label)}
             </a>
           </li>
         ))}
@@ -46,8 +47,8 @@ export default function ToolsWorkspace({ page, panelRef, onNavigate, onBack, chi
   ))
 
   return (
-    <WorkspaceSection title="就医工具" navigation={navigation} onBack={onBack}>
-      <div ref={panelRef} className="app-main tool-host" role="region" aria-label="就医工具内容" tabIndex={0}>
+    <WorkspaceSection title={t('就医工具')} navigation={navigation} onBack={onBack}>
+      <div ref={panelRef} className="app-main tool-host" role="region" aria-label={t('就医工具内容')} tabIndex={0}>
         {children}
       </div>
     </WorkspaceSection>

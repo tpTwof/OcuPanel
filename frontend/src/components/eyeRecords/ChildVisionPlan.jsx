@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js'
 // 儿童视力规划 · 页面容器：孩子切换、计划列表、详情、建计划、重新规划、打印与提醒。
 //
 // 数据全部来自后端：日期只来自医嘱原文、已发布规则与家长自定；规则未核定时
@@ -178,7 +179,7 @@ export default function ChildVisionPlan({ onLogin, onNavigate }) {
         setConflict(false)
         setView({ kind: 'list' })
         setListEpoch((epoch) => epoch + 1)
-        setError('当前无法打开')
+        setError(t('当前无法打开'))
         return false
       }
       setError(failure.message)
@@ -209,7 +210,7 @@ export default function ChildVisionPlan({ onLogin, onNavigate }) {
     const fresh = await fetchChildVisionPlan(detailId.current)
     setDetail(fresh)
     setDetailEpoch((value) => value + 1)
-    setHint('已换成最新版本。请重新核对每一项，再提交。')
+    setHint(t('已换成最新版本。请重新核对每一项，再提交。'))
   })
 
   /** 切换孩子：先清空上一个孩子的计划状态，再发请求。 */
@@ -248,7 +249,7 @@ export default function ChildVisionPlan({ onLogin, onNavigate }) {
     setPrintData(null)
     setView({ kind: 'detail' })
     setListEpoch((value) => value + 1)
-    setHint('草稿已生成。请逐项核对每个节点的窗口和资料，全部勾选确认后再激活。')
+    setHint(t('草稿已生成。请逐项核对每个节点的窗口和资料，全部勾选确认后再激活。'))
   })
 
   const patchPlan = (payload) => run(async () => {
@@ -257,17 +258,17 @@ export default function ChildVisionPlan({ onLogin, onNavigate }) {
     setDetailEpoch((value) => value + 1)
     setListEpoch((value) => value + 1)
     if (updated.warning === 'outside_rule_window') {
-      setHint('这个日期晚于平台规则窗口。按医嘱执行；临近规则窗口时，可以和接诊机构确认是否提前。')
+      setHint(t('这个日期晚于平台规则窗口。按医嘱执行；临近规则窗口时，可以和接诊机构确认是否提前。'))
     } else if (payload.action === 'activate') {
-      setHint('计划已生效，站内提醒开始按窗口计算。')
+      setHint(t('计划已生效，站内提醒开始按窗口计算。'))
     } else if (payload.action === 'pause') {
-      setHint('计划已暂停，暂停期间不出现在提醒列表里。')
+      setHint(t('计划已暂停，暂停期间不出现在提醒列表里。'))
     } else if (payload.action === 'resume') {
-      setHint('计划已恢复。')
+      setHint(t('计划已恢复。'))
     } else if (payload.action === 'complete_plan') {
-      setHint('计划已结束。已完成的节点仍保留在打印件里。')
+      setHint(t('计划已结束。已完成的节点仍保留在打印件里。'))
     } else {
-      setHint('核对结果已保存。可以继续改，全部勾选确认后再激活。')
+      setHint(t('核对结果已保存。可以继续改，全部勾选确认后再激活。'))
     }
   })
 
@@ -277,8 +278,8 @@ export default function ChildVisionPlan({ onLogin, onNavigate }) {
     setDetailEpoch((value) => value + 1)
     setListEpoch((value) => value + 1)
     setHint(updated.suggest_replan
-      ? '这次检查单里提到了复查或随访。是否据此重新规划，由你决定。'
-      : '已记录这次复查完成，关联的是你选的那条检查记录。')
+      ? t('这次检查单里提到了复查或随访。是否据此重新规划，由你决定。')
+      : t('已记录这次复查完成，关联的是你选的那条检查记录。'))
   })
 
   const skipMilestone = (milestoneId, payload) => run(async () => {
@@ -286,7 +287,7 @@ export default function ChildVisionPlan({ onLogin, onNavigate }) {
     setDetail(updated)
     setDetailEpoch((value) => value + 1)
     setListEpoch((value) => value + 1)
-    setHint('已记录这次没有去的原因。计划不会降级，这个节点仍是未完成。')
+    setHint(t('已记录这次没有去的原因。计划不会降级，这个节点仍是未完成。'))
   })
 
   const removePlan = () => run(async () => {
@@ -295,7 +296,7 @@ export default function ChildVisionPlan({ onLogin, onNavigate }) {
     setPrintData(null)
     setView({ kind: 'list' })
     setListEpoch((value) => value + 1)
-    setHint('已删除这份计划。已经打印或另存的文件由你保管。')
+    setHint(t('已删除这份计划。已经打印或另存的文件由你保管。'))
   })
 
   const showPrint = () => run(async () => {
@@ -310,7 +311,7 @@ export default function ChildVisionPlan({ onLogin, onNavigate }) {
     setDetailEpoch((value) => value + 1)
     setView({ kind: 'detail' })
     setListEpoch((value) => value + 1)
-    setHint('已按新依据重新安排，旧节点按你的选择作废。请重新核对新的节点。')
+    setHint(t('已按新依据重新安排，旧节点按你的选择作废。请重新核对新的节点。'))
   })
 
   const childrenList = children.data || []
@@ -333,16 +334,14 @@ export default function ChildVisionPlan({ onLogin, onNavigate }) {
       <div className="tool-actions">
         <p role="alert" className="tool-error">{error}</p>
         {conflict ? (
-          <button type="button" className="button tool-secondary" disabled={busy} onClick={recheckLatest}>
-            按最新版本重新核对
-          </button>
+          <button type="button" className="button tool-secondary" disabled={busy} onClick={recheckLatest}>{t('按最新版本重新核对')}</button>
         ) : null}
-        {token ? null : <button type="button" className="button" onClick={onLogin}>登录</button>}
+        {token ? null : <button type="button" className="button" onClick={onLogin}>{t('登录')}</button>}
       </div>
     ) : null}
     {hint ? <p role="status" className="cv-hint">{hint}</p> : null}
   </>
-  const editorEmergency = <a href={DOCTOR_PATH} onClick={onNavigate}>打开儿童急症指引</a>
+  const editorEmergency = <a href={DOCTOR_PATH} onClick={onNavigate}>{t('打开儿童急症指引')}</a>
   const basisHelp = '草稿的初始日期来自医嘱原文或已发布规则。可照原件抄写复查时间，原件没有写时可留空。'
 
   return (
@@ -353,83 +352,73 @@ export default function ChildVisionPlan({ onLogin, onNavigate }) {
       ) : (
         <>
           <header className="tool-header">
-            <h1>儿童视力规划</h1>
-            <p>把已录入的检查单和医生写的一句话，变成接下来什么时候复查、带什么、看什么变化的安排。</p>
-            <p className="tool-note">
-              这里只排安排：不判断病情、不算度数、不给用药或训练建议。
-              具体复查时间、配镜与治疗由接诊机构决定。
-            </p>
+            <h1>{t('儿童视力规划')}</h1>
+            <p>{t('把已录入的检查单和医生写的一句话，变成接下来什么时候复查、带什么、看什么变化的安排。')}</p>
+            <p className="tool-note">{t('这里只排安排：不判断病情、不算度数、不给用药或训练建议。 具体复查时间、配镜与治疗由接诊机构决定。')}</p>
           </header>
 
           <section className="cv-emergency" aria-labelledby="cv-emergency-title">
-            <h2 id="cv-emergency-title">突然看不清、眼痛或眼睛受伤？</h2>
-            <p>不用等计划里的复查日期，也不用先看计划到哪一步。下面这些情况直接去急诊。</p>
+            <h2 id="cv-emergency-title">{t('突然看不清、眼痛或眼睛受伤？')}</h2>
+            <p>{t('不用等计划里的复查日期，也不用先看计划到哪一步。下面这些情况直接去急诊。')}</p>
             {rules.data?.emergency_signals?.length ? (
               <ul className="cv-emergency-signals">
-                {rules.data.emergency_signals.map((text) => <li key={text}>{text}</li>)}
+                {rules.data.emergency_signals.map((text) => <li key={text}>{t(text)}</li>)}
               </ul>
-            ) : <p className="tool-note">急症清单没有读到，请刷新这一页重试；入口仍可直接打开。</p>}
+            ) : <p className="tool-note">{t('急症清单没有读到，请刷新这一页重试；入口仍可直接打开。')}</p>}
             <div className="tool-actions">
-              <a className="button cv-emergency-link" href={DOCTOR_PATH} onClick={onNavigate}>
-                打开儿童急症指引
-              </a>
-              <span className="tool-note">
-                急症清单版本 {rules.data?.emergency_rule_version || '读取中'}（与规划规则分开发布）
-              </span>
+              <a className="button cv-emergency-link" href={DOCTOR_PATH} onClick={onNavigate}>{t('打开儿童急症指引')}</a>
+              <span className="tool-note">{t('急症清单版本') + ' '}{rules.data?.emergency_rule_version || t('读取中')}{t('（与规划规则分开发布）')}</span>
             </div>
           </section>
 
-          {rules.error ? <p className="tool-note">随访节奏没有读出来：{rules.error}。已有计划仍可查看。</p> : null}
+          {rules.error ? <p className="tool-note">{t('随访节奏没有读出来：')}{rules.error}{t('。已有计划仍可查看。')}</p> : null}
           {availability.error ? (
-            <p className="tool-note">暂时读不到可用状态：{availability.error}。可以继续读已有计划。</p>
+            <p className="tool-note">{t('暂时读不到可用状态：')}{availability.error}{t('。可以继续读已有计划。')}</p>
           ) : null}
           {closed ? (
-            <p className="tool-note">视力规划暂时停止新增和修改。已有计划仍可查看、打印与删除。</p>
+            <p className="tool-note">{t('视力规划暂时停止新增和修改。已有计划仍可查看、打印与删除。')}</p>
           ) : null}
 
           {!token ? (
             <section className="cv-login" aria-labelledby="cv-login-title">
-              <h2 id="cv-login-title">规划保存在监护人账号下</h2>
-              <p>孩子和检查记录来自成长册，所以需要先登录。登录后会回到这一页。</p>
-              <button type="button" className="button" onClick={onLogin}>登录后继续</button>
+              <h2 id="cv-login-title">{t('规划保存在监护人账号下')}</h2>
+              <p>{t('孩子和检查记录来自成长册，所以需要先登录。登录后会回到这一页。')}</p>
+              <button type="button" className="button" onClick={onLogin}>{t('登录后继续')}</button>
             </section>
           ) : null}
 
           {view.kind === 'list' ? feedback : null}
 
           {token ? (
-            children.loading ? <p role="status">正在读取孩子的成长册…</p> : null
+            children.loading ? <p role="status">{t('正在读取孩子的成长册…')}</p> : null
           ) : null}
           {token && children.error ? (
             <div className="tool-actions">
               <p role="alert" className="tool-error">{children.error}</p>
-              <button type="button" className="button tool-secondary" onClick={() => setListEpoch((value) => value + 1)}>
-                重新读取
-              </button>
+              <button type="button" className="button tool-secondary" onClick={() => setListEpoch((value) => value + 1)}>{t('重新读取')}</button>
             </div>
           ) : null}
           {token && children.data && !childrenList.length ? (
             <section className="cv-empty" aria-labelledby="cv-empty-title">
-              <h2 id="cv-empty-title">还没有孩子的成长册</h2>
-              <p>计划用成长册里的检查记录作依据。先在成长册建册，再录一张学校筛查或门诊检查。</p>
-              <a className="button" href={GROWTH_PATH} onClick={onNavigate}>打开成长册</a>
+              <h2 id="cv-empty-title">{t('还没有孩子的成长册')}</h2>
+              <p>{t('计划用成长册里的检查记录作依据。先在成长册建册，再录一张学校筛查或门诊检查。')}</p>
+              <a className="button" href={GROWTH_PATH} onClick={onNavigate}>{t('打开成长册')}</a>
             </section>
           ) : null}
           {token && childrenList.length ? (
             <div className="cv-child">
-              <label className="tool-inline-label">当前孩子
-                <select value={childId} onChange={(event) => selectChild(event.target.value)}>
+              <label className="tool-inline-label">{t('当前孩子')}<select value={childId} onChange={(event) => selectChild(event.target.value)}>
                   {childrenList.map((item) => <option key={item.id} value={item.id}>{item.nickname}</option>)}
                 </select>
               </label>
-              <p className="tool-note">切换孩子会先清空上一个孩子的计划，再重新读取。</p>
+              <p className="tool-note">{t('切换孩子会先清空上一个孩子的计划，再重新读取。')}</p>
             </div>
           ) : null}
 
           {view.kind === 'create' ? (
-            <ToolDialog title={activeChild ? `${activeChild.nickname}的新计划` : '新建计划'}
+            <ToolDialog title={activeChild ? t('{v1}的新计划', { v1: activeChild.nickname }) : t('新建计划')}
               busy={busy} onClose={() => closeEditor('list')} footerAction={editorEmergency}
-              help={`${basisHelp} 家长补充的话会标为「家长自定」。`}>
+              help={t('{v1} 家长补充的话会标为「家长自定」。', { v1: basisHelp })}>
               {feedback}
               <CreatePlanForm records={recordList} templates={templates} closed={closed} busy={busy}
                 signedIn={Boolean(token)} onCreate={createPlan} onNavigate={onNavigate} />
@@ -437,11 +426,11 @@ export default function ChildVisionPlan({ onLogin, onNavigate }) {
           ) : null}
 
           {view.kind === 'replan' && detail ? (
-            <ToolDialog title="按新记录重新规划" busy={busy} onClose={() => closeEditor('detail')}
+            <ToolDialog title={t('按新记录重新规划')} busy={busy} onClose={() => closeEditor('detail')}
               footerAction={editorEmergency}
               help={<>
                 <p>{basisHelp}</p>
-                <p>重新规划会更新版本和依据。已完成的节点可继续查看、打印，作废节点会保留在记录中。</p>
+                <p>{t('重新规划会更新版本和依据。已完成的节点可继续查看、打印，作废节点会保留在记录中。')}</p>
               </>}>
               {feedback}
               <ReplanForm records={recordList} closed={closed} busy={busy}
@@ -471,23 +460,17 @@ export default function ChildVisionPlan({ onLogin, onNavigate }) {
               <section className="cv-plans" aria-labelledby="cv-plans-title">
                 <div className="tool-heading-row">
                   <h2 id="cv-plans-title">
-                    {activeChild ? `${activeChild.nickname}的复查计划` : '复查计划'}
+                    {activeChild ? t('{v1}的复查计划', { v1: activeChild.nickname }) : t('复查计划')}
                   </h2>
                   <div className="tool-actions">
                     <button type="button" className="button" aria-haspopup="dialog" disabled={busy || closed}
-                      onClick={() => { setError(''); setConflict(false); setHint(''); setView({ kind: 'create' }) }}>
-                      新建计划
-                    </button>
+                      onClick={() => { setError(''); setConflict(false); setHint(''); setView({ kind: 'create' }) }}>{t('新建计划')}</button>
                     <button type="button" className="button tool-secondary" disabled={busy}
-                      onClick={() => setListEpoch((value) => value + 1)}>
-                      重新读取
-                    </button>
+                      onClick={() => setListEpoch((value) => value + 1)}>{t('重新读取')}</button>
                   </div>
                 </div>
-                <p className="tool-note">
-                  计划要家长逐项核对确认后才生效。生效前不会生成任何提醒。
-                </p>
-                {plans.loading ? <p role="status">正在读取计划…</p> : null}
+                <p className="tool-note">{t('计划要家长逐项核对确认后才生效。生效前不会生成任何提醒。')}</p>
+                {plans.loading ? <p role="status">{t('正在读取计划…')}</p> : null}
                 {plans.error ? (
                   <p role="alert" className="tool-error">{plans.error}</p>
                 ) : null}
@@ -497,40 +480,30 @@ export default function ChildVisionPlan({ onLogin, onNavigate }) {
                       <li key={item.id} className="cv-plan-row">
                         <div className="cv-plan-main">
                           <div className="tool-heading-row">
-                            <h3>复查计划</h3>
-                            <span className="cv-badge">{PLAN_STATUS[item.status] || item.status}</span>
+                            <h3>{t('复查计划')}</h3>
+                            <span className="cv-badge">{t(PLAN_STATUS[item.status]) || item.status}</span>
                           </div>
                           <p>{nextDueText(item.next_due)}</p>
-                          <p className="tool-note">
-                            规则版本 {item.rule_version} · 第 {item.revision} 版 ·
-                            更新于 {formatDateTime(item.updated_at)}
+                          <p className="tool-note">{t('规则版本') + ' '}{item.rule_version}{' ' + t('· 第') + ' '}{item.revision}{' ' + t('版 · 更新于') + ' '}{formatDateTime(item.updated_at)}
                           </p>
                         </div>
                         <button type="button" className="button tool-secondary" disabled={busy}
-                          onClick={() => openPlan(item.id)}>
-                          打开计划
-                        </button>
+                          onClick={() => openPlan(item.id)}>{t('打开计划')}</button>
                       </li>
                     ))}
                   </ul>
                 ) : (plans.loading ? null : (
-                  <p className="tool-note">
-                    还没有计划。先勾选检查记录、抄下医嘱原文，生成草稿后再逐项确认。
-                  </p>
+                  <p className="tool-note">{t('还没有计划。先勾选检查记录、抄下医嘱原文，生成草稿后再逐项确认。')}</p>
                 ))}
               </section>
 
               <section className="cv-reminders" aria-labelledby="cv-reminders-title">
-                <h2 id="cv-reminders-title">接下来要去的复查</h2>
-                <p className="tool-note">
-                  只列出进行中的计划。没定日期的节点显示「按接诊机构安排」，由接诊机构告诉你具体时间。
-                </p>
-                {reminders.loading ? <p role="status">正在读取提醒…</p> : null}
+                <h2 id="cv-reminders-title">{t('接下来要去的复查')}</h2>
+                <p className="tool-note">{t('只列出进行中的计划。没定日期的节点显示「按接诊机构安排」，由接诊机构告诉你具体时间。')}</p>
+                {reminders.loading ? <p role="status">{t('正在读取提醒…')}</p> : null}
                 {reminders.error ? <p role="alert" className="tool-error">{reminders.error}</p> : null}
                 {reminders.data?.overdue_count ? (
-                  <p className="cv-hint">
-                    有 {reminders.data.overdue_count} 项已经逾期。逾期不改变计划，也不会把紧急程度降下来。
-                  </p>
+                  <p className="cv-hint">{t('有') + ' '}{reminders.data.overdue_count}{' ' + t('项已经逾期。逾期不改变计划，也不会把紧急程度降下来。')}</p>
                 ) : null}
                 {reminders.data?.items?.length ? (
                   <ul className="cv-reminder-list">
@@ -539,19 +512,17 @@ export default function ChildVisionPlan({ onLogin, onNavigate }) {
                         <div>
                           <p>
                             <strong>{item.child_nickname}</strong> ·
-                            {' '}{VISIT_TYPES[item.visit_type] || '复查'} ·
+                            {' '}{t(VISIT_TYPES[item.visit_type]) || t('复查')} ·
                             {' '}{windowOf(item.due_start, item.due_end)}
                           </p>
-                          <p className="tool-note">{REMINDER_STATES[item.state] || item.state}</p>
+                          <p className="tool-note">{t(REMINDER_STATES[item.state]) || item.state}</p>
                         </div>
                         <button type="button" className="button tool-secondary" disabled={busy}
-                          onClick={() => openReminder(item)}>
-                          打开这份计划
-                        </button>
+                          onClick={() => openReminder(item)}>{t('打开这份计划')}</button>
                       </li>
                     ))}
                   </ul>
-                ) : (reminders.data ? <p className="tool-note">三十天内没有要去的复查。</p> : null)}
+                ) : (reminders.data ? <p className="tool-note">{t('三十天内没有要去的复查。')}</p> : null)}
               </section>
             </>
           ) : null}

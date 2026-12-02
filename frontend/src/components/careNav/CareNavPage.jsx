@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js'
 // 就医导航：公开查询院区事实。全程不要求登录，不读取患者资料。
 // 页面只展示「哪个院区、从哪进、官方预约渠道、地址电话」，不做分级/时限/去向/评分/距离。
 // 院区详情不再在列表下展开，而是跳转到专门的详情页。
@@ -56,49 +57,46 @@ export default function CareNavPage({ onNavigate }) {
   return (
     <main className="tool-page care-nav">
       <header className="tool-header">
-        <h1>就医导航</h1>
-        <p>选城市、查院区，核对官方公开的院区事实与预约入口。</p>
-        <p className="tool-note">预约状态以官方渠道为准。</p>
+        <h1>{t('就医导航')}</h1>
+        <p>{t('选城市、查院区，核对官方公开的院区事实与预约入口。')}</p>
+        <p className="tool-note">{t('预约状态以官方渠道为准。')}</p>
         <div className="ext-emergency">
-          <span>{EMERGENCY_FALLBACK}</span>
-          <a className="button tool-secondary" href={DOCTOR_PATH} onClick={onNavigate}>打开急症入口</a>
+          <span>{t(EMERGENCY_FALLBACK)}</span>
+          <a className="button tool-secondary" href={DOCTOR_PATH} onClick={onNavigate}>{t('打开急症入口')}</a>
         </div>
       </header>
 
       <section className="ext-block" aria-labelledby="care-nav-search-title">
-        <h2 id="care-nav-search-title">选择城市并搜索院区</h2>
+        <h2 id="care-nav-search-title">{t('选择城市并搜索院区')}</h2>
         {cities?.error ? <p className="tool-error" role="alert">{cities.error}</p> : null}
         {cities && !cities.error ? (
-          <p className="tool-note">
-            资料来源：{cities.source_label} · 更新时间：{cities.updated_at} · 版本：{cities.rule_version}
+          <p className="tool-note">{t('资料来源：')}{t(cities.source_label)}{' ' + t('· 更新时间：')}{cities.updated_at}{' ' + t('· 版本：')}{cities.rule_version}
           </p>
         ) : null}
         <div className="tool-actions">
           <button className="button" type="button" aria-haspopup="dialog" disabled={!city || Boolean(busy)}
-            onClick={() => { setError(''); setSearchOpen(true) }}>搜索院区</button>
+            onClick={() => { setError(''); setSearchOpen(true) }}>{t('搜索院区')}</button>
         </div>
         {searchOpen ? (
-          <ToolDialog title="搜索院区" busy={busy} onClose={() => setSearchOpen(false)} compact
-            help="可以只选城市查看院区，也可以用医院名、曾用名或院区名缩小范围。"
-            footerAction={<a href={DOCTOR_PATH} onClick={onNavigate}>打开急症入口</a>}>
+          <ToolDialog title={t('搜索院区')} busy={busy} onClose={() => setSearchOpen(false)} compact
+            help={t('可以只选城市查看院区，也可以用医院名、曾用名或院区名缩小范围。')}
+            footerAction={<a href={DOCTOR_PATH} onClick={onNavigate}>{t('打开急症入口')}</a>}>
             <form className="tool-form" onSubmit={(event) => {
               event.preventDefault()
               void search({ city, q: query.trim() })
             }}>
               <fieldset className="tool-form-fields tool-fields" disabled={Boolean(busy)}>
-                <label>城市
-                  <select value={city} onChange={(event) => setCity(event.target.value)}>
+                <label>{t('城市')}<select value={city} onChange={(event) => setCity(event.target.value)}>
                     {(cities?.cities || []).map((item) => (
-                      <option key={item.city} value={item.city}>{item.city}（{item.hospital_count} 家医院）</option>
+                      <option key={item.city} value={item.city}>{item.city}（{item.hospital_count}{' ' + t('家医院）')}</option>
                     ))}
                   </select>
                 </label>
-                <label>医院名、曾用名或院区名（可留空）
-                  <input value={query} maxLength={60} placeholder="例如：市一医院"
+                <label>{t('医院名、曾用名或院区名（可留空）')}<input value={query} maxLength={60} placeholder={t('例如：市一医院')}
                     onChange={(event) => setQuery(event.target.value)} />
                 </label>
                 <button className="button" type="submit" disabled={!city}>
-                  {busy === 'search' ? '正在查找…' : '搜索院区'}
+                  {busy === 'search' ? t('正在查找…') : t('搜索院区')}
                 </button>
               </fieldset>
             </form>
@@ -108,8 +106,8 @@ export default function CareNavPage({ onNavigate }) {
 
         {results ? (
           <div className="ext-results">
-            <p className="tool-note">{results.criteria.city}{results.criteria.q ? ` · ${results.criteria.q}` : ''} · 共 {results.total} 个院区 · 更新于 {results.updated_at}</p>
-            <p className="tool-note">{results.notice}</p>
+            <p className="tool-note">{results.criteria.city}{results.criteria.q ? ` · ${results.criteria.q}` : ''}{' ' + t('· 共') + ' '}{results.total}{' ' + t('个院区 · 更新于') + ' '}{results.updated_at}</p>
+            <p className="tool-note">{t(results.notice)}</p>
             <ul className="exam-list">
               {results.items.map((item) => (
                 <li key={item.campus_id}>
@@ -120,17 +118,17 @@ export default function CareNavPage({ onNavigate }) {
                   <p>{item.hospital_name} · {item.city}</p>
                   <p className="tool-note">
                     {item.verification_state === 'verified'
-                      ? (item.address || '地址暂未公布')
-                      : `地址暂不展示（${stateLabel(item.verification_state)}）`}
+                      ? (item.address || t('地址暂未公布'))
+                      : t('地址暂不展示（{v1}）', { v1: stateLabel(item.verification_state) })}
                   </p>
                   <a className="button tool-secondary" href={campusDetailPath(item.campus_id)}
-                    onClick={onNavigate}>查看院区详情</a>
+                    onClick={onNavigate}>{t('查看院区详情')}</a>
                 </li>
               ))}
             </ul>
             {results.items.length < results.total ? (
               <button type="button" className="button tool-secondary" disabled={Boolean(busy)}
-                onClick={() => search(results.criteria, results.items.length)}>加载更多</button>
+                onClick={() => search(results.criteria, results.items.length)}>{t('加载更多')}</button>
             ) : null}
           </div>
         ) : null}

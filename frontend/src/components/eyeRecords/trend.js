@@ -6,6 +6,8 @@
 // 2. 任一测量条件不同即独立分组，组间不连线、不共享横轴。
 // 3. 输出文本不含判定性词汇（「走势」只说原始数值）。
 
+import { t } from '../../i18n.js'
+import { formatCalendarDate } from '../../patient/formatTime.js'
 import { CORRECTION, CYCLOPLEGIA_TITLE, EYES, PROJECTS } from './examDetails.js'
 import { PLACEHOLDERS } from './eyeLabels.js'
 
@@ -81,10 +83,10 @@ export function groupKey(record) {
 }
 
 export function groupTitle(record) {
-  const project = PROJECTS[record.project]?.label || record.project
-  const parts = [project, record.unit || '单位未注明']
-  if (record.project === 'acuity') parts.push(CORRECTION[record.correction] || '矫正状态未注明')
-  if (record.project === 'refraction') parts.push(CYCLOPLEGIA_TITLE[record.cycloplegia] || '散瞳情况未注明')
+  const project = t(PROJECTS[record.project]?.label) || record.project
+  const parts = [project, record.unit || t('单位未注明')]
+  if (record.project === 'acuity') parts.push(t(CORRECTION[record.correction] || '矫正状态未注明'))
+  if (record.project === 'refraction') parts.push(t(CYCLOPLEGIA_TITLE[record.cycloplegia] || '散瞳情况未注明'))
   return parts.join(' · ')
 }
 
@@ -259,7 +261,7 @@ export function axisTicks(values) {
 }
 
 export function pointLabel(point) {
-  return `${EYES[point.eye] || point.eye} ${point.exam_date || '日期待核对'} ${point.raw}`
+  return `${t(EYES[point.eye]) || point.eye} ${formatCalendarDate(point.exam_date) || t('日期待核对')} ${point.raw}`
 }
 
 /** 该组会渲染出的全部文本，供禁止判定词的用例断言。 */

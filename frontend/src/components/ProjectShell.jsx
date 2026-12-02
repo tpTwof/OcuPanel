@@ -9,6 +9,7 @@ import ClinicGuidePage from './clinicGuide/ClinicGuidePage.jsx'
 import LoginView from './login/LoginView.jsx'
 import VisitPrep from './VisitPrep.jsx'
 import { fetchMe, getToken, subscribeToToken } from '../api.js'
+import { t } from '../i18n.js'
 import {
   ARCHIVE_PATH, CARE_NAV_PATH, CLINIC_GUIDE_PATH, DOCTOR_PATH, EDIT_PATH, GROWTH_PATH,
   HOME_PATH, LIST_PATH, LOGIN_PATH, PAGE_TITLES, PLAN_PATH, isVisitPath, isCampusDetailPath,
@@ -27,7 +28,7 @@ function getPage() {
   return known === DOCTOR_PATH ? HOME_PATH : known
 }
 
-export default function ProjectShell({ DoctorWorkspace }) {
+export default function ProjectShell({ DoctorWorkspace, language }) {
   const [page, setPage] = useState(getPage)
   // 完整地址（含查询串）：`/login?next=…` 换目标时路径不变，靠它触发重渲染。
   const [href, setHref] = useState(() => `${window.location.pathname}${window.location.search}`)
@@ -75,8 +76,8 @@ export default function ProjectShell({ DoctorWorkspace }) {
 
   useEffect(() => {
     const fallback = isCampusDetailPath(page) ? PAGE_TITLES[CARE_NAV_PATH] : PAGE_TITLES[EDIT_PATH]
-    document.title = PAGE_TITLES[page] ?? fallback
-  }, [page])
+    document.title = t(PAGE_TITLES[page] ?? fallback)
+  }, [page, language])
 
   useEffect(() => {
     if (token || page === LOGIN_PATH) return
@@ -139,12 +140,12 @@ export default function ProjectShell({ DoctorWorkspace }) {
   }
   if (!token) return null
   if (verification?.token !== token || verification.attempt !== attempt) {
-    return <p className="boot" role="status">正在核验登录…</p>
+    return <p className="boot" role="status">{t('正在核验登录…')}</p>
   }
   if (!verification.user) {
     return <div className="boot" role="alert">
-      <p>暂时无法核验登录状态。</p>
-      <button type="button" className="button" onClick={() => setAttempt((value) => value + 1)}>重试</button>
+      <p>{t('暂时无法核验登录状态。')}</p>
+      <button type="button" className="button" onClick={() => setAttempt((value) => value + 1)}>{t('重试')}</button>
     </div>
   }
 
