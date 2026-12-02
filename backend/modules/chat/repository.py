@@ -541,11 +541,14 @@ def get_turn(session_id: str, client_message_id: str) -> dict[str, Any] | None:
 
 
 def _state_json(state: dict[str, Any] | None) -> str:
-    """状态块只存结构化事实；超过 8 KB 说明设计跑偏，宁可留空也不截断。"""
-    if not state:
-        return "{}"
-    dumped = json.dumps(state, ensure_ascii=False)
-    return dumped if len(dumped.encode("utf-8")) <= 8192 else "{}"
+    """限制结构化状态大小；请求快照由消息字段上限约束，必须完整保留。"""
+    context = dict(state or {})
+    request = context.pop("request", None)
+    if len(json.dumps(context, ensure_ascii=False).encode("utf-8")) > 8192:
+        context = {}
+    if request is not None:
+        context["request"] = request
+    return json.dumps(context, ensure_ascii=False)
 
 
 def _run_row(row: sqlite3.Row) -> dict[str, Any]:
@@ -597,12 +600,15 @@ def get_run(session_id: str, client_message_id: str) -> dict[str, Any] | None:
 
 def finish_run(session_id: str, client_message_id: str, status: str,
                state: dict[str, Any] | None = None) -> bool:
-    """落 run 终态；waiting_user 时把待回答的问题放进状态块。"""
+    """替换阶段状态；取消以外的状态保留同 ID 恢复或幂等回放所需的请求。"""
+    next_state = _state_json(state)
     with db.connect() as conn:
         cursor = conn.execute(
-            "UPDATE care_runs SET status = ?, state_json = ?, updated_at = ?"
+            "UPDATE care_runs SET status = ?, state_json = CASE"
+            " WHEN ? <> 'cancelled' AND json_type(state_json, '$.request') = 'object'"
+            " THEN json_set(?, '$.request', json_extract(state_json, '$.request')) ELSE ? END, updated_at = ?"
             " WHERE session_id = ? AND client_message_id = ?",
-            (status, _state_json(state), db.now(), session_id, client_message_id),
+            (status, status, next_state, next_state, db.now(), session_id, client_message_id),
         )
         return (cursor.rowcount or 0) == 1
 

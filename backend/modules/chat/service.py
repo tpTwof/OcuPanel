@@ -104,15 +104,8 @@ def _restore_resume(payload: MessageRequest, run: dict | None) -> MessageRequest
     snapshot = (run or {}).get("state", {}).get("request") or {}
     if not snapshot:
         return payload
-    updates: dict[str, Any] = {}
-    if not payload.text:
-        updates["text"] = snapshot.get("text", "")
-    if not payload.attachment_ids:
-        updates["attachment_ids"] = list(snapshot.get("attachment_ids") or [])
-    if not payload.want_advice:
-        updates["want_advice"] = bool(snapshot.get("want_advice"))
-    if not payload.skill:
-        updates["skill"] = snapshot.get("skill")
+    fields = ("text", "attachment_ids", "want_advice", "skill", "quote_message_id", "corrects_message_id")
+    updates = {field: snapshot[field] for field in fields if field in snapshot and not getattr(payload, field)}
     return payload.model_copy(update=updates) if updates else payload
 
 
@@ -259,12 +252,7 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
     run_context = None
     flow = "advice" if advice else payload.skill
     if flow:
-        snapshot = {"request": {
-            "text": payload.text,
-            "attachment_ids": list(payload.attachment_ids),
-            "want_advice": payload.want_advice,
-            "skill": payload.skill,
-        }}
+        snapshot = {"request": payload.model_dump(exclude={"resume", "client_message_id"}, exclude_defaults=True)}
         run = repository.create_run(session_id, client_id, flow, state=snapshot)
         run_id = run["run_id"]
         steps = repository.list_steps(run_id)
