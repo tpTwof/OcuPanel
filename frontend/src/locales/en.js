@@ -71,6 +71,8 @@ export default {
   "你已登录。": "You are signed in.",
   " 继续可回到刚才的页面。": "Continue to return to the previous page.",
   "继续": "Continue",
+  "上次生成中断了，可以继续。": "The last reply was interrupted. You can continue.",
+  "继续上次生成": "Continue the interrupted reply",
   "登录后使用在线问询、眼健康档案、成长册和就诊准备单。": "Sign in to use online consultations, eye health records, the child vision journal, and visit preparation.",
   "返回": "Back",
   "用户名至少 3 个字符": "Enter a username with at least 3 characters.",

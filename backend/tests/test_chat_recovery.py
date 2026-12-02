@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import io
 import json
 import unittest
 from unittest.mock import patch
 
 from langchain_core.messages import AIMessage, ToolMessage
+from PIL import Image
 from test_chat_dialogue import ScriptedModel, call
 from test_chat_routes import ApiTestCase
 
 from core import config, db
-from modules.chat import llm, repository, service
+from modules.chat import llm, repository, service, tools as chat_tools
+from modules.chat.schemas import MessageRequest
 
 ADVICE = (
     "紧急程度\n预约门诊\n\n"
@@ -109,7 +112,11 @@ class RecoveryTests(ApiTestCase):
         self.assertEqual(stale["flow"], "advice")
 
     def test_resume_continues_with_step_context(self) -> None:
-        run = repository.create_run(self.session_id, "resume-1", "advice")
+        run = repository.create_run(
+            self.session_id, "resume-1", "advice",
+            state={"request": {"text": "帮我看看眼压", "attachment_ids": [],
+                               "want_advice": True, "skill": None}},
+        )
         repository.record_step(run["run_id"], "tool:read:abc123", "tool", "abc123",
                                {"total_chars": 120, "truncated": True, "next_offset": 80})
         with db.connect() as conn:
@@ -128,7 +135,9 @@ class RecoveryTests(ApiTestCase):
             return AIMessage(content=ADVICE)
 
         self.model(script)
-        data = self.send("resume-1", text="继续", want_advice=True, resume=True)
+        # 刷新后前端只带 client_message_id 与 resume：原话与附件从 run 快照恢复。
+        data = self.send("resume-1", resume=True)
+        self.assertEqual(seen["message"], "帮我看看眼压")
         self.assertEqual(data["assistant_message"]["kind"], "advice")
         self.assertIn("run", seen)
         self.assertIn("tool:read:abc123", seen["run"]["completed_steps"])
@@ -141,6 +150,61 @@ class RecoveryTests(ApiTestCase):
         self.client.delete(f"/api/patient/sessions/{self.session_id}", headers=self.headers)
         self.assertIsNone(repository.get_run(self.session_id, "cascade-1"))
         self.assertEqual(repository.list_steps(run["run_id"]), [])
+
+    def test_skill_steps_are_cached_and_not_paid_twice(self) -> None:
+        class FakeTools:
+            def __init__(self):
+                self.calls = 0
+
+            def inspect_image(self, attachment_id):
+                self.calls += 1
+                return {"image_type": "fundus", "quality": "good", "eligible_for_fundus_review": True}
+
+            def ocr(self, attachment_id, page):
+                self.calls += 1
+                return {"name": "scan.pdf", "page": page, "page_count": 3,
+                        "content": "眼压 18mmHg", "total_chars": 9, "truncated": False,
+                        "next_page": None, "readable": True}
+
+        fundus_run = repository.create_run(self.session_id, "skill-fundus", "fundus")
+        fundus = FakeTools()
+        payload = MessageRequest(client_message_id="skill-fundus", skill="fundus",
+                                 attachment_ids=["att-1"], text="")
+        first = service._skill_results(payload, [], fundus, fundus_run["run_id"])
+        second = service._skill_results(payload, [], fundus, fundus_run["run_id"])
+        self.assertEqual(fundus.calls, 1)
+        self.assertEqual(first, second)
+        steps = repository.list_steps(fundus_run["run_id"])
+        self.assertEqual([step["step_key"] for step in steps], ["fundus:att-1"])
+
+        ocr_run = repository.create_run(self.session_id, "skill-ocr", "ocr")
+        ocr = FakeTools()
+        attachments = [{"attachment_id": "att-1", "file_name": "report.pdf"}]
+        ocr_payload = MessageRequest(client_message_id="skill-ocr", skill="ocr",
+                                     attachment_ids=["att-1"], text="看第2页")
+        service._skill_results(ocr_payload, attachments, ocr, ocr_run["run_id"])
+        service._skill_results(ocr_payload, attachments, ocr, ocr_run["run_id"])
+        self.assertEqual(ocr.calls, 1)
+        ocr_steps = repository.list_steps(ocr_run["run_id"])
+        self.assertEqual([step["step_key"] for step in ocr_steps], ["ocr:att-1:2"])
+
+    def test_fundus_turn_records_run_and_returns_advice(self) -> None:
+        buffer = io.BytesIO()
+        Image.new("RGB", (8, 8), "white").save(buffer, "PNG")
+        attachment = self.upload("eye.png", buffer.getvalue())
+        self.model(lambda messages: AIMessage(content="已确认是单眼彩色眼底照，画质清晰。"))
+        with patch.object(chat_tools.TurnTools, "inspect_image", return_value={
+            "image_type": "fundus", "quality": "good", "quality_label": "图像清晰",
+            "quality_issues": [], "eligible_for_fundus_review": True,
+        }):
+            data = self.send("fundus-1", text="眼底分析", skill="fundus",
+                             attachment_ids=[attachment])
+        self.assertIn("单眼彩色眼底照", data["assistant_message"]["text"])
+        run = repository.get_run(self.session_id, "fundus-1")
+        self.assertEqual(run["flow"], "fundus")
+        self.assertEqual(run["status"], "done")
+        steps = repository.list_steps(run["run_id"])
+        self.assertEqual([step["step_key"] for step in steps], [f"fundus:{attachment}"])
 
 
 if __name__ == "__main__":

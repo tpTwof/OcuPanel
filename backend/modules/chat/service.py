@@ -99,6 +99,23 @@ def _with_request_text(payload: MessageRequest) -> MessageRequest:
     return payload.model_copy(update={"text": ADVICE_REQUEST_TEXT})
 
 
+def _restore_resume(payload: MessageRequest, run: dict | None) -> MessageRequest:
+    """用 run 里的请求快照补回原话与附件；没有快照就按新消息处理。"""
+    snapshot = (run or {}).get("state", {}).get("request") or {}
+    if not snapshot:
+        return payload
+    updates: dict[str, Any] = {}
+    if not payload.text:
+        updates["text"] = snapshot.get("text", "")
+    if not payload.attachment_ids:
+        updates["attachment_ids"] = list(snapshot.get("attachment_ids") or [])
+    if not payload.want_advice:
+        updates["want_advice"] = bool(snapshot.get("want_advice"))
+    if not payload.skill:
+        updates["skill"] = snapshot.get("skill")
+    return payload.model_copy(update=updates) if updates else payload
+
+
 def _validate_input(session_id: str, payload: MessageRequest, user: User) -> dict | None:
     _ensure_writable(_authorize(session_id, user))
     suffixes = []
@@ -128,7 +145,15 @@ def _validate_input(session_id: str, payload: MessageRequest, user: User) -> dic
 
 
 async def check_message_access(session_id: str, payload: MessageRequest, user: User) -> None:
-    await run_in_threadpool(_validate_input, session_id, _with_request_text(payload), user)
+    await run_in_threadpool(_check_message_access, session_id, payload, user)
+
+
+def _check_message_access(session_id: str, payload: MessageRequest, user: User) -> None:
+    # 访问校验也要先补回 resume 快照，否则只有 client_message_id 的恢复请求会被判成空输入。
+    payload = _with_request_text(payload)
+    if payload.resume:
+        payload = _restore_resume(payload, repository.get_run(session_id, payload.client_message_id))
+    _validate_input(session_id, payload, user)
 
 
 async def submit_message(session_id: str, payload: MessageRequest, user: User, *,
@@ -147,9 +172,29 @@ def _advice_turn(payload: MessageRequest, messages: list[dict]) -> bool:
     return bool(last and last["meta"].get("advice_pending"))
 
 
-def _skill_results(payload: MessageRequest, attachments: list[dict], tools: TurnTools) -> list[dict] | None:
+def _cached_step(run_id: str | None, step_key: str) -> dict | None:
+    """技能步骤已完成就直接复用，避免重复付视觉模型的费用。"""
+    if not run_id:
+        return None
+    for step in repository.list_steps(run_id):
+        if step["step_key"] == step_key and step["status"] == "done":
+            return step["output"]
+    return None
+
+
+def _record_skill_step(run_id: str | None, step_key: str, output: dict) -> None:
+    if run_id:
+        repository.record_step(run_id, step_key, "skill", step_key, output)
+
+
+def _skill_results(payload: MessageRequest, attachments: list[dict], tools: TurnTools,
+                   run_id: str | None = None) -> list[dict] | None:
     if payload.skill == "fundus":
         attachment_id, = payload.attachment_ids
+        step_key = f"fundus:{attachment_id}"
+        cached = _cached_step(run_id, step_key)
+        if cached is not None:
+            return [cached]
         logger.info("chat_attachment_skill skill=fundus")
         result = tools.inspect_image(attachment_id)
         if "image_type" in result:
@@ -158,21 +203,33 @@ def _skill_results(payload: MessageRequest, attachments: list[dict], tools: Turn
                 "other": "确认不是单眼彩色眼底照",
                 "uncertain": "暂无法确认是否为单眼彩色眼底照",
             }[result["image_type"]]
+        _record_skill_step(run_id, step_key, result)
         return [result]
     if payload.skill == "ocr":
         match = re.search(r"(?:第\s*)?(\d{1,6})\s*页|\bpage\s+(\d{1,6})\b", payload.text, re.IGNORECASE)
         page = int(match.group(1) or match.group(2)) if match else 1
         logger.info("chat_attachment_skill skill=ocr attachments=%d", len(attachments))
-        return [
-            tools.ocr(item["attachment_id"], page if item["file_name"].lower().endswith(".pdf") else 1)
-            for item in attachments
-        ]
+        results = []
+        for item in attachments:
+            page_number = page if item["file_name"].lower().endswith(".pdf") else 1
+            step_key = f"ocr:{item['attachment_id']}:{page_number}"
+            cached = _cached_step(run_id, step_key)
+            if cached is not None:
+                results.append(cached)
+                continue
+            result = tools.ocr(item["attachment_id"], page_number)
+            _record_skill_step(run_id, step_key, result)
+            results.append(result)
+        return results
     return None
 
 
 def submit(session_id: str, payload: MessageRequest, user: User, *,
            on_text: Callable[[str], None] | None = None) -> dict[str, Any]:
     payload = _with_request_text(payload)
+    if payload.resume:
+        # 刷新/换设备后前端只剩下 client_message_id：用 run 里的请求快照补回原话与附件。
+        payload = _restore_resume(payload, repository.get_run(session_id, payload.client_message_id))
     client_id = payload.client_message_id
     digest = _fingerprint(payload)
     with db.transaction():
@@ -200,8 +257,15 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
     advice = _advice_turn(payload, messages)
     run_id = None
     run_context = None
-    if advice:
-        run = repository.create_run(session_id, client_id, "advice")
+    flow = "advice" if advice else payload.skill
+    if flow:
+        snapshot = {"request": {
+            "text": payload.text,
+            "attachment_ids": list(payload.attachment_ids),
+            "want_advice": payload.want_advice,
+            "skill": payload.skill,
+        }}
+        run = repository.create_run(session_id, client_id, flow, state=snapshot)
         run_id = run["run_id"]
         steps = repository.list_steps(run_id)
         if steps or payload.resume:
@@ -230,9 +294,10 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
         if run_id:
             policy.on_step = _step_recorder(run_id)
         bound = tools.bind(policy.document_ids)
+        skill_results = _skill_results(payload, selected, tools, run_id) if payload.skill else None
         text = client.stream_reply(
             agent.build_messages(messages, payload, documents, reference,
-                                 skill_results=_skill_results(payload, selected, tools),
+                                 skill_results=skill_results,
                                  run_context=run_context, history_messages=history_messages),
             system=agent.system_prompt(advice, payload.skill),
             tools=bound,
@@ -350,6 +415,8 @@ def _save_reply(session: dict, payload: MessageRequest, digest: str, text: str,
             # 模型把关键问题问出来了：下一条消息续接同一流程，问题留给恢复时读。
             repository.finish_run(session_id, payload.client_message_id, "waiting_user",
                                   {"pending_question": text})
+        else:
+            repository.finish_run(session_id, payload.client_message_id, "done")
     if session.get("conversation_id"):
         for message in (submitted, assistant):
             conversations.append_message(session["user_id"], session["conversation_id"],

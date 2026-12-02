@@ -24,6 +24,8 @@ export default function ConversationView({
   const [text, setText] = useState('')
   const [skillError, setSkillError] = useState('')
   const [pending, setPending] = useState(null)
+  // 已点过"继续"的未完成轮：不重复提示，等下一轮结果覆盖。
+  const [resumed, setResumed] = useState(null)
   // 选好但还没发送的附件：先留在输入框里，可以逐个移除。
   const [draft, setDraft] = useState([])
   const [inFlight, setInFlight] = useState([])
@@ -106,6 +108,17 @@ export default function ConversationView({
       attachment_ids: attachments.map((item) => item.attachment_id),
     }, label, attachments)
     if (ok) setText('')
+  }
+
+  // 刷新后未完成的一轮：只带 client_message_id 与 resume，原话由后端从 run 快照补回。
+  const interrupted = (current?.pending || []).filter(
+    (item) => item.stale && item.client_message_id !== resumed)
+  const resumeTurn = async (item) => {
+    if (busy || sending.current) return
+    setResumed(item.client_message_id)
+    const ok = await send({ text: '', resume: true, client_message_id: item.client_message_id },
+      t('继续上次生成'))
+    if (!ok) setResumed(null)
   }
 
   const uploadFiles = async (picked) => {
@@ -247,6 +260,11 @@ export default function ConversationView({
             onPersonal(notice.section)
             setSavedSection(null)
           }}>{t('查看')}</button> : null}
+        </div> : null}
+        {interrupted.length ? <div className="chat-save-feedback" role="status">
+          <span>{t('上次生成中断了，可以继续。')}</span>
+          <button type="button" className="link-button" disabled={busy || Boolean(pending)}
+            onClick={() => resumeTurn(interrupted[0])}>{t('继续')}</button>
         </div> : null}
         {showWelcome ? null : composer()}
         <p className="chat-disclosure">{t('回复由 AI 生成，仅供健康信息与就医准备。')}</p>

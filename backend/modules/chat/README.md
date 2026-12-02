@@ -11,7 +11,7 @@
 
 工具参数先经过 `tool_guard.py`：修代码围栏、尾逗号、单引号、全角标点，归一单位/眼别/日期/页码，按本轮附件白名单预检；修不好把字段、期望格式和一个示例回给模型重出参数。只读工具的超时/5xx/429 退避重试一次，同一工具连续失败两次熔断；降级回复写 `meta.degraded`。参数不是合法 JSON 时（LangChain 放进 `invalid_tool_calls`）在流结束处重问一次。生成中超过 `CHAT_TURN_STALE_SECONDS`（默认 90 秒）没有推进，同一消息 ID 重发会接管重跑。
 
-建议流程会建一条 `care_runs`：工具调用按 `tool:<name>:<参数摘要>` 记进 `care_run_steps`，完成出建议落 `done`，只问到关键问题落 `waiting_user` 并在状态里留 `pending_question`。会话详情里的 `pending` 列出仍在生成的 run（带 `stale` 标记）；带 `resume=true` 重发同一消息 ID 时，恢复请求会把已完成步骤、待回答问题和"不要重复"的步骤注入本轮上下文。run/step 随会话级联删除，状态块只存结构化事实，不复制患者原文。
+建议流程会建一条 `care_runs`：工具调用按 `tool:<name>:<参数摘要>` 记进 `care_run_steps`，完成出建议落 `done`，只问到关键问题落 `waiting_user` 并在状态里留 `pending_question`。会话详情里的 `pending` 列出仍在生成的 run（带 `stale` 标记）；带 `resume=true` 重发同一消息 ID 时，恢复请求会从 run 快照补回原话与附件，并把已完成步骤、待回答问题和"不要重复"的步骤注入本轮上下文。OCR/眼底也建 run：按附件（OCR 按页）缓存视觉结果，重试与恢复不重复付费；OCR 抄录文本作为步骤缓存保存在 run 里，与消息同属患者数据，随会话级联删除与导出。run 的状态块只存结构化事实与请求快照，不复制附件正文。
 
 普通上传与发送只保存和展示附件。发送 `/ocr` 时，服务用 `ocr(attachment_id, page=1)` 抄录 JPEG、PNG 或 PDF 指定页，由 Agent 整理文字识别结果。
 

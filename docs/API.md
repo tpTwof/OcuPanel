@@ -116,6 +116,8 @@
 
 上传成功后返回本会话的全部附件，每项含 `attachment_id`、`file_name`、`size_bytes`。发送消息时把这一轮要带的附件放进 `attachment_ids`，它会写进该条消息的 `meta.attachment_ids`，前端据此在消息气泡外显示图片或文件名。
 
+OCR 与眼底分析会按附件（OCR 按页）记录处理步骤；同一会话重试或带 `resume=true` 恢复时直接复用已完成的视觉结果，不重复调用模型。缓存随会话删除与导出处理。
+
 `GET /api/files/attachments/{id}/content` 原样返回附件字节，媒体类型按扩展名给出（`image/png`、`application/pdf` 等），鉴权与删除接口一致：非所属账号 404。前端用它渲染图片缩略图，文档仍只显示文件名。删除未发送的附件用 `DELETE /api/files/attachments/{id}`。
 
 发送 `skill=ocr` 时可关联 JPEG、PNG 或 PDF。图片固定第 1 页，PDF 默认第 1 页，正文可指定「第 2 页」或 `page 2`。发送 `skill=fundus` 时须关联一张 JPEG 或 PNG，确认是单眼彩色眼底照后才评估画质。两项技能都校验账号和会话归属，Agent 将结果整理进 NDJSON 回复。[技能工具字段](眼底分析/接口文档.md#聊天附件与-agent-工具)

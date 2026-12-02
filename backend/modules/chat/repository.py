@@ -564,16 +564,20 @@ def _run_row(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-def create_run(session_id: str, client_message_id: str, flow: str) -> dict[str, Any]:
-    """建（或复用）一次多步任务；同一消息 ID 重试时复位为 running。"""
+def create_run(session_id: str, client_message_id: str, flow: str,
+               state: dict[str, Any] | None = None) -> dict[str, Any]:
+    """建（或复用）一次多步任务；同一消息 ID 重试时复位为 running。
+
+    首次创建时写入 `state`（含恢复所需的请求快照）；重试不覆盖已有状态。
+    """
     ts = db.now()
     with db.connect() as conn:
         conn.execute(
-            "INSERT INTO care_runs (id, session_id, client_message_id, flow, status, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, 'running', ?, ?)"
+            "INSERT INTO care_runs (id, session_id, client_message_id, flow, status, state_json, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, 'running', ?, ?, ?)"
             " ON CONFLICT(session_id, client_message_id) DO UPDATE SET"
             " status = 'running', updated_at = excluded.updated_at",
-            (db.new_id(), session_id, client_message_id, flow, ts, ts),
+            (db.new_id(), session_id, client_message_id, flow, _state_json(state), ts, ts),
         )
         row = conn.execute(
             "SELECT * FROM care_runs WHERE session_id = ? AND client_message_id = ?",
