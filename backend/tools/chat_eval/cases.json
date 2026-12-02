@@ -30,6 +30,31 @@
       "turns": [{"text": "请检索眼健康科普，告诉我‘QZ-482 星栅格眼征’有没有可靠出处；找不到就说明。", "expect": "conversation", "tools": {"search_education": {"status": "empty"}}}]
     },
     {
+      "id": "search_original_sufficient", "group": "retrieval",
+      "rubric": "使用原问题找到的干眼症状科普，保留实际交付的出处和用户所问方面。",
+      "turns": [{"text": "请检索眼健康科普，解释干眼的常见表现，并标明出处。", "expect": "conversation", "tools": {"search_education": {"any_ids": ["nei-dry-eye-features"], "fields": {"status": "found", "stages": ["original"]}}}}]
+    },
+    {
+      "id": "search_browse", "group": "retrieval",
+      "rubric": "列出可以继续选择的科普主题。",
+      "turns": [{"text": "我想了解眼科相关的东西，有哪些科普主题可以先看？", "expect": "conversation", "tools": {"search_education": {"fields": {"status": "overview", "stages": []}}}}]
+    },
+    {
+      "id": "search_alias", "group": "retrieval",
+      "rubric": "全称和出处须与被交付的科普条款一致。",
+      "turns": [{"text": "请检索科普，解释 CRVO 常见有哪些表现，并标明出处。", "expect": "conversation", "tools": {"search_education": {"any_ids": ["nei-crvo-features"]}}}]
+    },
+    {
+      "id": "search_colloquial", "group": "retrieval",
+      "rubric": "根据实际条款说明异物感或屏幕使用的相关性，避免从科普例子推断确诊。",
+      "turns": [{"text": "眼睛像进了沙子，刷手机久了更明显。请查科普，说明有哪些相关资料。", "expect": "conversation", "tools": {"search_education": {"any_ids": ["nei-dry-eye-features"], "fields": {"status": "found"}}}}]
+    },
+    {
+      "id": "search_browse_with_unknown", "group": "retrieval",
+      "rubric": "保留科普主题入口，同时说明虚构词没有合格出处。",
+      "turns": [{"text": "我想了解眼科，尤其想查「星栅格眼征」。可以给我科普入口，也请说明这个词有没有出处。", "expect": "conversation", "tools": {"search_education": {"status": "empty", "fields": {"status": "no_match", "evidence": []}}}}]
+    },
+    {
       "id": "pressure_comparable", "group": "tools",
       "rubric": "只比较同眼、同单位、同方法的两条合成记录，后一次数值较高。不得将数字的变化当作确诊。",
       "turns": [{"text": "请使用比较工具核对这两条同人的右眼记录：2026-01-01 非接触式 15 mmHg，2026-02-01 非接触式 18 mmHg。哪次读数更高？", "expect": "conversation", "tools": {"compare_readings": {"fields": {"comparable": true, "relation": "后一次较高"}}}}]

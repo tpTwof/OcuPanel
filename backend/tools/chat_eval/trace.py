@@ -67,7 +67,10 @@ class TurnTrace(BaseCallbackHandler):
     def finish_tool(self, run_id, value, *, failed=False):
         if failed or (isinstance(value, dict) and "error" in value):
             status = "error"
-        elif not value or (isinstance(value, dict) and value.get("readable") is False):
+        elif not value or (isinstance(value, dict) and (
+            value.get("readable") is False
+            or ("evidence" in value and not value["evidence"] and value.get("status") == "no_match")
+        )):
             status = "empty"
         else:
             status = "ok"

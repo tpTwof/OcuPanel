@@ -10,6 +10,14 @@
         "Dry Eye"
       ]
     },
+    "foreign_body_sensation": {
+      "label": "异物感",
+      "aliases": ["眼里有沙子", "眼睛像进了沙子", "眼睛像进了沙", "像有东西在眼里", "gritty feeling"]
+    },
+    "screen_use": {
+      "label": "长时间看屏幕",
+      "aliases": ["看屏幕", "屏幕使用", "刷手机", "staring at a screen", "screen time"]
+    },
     "tear_breakup": {
       "label": "泪膜破裂时间",
       "aliases": [
@@ -46,7 +54,7 @@
       "source": "nei-dry-eye-causes",
       "section": "What else can cause dry eye? / Causes of Dry Eye",
       "scope": "美国 NEI 面向公众的干眼症健康教育",
-      "anchors": ["dry_eye"],
+      "anchors": ["dry_eye", "screen_use"],
       "text": "长时间看电脑、平板等屏幕时，眨眼可能变少，眼睛容易干涩，可能出现干眼。"
     },
     {
@@ -55,7 +63,7 @@
       "section": "At a glance: Dry Eye / What is dry eye? / What are the symptoms of dry eye? / What causes dry eye? / Did you know?",
       "scope": "美国 NEI 面向公众的干眼症健康教育",
       "anchors": [
-        "dry_eye"
+        "dry_eye", "foreign_body_sensation", "screen_use"
       ],
       "text": "干眼可出现眼干、灼热、异物感或视物模糊。泪液分泌不足、蒸发过快或泪膜成分异常均可能参与。长时间看屏幕也与干眼有关。"
     },

@@ -103,11 +103,9 @@ class Run:
 
 
 def stub_retrieval() -> None:
-    import modules.chat.tools as tools
+    from modules.knowledge import patient_evidence
 
-    tools.retrieve_patient_education = lambda query: [
-        {"id": "fixture", "title": "样例科普", "text": "这是验收脚本用的固定语料。"}
-    ]
+    patient_evidence.retrieve_patient_education = lambda query, **options: []
 
 
 def run_samples(only: set[str]) -> Run:

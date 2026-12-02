@@ -18,6 +18,7 @@ from test_chat_routes import ApiTestCase
 
 from core import config, db
 from modules.chat import agent, llm, repository, service, tools as chat_tools
+from modules.knowledge import patient_evidence
 
 ADVICE = (
     "紧急程度\n尽快就医\n\n"
@@ -209,16 +210,21 @@ class DialogueTests(ApiTestCase):
     def test_agent_can_search_education(self):
         def callback(messages):
             if isinstance(messages[-1], ToolMessage):
-                self.assertIn("fixture", messages[-1].content)
+                self.assertIn("nei-dry-eye-features", messages[-1].content)
                 return AIMessage(content="这是检索后的科普回答。")
             return call("search_education", query="检查")
 
         self.model(callback)
-        with patch("modules.chat.tools.retrieve_patient_education", return_value=[{"id": "fixture"}]) as search:
-            text, data = self.reply("search-1", text="请解释一个术语")
+        original = "请解释「干眼」的症状"
+        article = {"id": "nei-dry-eye-features", "title": "干眼科普", "section": "症状",
+                   "text": "干眼科普", "url": "https://example.invalid/"}
+        with patch.object(config, "RAG_ENABLED", True), patch.object(
+            patient_evidence, "retrieve_patient_education", return_value=[article],
+        ) as search:
+            text, data = self.reply("search-1", text=original)
         self.assertEqual(text, "这是检索后的科普回答。")
         self.assertEqual(data["assistant_message"]["kind"], "conversation")
-        search.assert_called_once_with("检查")
+        search.assert_called_once_with(original, limit=8, raise_on_error=True)
 
     def test_suggest_reads_text_pdf_and_ordinary_upload_stays_opaque(self):
         writer = PdfWriter()
@@ -539,8 +545,8 @@ class DialogueTests(ApiTestCase):
             return call("search_education", query="眼压")
 
         self.model(script)
-        with patch.object(chat_tools, "retrieve_patient_education", side_effect=TimeoutError("boom")), \
-                patch.object(config, "CHAT_RETRY_BACKOFF_SECONDS", 0):
+        with patch.object(patient_evidence, "retrieve_patient_education", side_effect=TimeoutError("boom")), \
+                patch.multiple(config, RAG_ENABLED=True, CHAT_RETRY_BACKOFF_SECONDS=0):
             text, data = self.reply("degraded-1", text="眼压高怎么办")
         self.assertEqual(text, "这项资料暂未获取到，先用你已提供的信息回答。")
         self.assertTrue(data["assistant_message"]["meta"].get("degraded"))

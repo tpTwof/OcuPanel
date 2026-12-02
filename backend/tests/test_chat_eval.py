@@ -13,7 +13,8 @@ from test_platform_llm import stream_body
 from backend.tools.chat_eval.__main__ import DATASET, read
 from backend.tools.chat_eval.report import compare, create_review
 from backend.tools.chat_eval.runner import check_tools, config, run
-from modules.chat import llm, tools
+from modules.chat import llm
+from modules.knowledge import patient_evidence
 
 
 class ChatEvaluationTests(unittest.IsolatedAsyncioTestCase):
@@ -26,12 +27,13 @@ class ChatEvaluationTests(unittest.IsolatedAsyncioTestCase):
             return call("search_education", query="干眼症状")
 
         arm = {"name": "candidate", "model": "eval", "rag": "bm25", "stream_usage": False}
-        hit = {"id": "nei-dry-eye-features", "text": "测试证据"}
+        hit = {"id": "nei-dry-eye-features", "section": "症状与病因", "text": "测试证据",
+               "url": "https://example.invalid/"}
         for final, expected_outcome in (([hit], "ok"), (TimeoutError(), "retried")):
             with self.subTest(outcome=expected_outcome), patch.multiple(
                 config, PLATFORM_LLM_API_KEY="test-key", CHAT_RETRY_BACKOFF_SECONDS=0,
             ), patch.object(llm.LLMClient, "_build_client", side_effect=lambda: ScriptedModel(scripted=scripted)), patch.object(
-                tools, "retrieve_patient_education", side_effect=[TimeoutError(), final],
+                patient_evidence, "retrieve_patient_education", side_effect=[TimeoutError(), final],
             ) as retrieve:
                 rows, _ = await run([case], [arm], 1)
             turn = rows[0]["turns"][0]

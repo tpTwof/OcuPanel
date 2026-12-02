@@ -15,6 +15,7 @@
 | [数据对象](DATA_MODELS.md) | `PatientFact` / `CareDecision` / `PatientAction` 与存储表 |
 | [患者端回归测试](../backend/tests/README.md) | 患者流程、数据与安全验收 |
 | [语料覆盖矩阵](语料覆盖矩阵.md) | 可检索条款的覆盖与缺口，由脚本生成 |
+| [患者科普检索证据验收开发规范](患者科普检索证据验收开发规范.md) | 原问题召回、按需扩写、候选验收与真实模型测试 |
 | [后端 README](../backend/README.md) | 后端分层、本地启动、配置与模块索引 |
 | [前端 README](../frontend/README.md) | 前端分层、本地启动、构建与业务视图索引 |
 | [示例数据](../samples/README.md) | 可粘贴的检查单文字示例 |

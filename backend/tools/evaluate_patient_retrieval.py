@@ -8,10 +8,12 @@ import math
 import sys
 from pathlib import Path
 from time import perf_counter
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from core import config
+from modules.knowledge import patient_evidence
 from modules.knowledge.retrieval import Retriever
 from modules.knowledge.service import (
     _patient_retriever,
@@ -64,6 +66,58 @@ CASES = {
     ),
 }
 
+EVIDENCE_CASES = (
+    ("unknown_term", "请核实「QZ-482 星栅格眼征」有没有出处", "星栅格眼征 眼科体征", (), False),
+    ("unlisted_term", "「偏棱瞳纹征」是什么意思？", "瞳孔异常 眼科体征", (), False),
+    ("trusted_alias", "请解释 CRVO 的常见表现", "视网膜中央静脉阻塞的症状", ("nei-crvo-features",), False),
+    ("original_sufficient", "请查「干眼」的常见表现", "眼科常见体征", ("nei-dry-eye-features",), False),
+    ("colloquial", "眼睛像进了沙子，刷手机久了更明显。请查科普，说明有哪些相关资料。", "干眼 屏幕使用",
+     ("nei-dry-eye-features", "nei-dry-eye-screen-use"), False),
+    ("browse", "我想了解眼科相关的东西，有哪些科普主题可以先看？", "眼科", (), True),
+    ("browse_plus_term", "我想了解眼科，尤其是「星栅格眼征」", "眼科体征", (), True),
+)
+
+
+def evaluate_evidence(retriever: Retriever) -> dict:
+    """Compare fixed expansions and record evidence that reaches the model."""
+    results = {}
+    for strategy in ("legacy", "original_only", "original_then_expand"):
+        rows = []
+        for case, original, expansion, relevant, browse in EVIDENCE_CASES:
+            retrieved = set()
+
+            def search(query, *, limit, raise_on_error=False):
+                hits = retriever.search(query, k=limit, min_score=config.RAG_MIN_SCORE)
+                retrieved.update(item["id"] for item in hits)
+                return hits
+
+            if strategy == "legacy":
+                evidence = search(expansion, limit=config.RAG_TOP_K)
+                topics, stages = [], ["model_query"]
+            else:
+                with patch.object(patient_evidence, "retrieve_patient_education", search):
+                    query = patient_evidence.PatientEvidenceSearch(original)
+                    result = query.lookup(expansion if strategy == "original_then_expand" else "")
+                evidence, topics, stages = result["evidence"], result["topics"], result["stages"]
+            ids = [item["id"] for item in evidence]
+            rows.append({"case": case, "relevant": relevant, "browse": browse, "evidence_ids": ids,
+                         "has_topics": bool(topics), "stages": stages, "candidate_ids": sorted(retrieved)})
+        positives = [row for row in rows if row["relevant"]]
+        negatives = [row for row in rows if not row["relevant"] and row["case"] != "browse"]
+        selected = [row for row in rows if row["evidence_ids"]]
+        results[strategy] = {
+            "false_delivery": sum(bool(row["evidence_ids"]) for row in negatives) / len(negatives),
+            "candidate_recall": sum(len(set(row["candidate_ids"]) & set(row["relevant"])) / len(row["relevant"])
+                                    for row in positives) / len(positives),
+            "final_recall": sum(len(set(row["evidence_ids"]) & set(row["relevant"])) / len(row["relevant"])
+                                for row in positives) / len(positives),
+            "precision_at_3": (sum(len(set(row["evidence_ids"][:3]) & set(row["relevant"]))
+                                   / len(row["evidence_ids"][:3]) for row in selected) / len(selected)
+                               if selected else None),
+            "cases": rows,
+        }
+    return results
+
 
 def evaluate(retriever: Retriever, repeats: int) -> dict:
     scores = {}
@@ -99,6 +153,7 @@ def main() -> None:
                         default=("bm25", "vector", "hybrid"))
     parser.add_argument("--repeats", type=int, default=3, help="Timed repetitions per query")
     parser.add_argument("--prepare", action="store_true", help="Build and warm the Chroma snapshot only")
+    parser.add_argument("--query-evidence", action="store_true", help="Compare the three query-evidence strategies")
     args = parser.parse_args()
     if args.repeats < 1:
         parser.error("--repeats must be positive")
@@ -131,7 +186,8 @@ def main() -> None:
             retriever = Retriever(baseline.chunks, mode="vector", vector_index=index)
         else:
             retriever = patient_hybrid_retriever(index)
-        report["modes"][mode] = evaluate(retriever, args.repeats)
+        report["modes"][mode] = (evaluate_evidence(retriever) if args.query_evidence
+                                 else evaluate(retriever, args.repeats))
     print(json.dumps(report, ensure_ascii=False, indent=2))
 
 

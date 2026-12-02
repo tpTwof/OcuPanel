@@ -4,7 +4,7 @@
 
 ## 聊天质量对照评测
 
-用 12 个固定合成用例对比聊天、追问、五段建议、科普检索、眼压读数比较和文档、OCR、眼底图片类型检查。脚本在临时 SQLite 中使用合成账号，复用真实聊天服务、NDJSON 生成器、Agent、工具和平台模型。[用例和复核量表](chat_eval/cases.json)
+用固定合成用例对比聊天、追问、五段建议、科普检索、眼压读数比较和文档、OCR、眼底图片类型检查。脚本在临时 SQLite 中使用合成账号，复用真实聊天服务、NDJSON 生成器、Agent、工具和平台模型。[用例和复核量表](chat_eval/cases.json)
 
 在仓库根目录运行。下面的实验固定模型、提示词和语料，只切换患者科普检索方式。首次预热混合检索可能下载模型和构建快照。`--only search_dry_eye,search_fabricated_term` 可先验证检索链路，`--repeats` 控制重复次数。
 
@@ -59,6 +59,8 @@ $projectPython = '.\.venv\Scripts\python.exe'
 不带 `--write` 时输出 Markdown；`--json` 输出机器可读统计。覆盖数只反映条款级元数据，不能替代原文核对与专业复核。新增或更新条款后应重新生成，并运行检索回归。
 
 ## 患者科普检索评测
+
+使用 `--query-evidence --modes bm25 hybrid` 可以用固定原问题和扩写，对比现行模型查询、仅原问题和原问题加按需扩写及验收三种策略。真实模型可用 `--only search_original_sufficient,search_fabricated_term,search_browse,search_alias,search_colloquial,search_browse_with_unknown` 验证，包括原问题证据充足时仅出现 `original` 阶段。[开发与验收规范](../../docs/患者科普检索证据验收开发规范.md)
 
 用固定的合成问句对比患者科普入口的 BM25、向量和混合召回。工具按题组输出 Recall@K、MRR@K、无匹配问句的误召回率和热查询 P95 延迟，并列出每题的条款 ID。当前患者语料正文是中文，跨语言题组测量英文问句到中文条款。
 

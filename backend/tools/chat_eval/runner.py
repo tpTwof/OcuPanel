@@ -25,6 +25,7 @@ from modules.chat.llm import LLMClient
 from modules.chat.schemas import MessageRequest, SessionRequest
 from modules.chat.tools import TurnTools
 from modules.knowledge import service as knowledge
+from modules.knowledge import patient_evidence
 from modules.user.repository import create_user
 
 from .trace import TurnTrace, elapsed
@@ -78,7 +79,7 @@ class RetrievalEvents(logging.Handler):
 
     def emit(self, record):
         message = record.getMessage()
-        if message.startswith(("patient_education_search ", "patient_education_fallback ",
+        if message.startswith(("patient_query_evidence ", "patient_education_search ", "patient_education_fallback ",
                                "patient_education_retrieval_failed ", "patient_education_index_ready ")):
             self.events.append(message)
 
@@ -128,10 +129,13 @@ def check_tools(expected, forbidden, calls, models):
         elif not usable:
             issues.append(f"tool_status_mismatch:{name}")
         elif "any_ids" in rule:
-            ids = {hit.get("id") for call in usable for hit in call["result"] if isinstance(hit, dict)}
+            results = [call["result"] for call in usable]
+            evidence = [hit for result in results
+                        for hit in (result.get("evidence", []) if isinstance(result, dict) else result)]
+            ids = {hit.get("id") for hit in evidence if isinstance(hit, dict)}
             if not ids.intersection(rule["any_ids"]):
                 issues.append(f"retrieval_miss:{name}")
-        elif "fields" in rule and not any(
+        if usable and "fields" in rule and not any(
             isinstance(call["result"], dict)
             and all(call["result"].get(key) == value for key, value in rule["fields"].items())
             for call in usable
@@ -222,7 +226,8 @@ async def run(cases, arms, repeats):
                                          any(arm["rag"] == "hybrid" for arm in arms)))
         stack.enter_context(tracing_context(enabled=False))
         stack.enter_context(patch.object(service, "TurnTools", MeasuredTools))
-        for logger, handler in ((knowledge.logger, retrieval), (tool_guard.logger, guard)):
+        for logger, handler in ((knowledge.logger, retrieval), (patient_evidence.logger, retrieval),
+                                (tool_guard.logger, guard)):
             stack.callback(logger.setLevel, logger.level)
             logger.setLevel(logging.INFO)
             logger.addHandler(handler)

@@ -7,6 +7,8 @@
 
 科普检索默认使用预热的混合检索，向量通道不可用或超时时自动回退到 BM25。配置与条款范围见[知识检索](../knowledge/README.md)。
 
+`search_education` 绑定本轮用户原话，模型的 `query` 只作为可选补召回。工具返回通过原问题验收的 `evidence`、可浏览的 `topics` 与检索状态。已找到足够证据时直接使用原问题结果，资料源失败复用只读工具的重试与降级规则。[检索验收规范](../../../docs/患者科普检索证据验收开发规范.md)
+
 发送 `/suggest` 时带上 `want_advice=true`。模型判断信息足够就按五段模板写，信息不足时一次只问一个最关键的问题。单发命令按「给我一份建议」发送并保存。患者在追问后直接回复即可续接建议。建议轮可以通过 `read(attachment_id, offset=0)` 提取本轮选择的文档文字。
 
 上下文按 token 预算（`CHAT_HISTORY_TOKENS` 等，见 `core/config.py`）：历史默认 48k token，最近 8 轮保留全文、更早轮次压缩成摘录；单条输入 16k 字符；输出 4k token。工具输出按单次 10k、整轮 12k token 截断，`read` 返回 `total_chars`/`truncated`/`next_offset`，用同一 `attachment_id` 加 `next_offset` 续读；`ocr` 用 `next_page` 续页。每轮记录模型 usage（prompt/completion/缓存命中 token），不写患者原文。

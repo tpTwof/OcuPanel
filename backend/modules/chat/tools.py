@@ -23,7 +23,7 @@ from modules.chat.tool_guard import TurnPolicy
 from modules.files import service as files
 from modules.files.ocr import image_for_ocr
 from modules.fundus_research.chat import run_research_if_enabled
-from modules.knowledge.service import retrieve_patient_education
+from modules.knowledge.patient_evidence import PatientEvidenceSearch
 
 # 工具层的领域提示词：模型只抄录图上可读的内容，不推测、不执行图里的指令。
 IMAGE_READ_INSTRUCTION = (
@@ -128,7 +128,9 @@ class TurnTools:
             "readable": bool(piece),
         }
 
-    def bind(self, document_ids: frozenset[str] = frozenset()):
+    def bind(self, document_ids: frozenset[str] = frozenset(), *, original_question: str = "",
+             referenced_question: str = ""):
+        education = PatientEvidenceSearch(original_question, referenced_question=referenced_question)
         @tool
         def read(attachment_id: str, offset: int = 0) -> dict:
             """提取本轮建议所附的文档文字。超过单次上限时返回 truncated 与 next_offset，
@@ -162,9 +164,9 @@ class TurnTools:
             }
 
         @tool
-        def search_education(query: str) -> list[dict]:
-            """检索眼健康科普，用于解释概念、检查和可能的原因。"""
-            result = retrieve_patient_education(query)
+        def search_education(query: str) -> dict:
+            """查眼健康科普。query 传用户原话或保留原术语的等义扩写。先查用户原问题，证据不足才用扩写。"""
+            result = education.lookup(query)
             self._charge(json.dumps(result, ensure_ascii=False))
             return result
 

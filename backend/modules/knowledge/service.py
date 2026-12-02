@@ -18,6 +18,7 @@ from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
 from core import config
+from core.exceptions import ApplicationError
 from modules.knowledge.metadata import source_material_type
 from modules.knowledge.models import SourcedChunk
 
@@ -119,12 +120,13 @@ async def patient_education_lifespan():
             executor.shutdown(wait=False, cancel_futures=True)
 
 
-def retrieve_patient_education(query: str) -> list[dict[str, Any]]:
+def retrieve_patient_education(query: str, *, limit: int | None = None,
+                               raise_on_error: bool = False) -> list[dict[str, Any]]:
     """检索带公开出处的症状和病因条款，使用本地索引。"""
     if not config.RAG_ENABLED or not query or not query.strip():
         return []
     started = perf_counter()
-    options = {"k": config.RAG_TOP_K, "min_score": config.RAG_MIN_SCORE}
+    options = {"k": config.RAG_TOP_K if limit is None else limit, "min_score": config.RAG_MIN_SCORE}
     hybrid = _patient_hybrid
     if config.RAG_PATIENT_HYBRID_ENABLED and hybrid is not None:
         try:
@@ -145,6 +147,8 @@ def retrieve_patient_education(query: str) -> list[dict[str, Any]]:
         return hits
     except Exception as error:
         logger.warning("patient_education_retrieval_failed error_type=%s", type(error).__name__)
+        if raise_on_error:
+            raise ApplicationError(503, "科普资料暂时无法检索") from error
         return []
 
 

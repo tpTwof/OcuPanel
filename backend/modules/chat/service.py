@@ -281,7 +281,8 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
         policy.document_ids = frozenset(item["attachment_id"] for item in documents)
         if run_id:
             policy.on_step = _step_recorder(run_id)
-        bound = tools.bind(policy.document_ids)
+        bound = tools.bind(policy.document_ids, original_question=payload.text,
+                           referenced_question=reference["text"] if reference and reference["role"] == "user" else "")
         skill_results = _skill_results(payload, selected, tools, run_id) if payload.skill else None
         text = client.stream_reply(
             agent.build_messages(messages, payload, documents, reference,
