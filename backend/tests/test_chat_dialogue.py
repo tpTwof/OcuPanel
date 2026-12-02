@@ -16,7 +16,8 @@ from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from test_chat_routes import ApiTestCase
 
-from modules.chat import agent, llm, repository, service
+from core import config, db
+from modules.chat import agent, llm, repository, service, tools as chat_tools
 
 ADVICE = (
     "紧急程度\n尽快就医\n\n"
@@ -527,6 +528,59 @@ class DialogueTests(ApiTestCase):
             headers={**self.headers, "Accept": "application/x-ndjson"},
         )
         self.assertEqual(response.status_code, 404)
+
+    # ------------------------------------------------------------------
+    # 分级重试与降级
+    # ------------------------------------------------------------------
+    def test_read_only_tool_failure_degrades_without_failing_the_turn(self):
+        def script(messages):
+            if isinstance(messages[-1], ToolMessage):
+                return AIMessage(content="这项资料暂未获取到，先用你已提供的信息回答。")
+            return call("search_education", query="眼压")
+
+        self.model(script)
+        with patch.object(chat_tools, "retrieve_patient_education", side_effect=TimeoutError("boom")), \
+                patch.object(config, "CHAT_RETRY_BACKOFF_SECONDS", 0):
+            text, data = self.reply("degraded-1", text="眼压高怎么办")
+        self.assertEqual(text, "这项资料暂未获取到，先用你已提供的信息回答。")
+        self.assertTrue(data["assistant_message"]["meta"].get("degraded"))
+
+    def test_argument_problem_is_answered_to_the_model_not_the_patient(self):
+        seen: list[str] = []
+
+        def script(messages):
+            seen.append(messages[-1].content if isinstance(messages[-1], ToolMessage) else "")
+            if isinstance(messages[-1], ToolMessage):
+                return AIMessage(content="请补充具体检查日期。")
+            return call("search_education", query="   ")
+
+        self.model(script)
+        text, data = self.reply("bad-args", text="帮我解释一下")
+        self.assertEqual(text, "请补充具体检查日期。")
+        self.assertTrue(any("参数不符合要求" in item for item in seen))
+        self.assertFalse(data["assistant_message"]["meta"].get("degraded"))
+
+    # ------------------------------------------------------------------
+    # 中断接管
+    # ------------------------------------------------------------------
+    def test_stale_generating_turn_is_taken_over(self):
+        self.model(lambda messages: AIMessage(content="接管后的回复。"))
+        repository.start_turn(self.session_id, "stale-turn")
+        with db.connect() as conn:
+            conn.execute(
+                "UPDATE care_turns SET updated_at = ? WHERE session_id = ? AND client_message_id = ?",
+                (db.now() - config.CHAT_TURN_STALE_SECONDS - 60, self.session_id, "stale-turn"),
+            )
+        text, _ = self.reply("stale-turn", text="继续")
+        self.assertEqual(text, "接管后的回复。")
+
+    def test_active_generating_turn_still_conflicts(self):
+        self.model(lambda messages: AIMessage(content="不应该生成。"))
+        repository.start_turn(self.session_id, "active-turn")
+        events = self.turn("active-turn", text="继续")
+        self.assertEqual(events[-1]["type"], "error")
+        self.assertEqual(events[-1]["status"], 409)
+        self.assertEqual(repository.list_messages(self.session_id), [])
 
 
 class AdvicePromptTests(unittest.TestCase):

@@ -495,6 +495,22 @@ def complete_turn(session_id: str, client_message_id: str) -> bool:
     return row["status"] == "cancelled" if row else False
 
 
+def claim_stale_turn(session_id: str, client_message_id: str, stale_before: float) -> bool:
+    """接管一个过期未推进的轮（进程崩溃遗留），成功返回 True。
+
+    只有状态为 generating/cancelling 且最后心跳早于 `stale_before` 时才更新，
+    并发重发时只有一个请求能接管，其余仍走 409。
+    """
+    with db.connect() as conn:
+        cursor = conn.execute(
+            "UPDATE care_turns SET status = 'generating', cancel_requested = 0, updated_at = ?"
+            " WHERE session_id = ? AND client_message_id = ?"
+            " AND status IN ('generating', 'cancelling') AND updated_at < ?",
+            (db.now(), session_id, client_message_id, stale_before),
+        )
+        return (cursor.rowcount or 0) == 1
+
+
 def fail_turn(session_id: str, client_message_id: str) -> None:
     """模型调用失败：在非终态时落为 failed。"""
     with db.connect() as conn:

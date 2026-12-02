@@ -209,7 +209,7 @@ class ChatExtensionsCTests(ApiTestCase):
         cid = "turn-late-1"
 
         class LateModel:
-            def stream_reply(self, messages, *, system, tools=(), on_text=None):
+            def stream_reply(self, messages, *, system, tools=(), on_text=None, middleware=()):
                 # 模拟模型在途时用户点了停止：先落取消标志，再返回迟到的模型结果。
                 repo.request_cancel(sid, cid)
                 return "迟到的模型回复"

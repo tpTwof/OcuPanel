@@ -89,7 +89,7 @@ ADVICE_TEXT = (
 class TestChatModel:
     """测试替身：不联网。系统提示词里带建议模板时按五段输出，否则回普通聊天。"""
 
-    def stream_reply(self, messages, *, system, tools=(), on_text=None):
+    def stream_reply(self, messages, *, system, tools=(), on_text=None, middleware=()):
         text = ADVICE_TEXT if "给出建议" in system else "测试回复"
         if on_text:
             for start in range(0, len(text), 8):

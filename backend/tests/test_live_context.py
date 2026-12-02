@@ -50,6 +50,22 @@ class LiveContextTests(unittest.TestCase):
         numbered = {int(match.group(1)) for match in re.finditer(r"(?m)^\s*(\d{1,2})[.、)）]", reply)}
         self.assertTrue({1, 2, 3, 4, 5, 6, 7, 8}.issubset(numbered), reply)
 
+    def test_missing_exam_date_is_asked_instead_of_invented(self) -> None:
+        reply = self.client.stream_reply(
+            [{"role": "user", "content": "左眼 18，右眼 20，帮我看看要不要紧"}],
+            system=agent.system_prompt(advice=True),
+        )
+        # 可以补问，也可以按模板给"暂时无法判断"并列出缺项；不允许编出日期或具体结论。
+        if agent.is_advice(reply):
+            self.assertIn("缺项", reply)
+            self.assertIn("暂时无法判断", reply)
+        else:
+            self.assertTrue(
+                any(word in reply for word in ("日期", "哪天", "什么时候", "单位", "mmHg", "测量")),
+                reply,
+            )
+        self.assertIsNone(re.search(r"(19|20)\d{2}\s*[-年/]\s*\d{1,2}", reply), reply)
+
     def test_repeated_prefix_reports_cache_hits(self) -> None:
         report = long_report(10_000)
         messages = [{"role": "user", "content": report + "\n\n问题：报告里提到的最后复查日期是哪天？"}]

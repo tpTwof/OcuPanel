@@ -66,6 +66,15 @@ for _budget_name, _budget_value in (
     if _budget_value <= 0:
         raise ValueError(f"{_budget_name} must be positive")
 
+# 只读工具瞬时故障的退避（秒）。
+CHAT_RETRY_BACKOFF_SECONDS = float(os.getenv("CHAT_RETRY_BACKOFF_SECONDS", "0.5"))
+# 生成中超过该时长没有心跳就视为中断，允许同一消息 ID 接管重跑。
+CHAT_TURN_STALE_SECONDS = float(os.getenv("CHAT_TURN_STALE_SECONDS", str(LLM_TIMEOUT + 30)))
+if CHAT_RETRY_BACKOFF_SECONDS < 0:
+    raise ValueError("CHAT_RETRY_BACKOFF_SECONDS must not be negative")
+if CHAT_TURN_STALE_SECONDS <= 0:
+    raise ValueError("CHAT_TURN_STALE_SECONDS must be positive")
+
 # 患者问询
 # 旧版本访客会话保留天数，供启动时清理存量。
 PATIENT_GUEST_RETENTION_DAYS = int(os.getenv("PATIENT_GUEST_RETENTION_DAYS", "30"))

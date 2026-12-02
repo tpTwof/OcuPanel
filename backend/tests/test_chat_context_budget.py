@@ -158,7 +158,7 @@ class StreamBudgetTests(unittest.TestCase):
         model = FakeModel()
         captured = {}
 
-        def create_agent(built, *, tools, system_prompt):
+        def create_agent(built, *, tools, system_prompt, middleware=()):
             captured["model"] = built
             return FakeAgent()
 
@@ -171,6 +171,30 @@ class StreamBudgetTests(unittest.TestCase):
         self.assertEqual(captured["model"].update["max_tokens"], config.CHAT_OUTPUT_TOKENS)
         self.assertIn("prompt_tokens=12", "\n".join(logs.output))
         self.assertIn("cached_tokens=5", "\n".join(logs.output))
+
+    def test_invalid_tool_arguments_are_retried_once(self) -> None:
+        runs = []
+
+        class RetryAgent:
+            def stream(self, payload, config, stream_mode, version):
+                runs.append(payload["messages"])
+                if len(runs) == 1:
+                    yield {"data": [AIMessageChunk(
+                        content="",
+                        invalid_tool_calls=[{"name": "search_education", "args": '{"query": ',
+                                             "id": "call-1", "error": "bad json"}],
+                    )]}
+                else:
+                    yield {"data": [AIMessageChunk(content="重新生成后的回复。")]}
+
+        with patch.object(llm.LLMClient, "_build_client", return_value=FakeModel()), \
+                patch("langchain.agents.create_agent", return_value=RetryAgent()):
+            client = llm.LLMClient(api_key="test-key")
+            text = client.stream_reply([{"role": "user", "content": "hi"}], system="s")
+        self.assertEqual(text, "重新生成后的回复。")
+        self.assertEqual(len(runs), 2)
+        self.assertEqual(runs[1][-1]["role"], "user")
+        self.assertIn("不是合法 JSON", runs[1][-1]["content"])
 
 
 if __name__ == "__main__":

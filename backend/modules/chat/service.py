@@ -17,12 +17,13 @@ from fastapi import UploadFile
 from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from core import db
+from core import config, db
 from core.exceptions import ApplicationError
 from modules.chat import agent, repository
 from modules.chat.llm import LLMUnavailable, platform_client, redact
 from modules.chat.models import AI_DISCLOSURE as AI_DISCLOSURE, PLATFORM_LIMITS as PLATFORM_LIMITS
 from modules.chat.schemas import MessageRequest, SessionRequest
+from modules.chat.tool_guard import ToolGuardMiddleware, TurnPolicy
 from modules.chat.tools import TurnTools
 from modules.chat.utils import repository as personal_records
 from modules.conversation import service as conversations
@@ -186,33 +187,41 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
                 return replayed
         state = repository.get_turn(session_id, client_id)
         if state and state["status"] in {"generating", "cancelling"}:
-            raise ApplicationError(409, "该消息正在生成")
+            # 进程崩溃会留下永远进行中的轮：超过阈值没有心跳就允许同一 ID 接管。
+            cutoff = db.now() - config.CHAT_TURN_STALE_SECONDS
+            if not repository.claim_stale_turn(session_id, client_id, cutoff):
+                raise ApplicationError(409, "该消息正在生成")
         messages = repository.list_messages(session_id)
         attachments = list_session_attachments(session_id)
         repository.start_turn(session_id, client_id)
 
     advice = _advice_turn(payload, messages)
+    policy = TurnPolicy()
     try:
         client = platform_client()
         if client is None:
             raise LLMUnavailable("平台模型不可用")
-        tools = TurnTools(user["id"], session_id, client)
+        tools = TurnTools(user["id"], session_id, client, policy=policy)
         by_id = {item["attachment_id"]: item for item in attachments}
         selected = [by_id[attachment_id] for attachment_id in payload.attachment_ids if attachment_id in by_id]
         documents = [item for item in selected if advice and item["file_name"].lower().endswith(
             (".pdf", ".docx", ".txt", ".md", ".csv"),
         )]
+        policy.document_ids = frozenset(item["attachment_id"] for item in documents)
+        bound = tools.bind(policy.document_ids)
         text = client.stream_reply(
             agent.build_messages(messages, payload, documents, reference,
                                  skill_results=_skill_results(payload, selected, tools)),
             system=agent.system_prompt(advice, payload.skill),
-            tools=tools.bind(frozenset(item["attachment_id"] for item in documents)),
+            tools=bound,
             on_text=on_text,
+            middleware=[ToolGuardMiddleware(policy, bound)],
         )
         with db.transaction():
             session = _ensure_writable(_authorize(session_id, user))
             if not repository.complete_turn(session_id, client_id):
-                return _save_reply(session, payload, digest, text, attachments, advice)
+                return _save_reply(session, payload, digest, text, attachments, advice,
+                                   degraded=policy.degraded)
         raise ApplicationError(409, "回复已取消")
     except ApplicationError:
         repository.fail_turn(session_id, client_id)
@@ -228,7 +237,7 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
 
 
 def _save_reply(session: dict, payload: MessageRequest, digest: str, text: str,
-                attachments: list[dict], advice: bool) -> dict[str, Any]:
+                attachments: list[dict], advice: bool, *, degraded: bool = False) -> dict[str, Any]:
     session_id = session["session_id"]
     delivered = advice and agent.is_advice(text)
     repository.remove_failed_attempt(session_id, payload.client_message_id)
@@ -243,6 +252,9 @@ def _save_reply(session: dict, payload: MessageRequest, digest: str, text: str,
     )
     meta: dict[str, Any] = {"source": "model_advice" if delivered else "model_chat",
                             "disclosure": AI_DISCLOSURE}
+    if degraded:
+        # 有只读工具不可用：回答照常保存，但摘要/导出与前端都能看到"资料不全"。
+        meta["degraded"] = True
     if payload.skill:
         meta["attachment_skill"] = payload.skill
     if delivered:

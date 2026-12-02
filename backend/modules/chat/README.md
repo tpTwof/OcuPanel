@@ -9,6 +9,8 @@
 
 上下文按 token 预算（`CHAT_HISTORY_TOKENS` 等，见 `core/config.py`）：历史默认 48k token，最近 8 轮保留全文、更早轮次压缩成摘录；单条输入 16k 字符；输出 4k token。工具输出按单次 10k、整轮 12k token 截断，`read` 返回 `total_chars`/`truncated`/`next_offset`，用同一 `attachment_id` 加 `next_offset` 续读；`ocr` 用 `next_page` 续页。每轮记录模型 usage（prompt/completion/缓存命中 token），不写患者原文。
 
+工具参数先经过 `tool_guard.py`：修代码围栏、尾逗号、单引号、全角标点，归一单位/眼别/日期/页码，按本轮附件白名单预检；修不好把字段、期望格式和一个示例回给模型重出参数。只读工具的超时/5xx/429 退避重试一次，同一工具连续失败两次熔断；降级回复写 `meta.degraded`。参数不是合法 JSON 时（LangChain 放进 `invalid_tool_calls`）在流结束处重问一次。生成中超过 `CHAT_TURN_STALE_SECONDS`（默认 90 秒）没有推进，同一消息 ID 重发会接管重跑。
+
 普通上传与发送只保存和展示附件。发送 `/ocr` 时，服务用 `ocr(attachment_id, page=1)` 抄录 JPEG、PNG 或 PDF 指定页，由 Agent 整理文字识别结果。
 
 发送 `/fundus` 时，服务用 `inspect_image(attachment_id)` 确认是否为单眼彩色眼底照，确认后评估画质。Agent 汇报类型、画质、可见画质问题与适用性。研发环境配置 `FUNDUS_RESEARCH_ASSETS` 后，第一层放行的同一原图可进入 FLAIR，结果保存在研发数据库。[聊天技能菜单](../../../docs/聊天输入框与技能菜单.md) · [眼底分析接口](../../../docs/眼底分析/接口文档.md)

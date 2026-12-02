@@ -19,6 +19,7 @@ from core.exceptions import ApplicationError
 from modules.chat.budget import estimate_tokens, fit
 from modules.chat.image_review import review_image
 from modules.chat.llm import LLMClient
+from modules.chat.tool_guard import TurnPolicy
 from modules.files import service as files
 from modules.files.ocr import image_for_ocr
 from modules.fundus_research.chat import run_research_if_enabled
@@ -60,6 +61,12 @@ class TurnTools:
     client: LLMClient
     # 本轮已用掉的工具输出预算（token 估算），跨工具累计。
     tool_tokens: int = 0
+    # 本轮降级标记：工具返回"读不到"时由这里置位，落库时写进 meta。
+    policy: TurnPolicy | None = None
+
+    def _degrade(self) -> None:
+        if self.policy is not None:
+            self.policy.degraded = True
 
     def _take(self, text: str) -> tuple[str, bool]:
         """按单次与整轮预算取一段前缀；返回 (内容, 是否截断)。"""
@@ -127,20 +134,24 @@ class TurnTools:
             """提取本轮建议所附的文档文字。超过单次上限时返回 truncated 与 next_offset，
             用同一个 attachment_id 和 next_offset 续读。"""
             if attachment_id not in document_ids:
+                self._degrade()
                 return {"error": "附件不存在"}
             try:
                 name, content = files.read_for_chat(self.user_id, self.session_id, attachment_id)
             except ApplicationError as error:
                 if error.status_code not in {404, 415}:
                     raise
+                self._degrade()
                 return {"error": error.detail}
             total = len(content)
             start = max(0, int(offset))
             if start >= total:
+                self._degrade()
                 return {"name": name, "content": "", "offset": start, "total_chars": total,
                         "truncated": False, "next_offset": None, "readable": bool(content)}
             piece, truncated = self._take(content[start:])
             if truncated and not piece:
+                self._degrade()
                 return {"error": "本轮工具输出预算已用完", "name": name,
                         "total_chars": total, "offset": start}
             return {

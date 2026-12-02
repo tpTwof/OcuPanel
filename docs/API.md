@@ -99,8 +99,9 @@
 
 - `assistant_message.kind` 为 `advice` 时，正文是五段建议：紧急程度 / 现在做什么及最晚何时 / 可做的自护 / 何时升级 / 已知情况与缺项；前端据此显示「保存摘要」。
 - `assistant_message.kind` 为 `conversation` 且 `meta.advice_pending` 为 `true` 时，这条是追问；一轮只问一个问题，下一条消息自动按建议流程处理。
+- `assistant_message.meta.degraded` 为 `true` 时，本轮有只读资料暂时没取到，回答基于已有信息；前端可提示「部分资料暂未获取」，摘要与导出保留该标记。
 
-同一 `client_message_id` 的重复请求会回放已保存的正文；内容不同时在流内返回 `error`（`status` 409）。正在生成中的同一 ID 同样以 `error` 返回 409。
+同一 `client_message_id` 的重复请求会回放已保存的正文；内容不同时在流内返回 `error`（`status` 409）。正在生成中的同一 ID 同样以 `error` 返回 409；如果那一轮超过 `CHAT_TURN_STALE_SECONDS`（默认 90 秒）没有推进，重发会接管重跑而不是继续报冲突。
 
 ### 3.3 恢复窗口消息
 
