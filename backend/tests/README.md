@@ -18,6 +18,10 @@
 | `test_chat_dialogue.py` | 模拟提供方驱动真实 LangChain Agent，覆盖逐字流式、五段建议、模板缺段落回追问、追问续接、工具调用、历史、PDF、图片和幂等 |
 | `test_chat_extensions_*.py` | 搜索、标签、引用、更正、分页、账号权限、导出和停止回复 |
 | `test_chat_flow.py` | 提醒、摘要、账号隔离和旧库增量迁移 |
+| `test_chat_context_budget.py` | token 预算下的历史选择、16k 输入上限、工具输出截断与 `offset`/`next_page` 续读、输出上限与 usage 日志 |
+| `test_tool_guard.py` | 工具参数修正（围栏/尾逗号/单位/眼别/日期/页码）、附件白名单、只读重试、熔断、降级标记与安全关键终止 |
+| `test_chat_recovery.py` | run/step 存档、`waiting_user` 与待答问题、会话详情 `pending`（含 `stale`）、`resume=true` 状态块、随会话级联删除 |
+| `test_live_context.py` | 真实模型验收（默认跳过，`RUN_LIVE_LLM=1`）：长输入尾部引用、长文档续读、输出长度、缓存命中、缺信息不编造 |
 | `test_files.py` | 附件校验、原子上传、读取权限、确认、删除和保留 |
 | `test_platform_llm.py` | 通过模拟 HTTP 验证平台自检、逐字流式契约、错误脱敏和超时 |
 

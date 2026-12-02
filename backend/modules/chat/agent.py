@@ -83,7 +83,9 @@ def is_advice(text: str) -> bool:
 
 
 def build_messages(messages: list[dict], request, attachments: list[dict],
-                   referenced: dict | None, *, skill_results: list[dict] | None = None) -> list[dict]:
+                   referenced: dict | None, *, skill_results: list[dict] | None = None,
+                   run_context: dict | None = None,
+                   history_messages: list[dict] | None = None) -> list[dict]:
     context = {
         "message": request.text,
         "referenced_message": referenced["text"] if referenced else "",
@@ -93,7 +95,11 @@ def build_messages(messages: list[dict], request, attachments: list[dict],
     }
     if skill_results is not None:
         context["skill_results"] = skill_results
+    if run_context:
+        context["run"] = run_context
+    previous = history_messages if history_messages is not None else (
+        [] if request.skill else history(messages, request.text))
     return [
-        *([] if request.skill else history(messages, request.text)),
+        *previous,
         {"role": "user", "content": json.dumps(context, ensure_ascii=False)},
     ]

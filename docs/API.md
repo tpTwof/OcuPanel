@@ -66,7 +66,9 @@
 
 ### 2.5 查看问询详情
 
-会话详情返回 `session`、`messages`、`attachments`、`reminders` 与摘要。建议就是一条普通消息，`kind` 为 `advice`。
+会话详情返回 `session`、`messages`、`attachments`、`reminders`、`pending` 与摘要。建议就是一条普通消息，`kind` 为 `advice`。
+
+`pending` 是本会话里仍在生成的多步任务（目前是建议流程），每项含 `client_message_id`、`flow`、`status`、`updated_at`、`stale` 和 `steps_done`。`stale` 为 `true` 表示超过 `CHAT_TURN_STALE_SECONDS` 没有推进，前端可以提示"上次中断，继续"，并用原 `client_message_id` 加 `resume=true` 重发；没有未完成任务时为空数组。
 
 ### 2.11 删除问询及资料
 
@@ -85,8 +87,9 @@
 | 字段 | 用途 |
 | --- | --- |
 | `client_message_id` | 必填，本轮幂等键。同一 ID 和内容复用已保存结果，内容变化返回 409 |
-| `text` | 患者这一轮说的话。最长 4,000 字。单发 `/suggest` 时按「给我一份建议」保存 |
+| `text` | 患者这一轮说的话。最长 16,000 字（`CHAT_INPUT_MAX_CHARS`）。单发 `/suggest` 时按「给我一份建议」保存 |
 | `want_advice` | 前端发送 `/suggest` 时为 `true`，可省略正文。回复建议追问时直接发送即可 |
+| `resume` | 可选，恢复被中断的建议流程。用原 `client_message_id` 重发时带上，服务端复用已完成的步骤与状态块 |
 | `skill` | 可选，`ocr` 或 `fundus`，需带本轮附件。与 `want_advice=true` 互斥 |
 | `quote_message_id`、`corrects_message_id` | 可选会话内引用，两者至多一项 |
 | `attachment_ids` | 可选，本轮关联的本会话附件 ID。普通对话的附件用于展示 |
@@ -99,8 +102,9 @@
 
 - `assistant_message.kind` 为 `advice` 时，正文是五段建议：紧急程度 / 现在做什么及最晚何时 / 可做的自护 / 何时升级 / 已知情况与缺项；前端据此显示「保存摘要」。
 - `assistant_message.kind` 为 `conversation` 且 `meta.advice_pending` 为 `true` 时，这条是追问；一轮只问一个问题，下一条消息自动按建议流程处理。
+- `assistant_message.meta.degraded` 为 `true` 时，本轮有只读资料暂时没取到，回答基于已有信息；前端可提示「部分资料暂未获取」，摘要与导出保留该标记。
 
-同一 `client_message_id` 的重复请求会回放已保存的正文；内容不同时在流内返回 `error`（`status` 409）。正在生成中的同一 ID 同样以 `error` 返回 409。
+同一 `client_message_id` 的重复请求会回放已保存的正文；内容不同时在流内返回 `error`（`status` 409）。正在生成中的同一 ID 同样以 `error` 返回 409；如果那一轮超过 `CHAT_TURN_STALE_SECONDS`（默认 90 秒）没有推进，重发会接管重跑而不是继续报冲突。
 
 ### 3.3 恢复窗口消息
 
@@ -111,6 +115,8 @@
 `POST /api/patient/sessions/{id}/attachments` 接收 multipart 的重复 `files` 字段。支持 PDF、DOCX、TXT、Markdown、CSV、JPEG 和 PNG。单个最多 10 MiB，每次最多 10 个、合计最多 25 MiB。上传和普通发送只保存与展示附件。建议轮可从本轮关联的文档提取可读文字。旧粘贴资料入口返回 410。
 
 上传成功后返回本会话的全部附件，每项含 `attachment_id`、`file_name`、`size_bytes`。发送消息时把这一轮要带的附件放进 `attachment_ids`，它会写进该条消息的 `meta.attachment_ids`，前端据此在消息气泡外显示图片或文件名。
+
+OCR 与眼底分析会按附件（OCR 按页）记录处理步骤；同一会话重试或带 `resume=true` 恢复时直接复用已完成的视觉结果，不重复调用模型。缓存随会话删除与导出处理。
 
 `GET /api/files/attachments/{id}/content` 原样返回附件字节，媒体类型按扩展名给出（`image/png`、`application/pdf` 等），鉴权与删除接口一致：非所属账号 404。前端用它渲染图片缩略图，文档仍只显示文件名。删除未发送的附件用 `DELETE /api/files/attachments/{id}`。
 

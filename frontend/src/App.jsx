@@ -47,7 +47,8 @@ function fromDetail(detail) {
     attachments: detail.attachments || [],
     reminders: detail.reminders || [],
     transcript: detail.transcript || [],
-    messages: detail.messages || []
+    messages: detail.messages || [],
+    pending: detail.pending || []
   }
 }
 

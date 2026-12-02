@@ -264,6 +264,7 @@ def _detail(session_id: str, user: User) -> dict[str, Any]:
             "summary": record_repository.latest_summary(session_id),
             "transcript": transcript,
             "messages": chat_repository.list_messages(session_id),
+            "pending": chat_repository.pending_runs(session_id),
             "disclosure": _chat().AI_DISCLOSURE,
             "limits": list(_chat().PLATFORM_LIMITS),
         }

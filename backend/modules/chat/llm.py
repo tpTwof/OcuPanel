@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from typing import Any, Sequence
 
@@ -26,6 +27,15 @@ from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, Sys
 from langgraph.constants import TAG_NOSTREAM
 
 from core import config
+
+logger = logging.getLogger(__name__)
+
+# 工具参数不是合法 JSON 时（LangChain 会把这类调用放进 invalid_tool_calls），
+# 重问一次时的纠正说明；不进入会话历史，也不落库。
+JSON_CORRECTION = (
+    "上一次的工具调用参数不是合法 JSON，已被丢弃。请重新输出一次工具调用："
+    "参数必须是合法 JSON 对象，字段名和字符串用双引号，不要代码围栏或额外文字。"
+)
 
 
 class LLMUnavailable(RuntimeError):
@@ -216,38 +226,68 @@ class LLMClient:
         )
 
     def stream_reply(self, messages: list[dict], *, system: str, tools=(),
-                     on_text: Callable[[str], None] | None = None) -> str:
+                     on_text: Callable[[str], None] | None = None,
+                     middleware: Sequence[Any] = ()) -> str:
         """跑一轮 Agent，边写边把文字交给 `on_text`，返回完整正文。
 
         回复是纯文本，没有结构化动作；工具调用只用于取数据。`on_text` 收到的片段按
         顺序拼接就是返回值，也是保存下来的正文。
+
+        `middleware` 用来接参数修正与分级重试；参数 JSON 不合法时模型调用会被
+        LangChain 丢进 `invalid_tool_calls`，这里在流结束后识别并重问一次。
         """
         try:
             from langchain.agents import create_agent
 
             model = self._build_client().model_copy(update={
-                "temperature": 0.3, "max_tokens": 1536,
+                "temperature": 0.3, "max_tokens": config.CHAT_OUTPUT_TOKENS,
                 "extra_body": _thinking_options(self.base_url),
             })
-            agent = create_agent(model, tools=list(tools), system_prompt=system)
-            pieces: list[str] = []
-            for event in agent.stream({"messages": messages}, config={"recursion_limit": 12},
-                                      stream_mode=["messages"], version="v2"):
-                message = event["data"][0]
-                # 只取模型自己写的文字：工具返回的内容也会出现在这条流里。
-                if not isinstance(message, (AIMessage, AIMessageChunk)):
-                    continue
-                text = _chunk_text(message)
-                if text:
-                    pieces.append(text)
-                    if on_text:
-                        on_text(text)
+            agent = create_agent(model, tools=list(tools), system_prompt=system,
+                                 middleware=list(middleware))
+            reply, usage, invalid = self._stream_agent(agent, messages, on_text)
+            if not reply and invalid:
+                correction = [*messages, {"role": "user", "content": JSON_CORRECTION}]
+                reply, usage, invalid = self._stream_agent(agent, correction, on_text)
         except Exception as exc:
             raise LLMUnavailable(describe_llm_error(exc, self.base_url)) from exc
-        reply = "".join(pieces).strip()
+        if usage:
+            logger.info(
+                "chat_usage model=%s prompt_tokens=%s completion_tokens=%s cached_tokens=%s",
+                self.model, usage["prompt"], usage["completion"], usage["cached"],
+            )
         if not reply:
             raise LLMUnavailable("模型未返回可用文本。")
         return reply
+
+    def _stream_agent(self, agent: Any, messages: list[dict],
+                      on_text: Callable[[str], None] | None) -> tuple[str, dict[str, int], list[dict]]:
+        """跑一次 Agent 流，只收集模型自己写的文字、用量和坏工具调用。"""
+        pieces: list[str] = []
+        usage: dict[str, int] = {}
+        invalid: list[dict] = []
+        for event in agent.stream({"messages": messages}, config={"recursion_limit": 12},
+                                  stream_mode=["messages"], version="v2"):
+            message = event["data"][0]
+            # 只取模型自己写的文字：工具返回的内容也会出现在这条流里。
+            if not isinstance(message, (AIMessage, AIMessageChunk)):
+                continue
+            invalid.extend(getattr(message, "invalid_tool_calls", None) or [])
+            meta = getattr(message, "usage_metadata", None)
+            if meta:
+                # 分片里的用量通常是累计值，直接覆盖；真实计费以网关为准。
+                details = meta.get("input_token_details") or {}
+                usage = {
+                    "prompt": int(meta.get("input_tokens") or 0),
+                    "completion": int(meta.get("output_tokens") or 0),
+                    "cached": int(details.get("cache_read") or 0),
+                }
+            text = _chunk_text(message)
+            if text:
+                pieces.append(text)
+                if on_text:
+                    on_text(text)
+        return "".join(pieces).strip(), usage, invalid
 
     def vision(self, instructions: str, data_url: str) -> str:
         """把图片和指令交给视觉模型，返回文字。

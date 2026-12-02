@@ -8,7 +8,7 @@ import sqlite3
 from datetime import datetime
 from typing import Any
 
-from core import db
+from core import config, db
 
 
 def iso(timestamp: float | None) -> str:
@@ -495,6 +495,22 @@ def complete_turn(session_id: str, client_message_id: str) -> bool:
     return row["status"] == "cancelled" if row else False
 
 
+def claim_stale_turn(session_id: str, client_message_id: str, stale_before: float) -> bool:
+    """接管一个过期未推进的轮（进程崩溃遗留），成功返回 True。
+
+    只有状态为 generating/cancelling 且最后心跳早于 `stale_before` 时才更新，
+    并发重发时只有一个请求能接管，其余仍走 409。
+    """
+    with db.connect() as conn:
+        cursor = conn.execute(
+            "UPDATE care_turns SET status = 'generating', cancel_requested = 0, updated_at = ?"
+            " WHERE session_id = ? AND client_message_id = ?"
+            " AND status IN ('generating', 'cancelling') AND updated_at < ?",
+            (db.now(), session_id, client_message_id, stale_before),
+        )
+        return (cursor.rowcount or 0) == 1
+
+
 def fail_turn(session_id: str, client_message_id: str) -> None:
     """模型调用失败：在非终态时落为 failed。"""
     with db.connect() as conn:
@@ -522,6 +538,128 @@ def get_turn(session_id: str, client_message_id: str) -> dict[str, Any] | None:
         "cancel_requested": bool(row["cancel_requested"]),
         "updated_at": iso(row["updated_at"]),
     }
+
+
+def _state_json(state: dict[str, Any] | None) -> str:
+    """状态块只存结构化事实；超过 8 KB 说明设计跑偏，宁可留空也不截断。"""
+    if not state:
+        return "{}"
+    dumped = json.dumps(state, ensure_ascii=False)
+    return dumped if len(dumped.encode("utf-8")) <= 8192 else "{}"
+
+
+def _run_row(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "run_id": row["id"],
+        "session_id": row["session_id"],
+        "client_message_id": row["client_message_id"],
+        "flow": row["flow"],
+        "status": row["status"],
+        "cursor": row["cursor"],
+        "state": json.loads(row["state_json"]),
+        "version": row["version"],
+        "created_at": iso(row["created_at"]),
+        "updated_at": iso(row["updated_at"]),
+        "_updated_at": row["updated_at"],
+    }
+
+
+def create_run(session_id: str, client_message_id: str, flow: str,
+               state: dict[str, Any] | None = None) -> dict[str, Any]:
+    """建（或复用）一次多步任务；同一消息 ID 重试时复位为 running。
+
+    首次创建时写入 `state`（含恢复所需的请求快照）；重试不覆盖已有状态。
+    """
+    ts = db.now()
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT INTO care_runs (id, session_id, client_message_id, flow, status, state_json, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, 'running', ?, ?, ?)"
+            " ON CONFLICT(session_id, client_message_id) DO UPDATE SET"
+            " status = 'running', updated_at = excluded.updated_at",
+            (db.new_id(), session_id, client_message_id, flow, _state_json(state), ts, ts),
+        )
+        row = conn.execute(
+            "SELECT * FROM care_runs WHERE session_id = ? AND client_message_id = ?",
+            (session_id, client_message_id),
+        ).fetchone()
+    return _run_row(row)
+
+
+def get_run(session_id: str, client_message_id: str) -> dict[str, Any] | None:
+    with db.connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM care_runs WHERE session_id = ? AND client_message_id = ?",
+            (session_id, client_message_id),
+        ).fetchone()
+    return _run_row(row) if row else None
+
+
+def finish_run(session_id: str, client_message_id: str, status: str,
+               state: dict[str, Any] | None = None) -> bool:
+    """落 run 终态；waiting_user 时把待回答的问题放进状态块。"""
+    with db.connect() as conn:
+        cursor = conn.execute(
+            "UPDATE care_runs SET status = ?, state_json = ?, updated_at = ?"
+            " WHERE session_id = ? AND client_message_id = ?",
+            (status, _state_json(state), db.now(), session_id, client_message_id),
+        )
+        return (cursor.rowcount or 0) == 1
+
+
+def record_step(run_id: str, step_key: str, kind: str, input_digest: str,
+                output: dict[str, Any] | None = None) -> None:
+    """记录一步完成；同一 step_key 只覆盖摘要，不重复执行。"""
+    ts = db.now()
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT INTO care_run_steps (run_id, step_key, kind, status, input_digest, output_json, updated_at)"
+            " VALUES (?, ?, ?, 'done', ?, ?, ?)"
+            " ON CONFLICT(run_id, step_key) DO UPDATE SET"
+            " status = 'done', output_json = excluded.output_json, updated_at = excluded.updated_at",
+            (run_id, step_key, kind, input_digest,
+             json.dumps(output or {}, ensure_ascii=False), ts),
+        )
+        # 步骤推进也算心跳：生成中不会被误判为中断。
+        conn.execute("UPDATE care_runs SET updated_at = ?, version = version + 1 WHERE id = ?", (ts, run_id))
+
+
+def list_steps(run_id: str) -> list[dict[str, Any]]:
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT step_key, kind, status, input_digest, output_json, updated_at"
+            " FROM care_run_steps WHERE run_id = ? ORDER BY updated_at", (run_id,),
+        ).fetchall()
+    return [
+        {
+            "step_key": row["step_key"], "kind": row["kind"], "status": row["status"],
+            "input_digest": row["input_digest"], "output": json.loads(row["output_json"]),
+            "updated_at": iso(row["updated_at"]),
+        }
+        for row in rows
+    ]
+
+
+def pending_runs(session_id: str) -> list[dict[str, Any]]:
+    """该会话里仍在生成的 run；`stale` 表示已超过心跳阈值、可被接管。"""
+    cutoff = db.now() - config.CHAT_TURN_STALE_SECONDS
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM care_runs WHERE session_id = ? AND status = 'running'"
+            " ORDER BY updated_at DESC", (session_id,),
+        ).fetchall()
+    items = []
+    for row in rows:
+        steps = list_steps(row["id"])
+        items.append({
+            "client_message_id": row["client_message_id"],
+            "flow": row["flow"],
+            "status": row["status"],
+            "updated_at": iso(row["updated_at"]),
+            "stale": row["updated_at"] < cutoff,
+            "steps_done": [step["step_key"] for step in steps],
+        })
+    return items
 
 
 SCHEMA = """
@@ -595,6 +733,35 @@ CREATE TABLE IF NOT EXISTS care_turns (
     PRIMARY KEY (session_id, client_message_id)
 );
 CREATE INDEX IF NOT EXISTS idx_care_turn_session ON care_turns(session_id, updated_at);
+
+-- 多步任务：一次建议流程 / 技能处理一条 run。
+-- state_json 只放结构化事实（待确认项、关键字段），不放患者原文。
+CREATE TABLE IF NOT EXISTS care_runs (
+    id                TEXT PRIMARY KEY,
+    session_id        TEXT NOT NULL REFERENCES care_sessions(id) ON DELETE CASCADE,
+    client_message_id TEXT NOT NULL,
+    flow              TEXT NOT NULL,
+    status            TEXT NOT NULL DEFAULT 'running',
+    cursor            TEXT NOT NULL DEFAULT '',
+    state_json        TEXT NOT NULL DEFAULT '{}',
+    version           INTEGER NOT NULL DEFAULT 1,
+    created_at        REAL NOT NULL,
+    updated_at        REAL NOT NULL,
+    UNIQUE(session_id, client_message_id)
+);
+CREATE INDEX IF NOT EXISTS idx_care_run_pending ON care_runs(session_id, status, updated_at);
+
+-- 步骤存档：step_key 由工具名 + 参数摘要组成，重跑时同一 key 只覆盖、不重复执行副作用。
+CREATE TABLE IF NOT EXISTS care_run_steps (
+    run_id       TEXT NOT NULL REFERENCES care_runs(id) ON DELETE CASCADE,
+    step_key     TEXT NOT NULL,
+    kind         TEXT NOT NULL DEFAULT 'tool',
+    status       TEXT NOT NULL DEFAULT 'done',
+    input_digest TEXT NOT NULL DEFAULT '',
+    output_json  TEXT NOT NULL DEFAULT '{}',
+    updated_at   REAL NOT NULL,
+    PRIMARY KEY (run_id, step_key)
+);
 """
 
 

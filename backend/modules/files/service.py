@@ -219,7 +219,11 @@ def fundus_research_photo(
 
 
 def read_for_chat(user_id: str, session_id: str, attachment_id: str) -> tuple[str, str]:
-    """提取会话文档的文字。"""
+    """提取会话文档的文字。
+
+    返回整份文字，不再在这里截断：截多少由工具层按 token 预算决定，并显式告诉
+    模型"还有后半份、可以用 offset 续读"。
+    """
     row = chat_attachment(user_id, session_id, attachment_id)
     name = row["file_name"]
     data = row["file_blob"]
@@ -243,7 +247,7 @@ def read_for_chat(user_id: str, session_id: str, attachment_id: str) -> tuple[st
             raise ApplicationError(415, "请选择可提取文字的文档")
     except (PyPdfError, ElementTree.ParseError, BadZipFile, OSError, UnicodeError, ValueError, KeyError):
         return name, ""
-    return name, text.strip()[:16000]
+    return name, text.strip()
 
 
 def _retention(is_account: bool, now: float) -> str:

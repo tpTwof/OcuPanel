@@ -9,7 +9,10 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
-MAX_TEXT = 4000
+from core import config
+
+# 单条输入上限：留得下粘贴的检查单，仍拒绝超长输入，避免尾部的危险表达被静默截断。
+MAX_TEXT = config.CHAT_INPUT_MAX_CHARS
 # 附件 ID 由 files 模块生成（secrets.token_hex(16)[:20]），这里放宽到 40 留有余量。
 AttachmentId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
 AttachmentSkill = Literal["ocr", "fundus"]
@@ -28,6 +31,8 @@ class MessageRequest(BaseModel):
     text: str = Field(default="", max_length=MAX_TEXT)
     # /suggest 沿用既有建议流程。
     want_advice: bool = False
+    # 中断恢复：长流程从已保存的步骤继续，只在同一消息 ID 上使用。
+    resume: bool = False
     skill: AttachmentSkill | None = None
     quote_message_id: str | None = Field(default=None, max_length=128)
     corrects_message_id: str | None = Field(default=None, max_length=128)
