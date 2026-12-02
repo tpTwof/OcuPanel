@@ -5,6 +5,8 @@
 - `chat/` 顶层的 `router.py`、`service.py`、`repository.py` 处理消息、会话、取消和保存。`agent.py` 提供提示词、五段模板与段名判定，`tools.py` 注册附件读取、科普检索与读数比较，`streaming.py` 输出 NDJSON。
 - `utils/` 处理提醒、摘要和个人记录。摘要就是那条建议的全文快照。
 
+科普检索默认使用预热的混合检索，向量通道不可用或超时时自动回退到 BM25。配置与条款范围见[知识检索](../knowledge/README.md)。
+
 发送 `/suggest` 时带上 `want_advice=true`。模型判断信息足够就按五段模板写，信息不足时一次只问一个最关键的问题。单发命令按「给我一份建议」发送并保存。患者在追问后直接回复即可续接建议。建议轮可以通过 `read(attachment_id)` 提取本轮选择的文档文字。
 
 普通上传与发送只保存和展示附件。发送 `/ocr` 时，服务用 `ocr(attachment_id, page=1)` 抄录 JPEG、PNG 或 PDF 指定页，由 Agent 整理文字识别结果。

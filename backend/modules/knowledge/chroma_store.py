@@ -12,15 +12,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import tempfile
 import threading
 from pathlib import Path
 from typing import Any, Callable
+from uuid import uuid4
+from zipfile import BadZipFile
 
 import numpy as np
 
 EmbedFn = Callable[[list[str]], np.ndarray]
-SNAPSHOT_NAME = "passages.json"
-VECTORS_NAME = "vectors.npy"
+SNAPSHOT_NAME = "snapshot.npz"
 
 
 def _safe_name(text: str) -> str:
@@ -36,14 +39,18 @@ class ChromaVectorStore:
     快照只存必要字段（id、原文、向量、元数据），改语料后按 id 增量重建。
     """
 
-    def __init__(self, path: Path, embed_fn: EmbedFn, model: str) -> None:
+    def __init__(self, path: Path, embed_fn: EmbedFn, model: str, *,
+                 revision: str, dimension: int | None) -> None:
         import chromadb
 
         self.path = Path(path)
         self.path.mkdir(parents=True, exist_ok=True)
         self._embed = embed_fn
         self.model = model
-        self.name = _safe_name(model)
+        self.revision = revision
+        self.dimension = dimension
+        # 同一进程内的 EphemeralClient 共享 Chroma，集合不能按模型名复用。
+        self.name = f"{_safe_name(model)}_{uuid4().hex}"
         self._lock = threading.Lock()
         self._client = chromadb.EphemeralClient()
         self._collection = self._client.get_or_create_collection(
@@ -58,36 +65,46 @@ class ChromaVectorStore:
         return self.path / SNAPSHOT_NAME
 
     def _read_snapshot(self) -> tuple[dict[str, str], dict[str, Any], np.ndarray]:
-        """返回 (id -> 原文, id -> 元数据, 向量矩阵)。快照缺失时返回空。"""
-        snap = self._snapshot_path
-        vec = self.path / VECTORS_NAME
-        if not snap.exists() or not vec.exists():
-            return {}, {}, np.empty((0, 0), dtype=np.float32)
+        empty = {}, {}, np.empty((0, 0), dtype=np.float32)
         try:
-            data = json.loads(snap.read_text(encoding="utf-8"))
-            if data.get("model") != self.model:
-                return {}, {}, np.empty((0, 0), dtype=np.float32)
+            with np.load(self._snapshot_path, allow_pickle=False) as snapshot:
+                data = json.loads(snapshot["manifest"].item())
+                if data["model"] != self.model or data["revision"] != self.revision:
+                    return empty
+                matrix = snapshot["vectors"]
             docs = {row["id"]: row["text"] for row in data["passages"]}
             metas = {row["id"]: row.get("metadata", {}) for row in data["passages"]}
-            matrix = np.load(vec)
-            if matrix.shape[0] != len(data["passages"]):
-                return {}, {}, np.empty((0, 0), dtype=np.float32)
-            return docs, metas, matrix
-        except (OSError, ValueError, KeyError):
-            return {}, {}, np.empty((0, 0), dtype=np.float32)
+            dimension = self.dimension if self.dimension is not None else data["dimension"]
+            if matrix.shape == (len(docs), dimension) and matrix.dtype == np.float32:
+                return docs, metas, matrix
+        except (OSError, ValueError, KeyError, TypeError, BadZipFile):
+            pass
+        return empty
 
     def _write_snapshot(self, ids: list[str], texts: list[str],
                         metas: list[dict[str, Any]], matrix: np.ndarray) -> None:
+        passages = [
+            {"id": key, "text": text, "metadata": meta}
+            for key, text, meta in zip(ids, texts, metas)
+        ]
+        # 向量行按输入顺序保存，指纹则不受条款排列顺序影响。
+        corpus_json = json.dumps(sorted(passages, key=lambda row: row["id"]),
+                                 ensure_ascii=False, sort_keys=True)
         payload = {
             "model": self.model,
-            "passages": [
-                {"id": key, "text": texts[i], "metadata": metas[i]}
-                for i, key in enumerate(ids)
-            ],
+            "revision": self.revision,
+            "dimension": matrix.shape[1],
+            "corpus_sha256": hashlib.sha256(corpus_json.encode("utf-8")).hexdigest(),
+            "passages": passages,
         }
-        self._snapshot_path.write_text(
-            json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-        np.save(self.path / VECTORS_NAME, matrix)
+        with tempfile.NamedTemporaryFile(dir=self.path, delete=False) as pending:
+            path = Path(pending.name)
+        try:
+            with path.open("wb") as stream:
+                np.savez(stream, manifest=json.dumps(payload, ensure_ascii=False), vectors=matrix)
+            os.replace(path, self._snapshot_path)
+        finally:
+            path.unlink(missing_ok=True)
 
     # -- 同步 ---------------------------------------------------------------
     def sync(self, ids: list[str], texts: list[str],
@@ -116,9 +133,10 @@ class ChromaVectorStore:
             # 内容有变化时重建 collection，保证索引与快照一致
             if pending or set(known_docs) != set(current):
                 self._rebuild(ids, texts, metas, matrix)
-                self._write_snapshot(ids, texts, metas, matrix)
             else:
                 self._prime(ids, texts, metas, matrix)
+            if known_docs != current or known_metas != dict(zip(ids, metas)):
+                self._write_snapshot(ids, texts, metas, matrix)
             self._ids = list(ids)
             self._matrix = matrix
             return len(pending)

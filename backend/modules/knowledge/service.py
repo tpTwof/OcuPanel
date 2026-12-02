@@ -7,19 +7,22 @@
 
 from __future__ import annotations
 
-from functools import lru_cache
+import asyncio
 import logging
-from typing import TYPE_CHECKING, Any
-
-import threading
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
+from functools import lru_cache
+from time import perf_counter
+from typing import TYPE_CHECKING, Any
 
 from core import config
 from modules.knowledge.metadata import source_material_type
 from modules.knowledge.models import SourcedChunk
 
 if TYPE_CHECKING:
-    from modules.knowledge.retrieval import Retriever
+    from modules.knowledge.retrieval import Retriever, VectorIndex
 
 _RETRIEVERS: dict[bool, "Retriever"] = {}
 _RETRIEVER_LOCK = threading.Lock()
@@ -51,12 +54,95 @@ def _patient_retriever() -> "Retriever":
     return Retriever(passages, mode="bm25")
 
 
+def prepare_patient_vector_index() -> "VectorIndex":
+    """在启动或离线构建时，仅为患者科普条款构建和预热索引。"""
+    from modules.knowledge.retrieval import VectorIndex
+
+    index = VectorIndex(_patient_retriever().chunks, store_namespace="patient-education")
+    index.ensure()
+    index.search("眼健康科普", k=1)
+    return index
+
+
+def patient_hybrid_retriever(index: "VectorIndex") -> "Retriever":
+    from modules.knowledge.retrieval import Retriever
+
+    return Retriever(index.chunks, mode="hybrid", vector_index=index,
+                     vector_only_gate=config.RAG_PATIENT_VECTOR_ONLY_GATE)
+
+
+class _PatientHybridSearch:
+    def __init__(self, index: "VectorIndex", executor: ThreadPoolExecutor) -> None:
+        self.retriever = patient_hybrid_retriever(index)
+        self.executor = executor
+        self.slot = threading.BoundedSemaphore(1)
+
+    def search(self, query: str, options: dict[str, Any]) -> list[dict[str, Any]] | None:
+        # 超时的本地推理只能等它自行结束。它占用槽位期间，后续请求直接走 BM25。
+        if not self.slot.acquire(blocking=False):
+            logger.info("patient_education_fallback reason=busy")
+            return None
+        try:
+            future = self.executor.submit(self.retriever.search, query, **options)
+        except RuntimeError:
+            self.slot.release()
+            raise
+        future.add_done_callback(lambda _: self.slot.release())
+        return future.result(timeout=config.RAG_PATIENT_QUERY_TIMEOUT)
+
+
+_patient_hybrid: _PatientHybridSearch | None = None
+
+
+@asynccontextmanager
+async def patient_education_lifespan():
+    global _patient_hybrid
+
+    executor = None
+    try:
+        if config.RAG_ENABLED and config.RAG_PATIENT_HYBRID_ENABLED:
+            started = perf_counter()
+            try:
+                executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="patient-rag")
+                loop = asyncio.get_running_loop()
+                index = await loop.run_in_executor(executor, prepare_patient_vector_index)
+                _patient_hybrid = _PatientHybridSearch(index, executor)
+                logger.info("patient_education_index_ready passages=%d latency_ms=%.1f",
+                            len(index.chunks), (perf_counter() - started) * 1000)
+            except Exception as error:
+                logger.warning("patient_education_fallback reason=warmup_failed error_type=%s",
+                               type(error).__name__)
+        yield
+    finally:
+        _patient_hybrid = None
+        if executor is not None:
+            executor.shutdown(wait=False, cancel_futures=True)
+
+
 def retrieve_patient_education(query: str) -> list[dict[str, Any]]:
     """检索带公开出处的症状和病因条款，使用本地索引。"""
-    if not config.RAG_ENABLED or not query:
+    if not config.RAG_ENABLED or not query or not query.strip():
         return []
+    started = perf_counter()
+    options = {"k": config.RAG_TOP_K, "min_score": config.RAG_MIN_SCORE}
+    hybrid = _patient_hybrid
+    if config.RAG_PATIENT_HYBRID_ENABLED and hybrid is not None:
+        try:
+            hits = hybrid.search(query, options)
+            if hits is not None:
+                logger.info("patient_education_search mode=hybrid hits=%d latency_ms=%.1f",
+                            len(hits), (perf_counter() - started) * 1000)
+                return hits
+        except TimeoutError:
+            logger.warning("patient_education_fallback reason=timeout")
+        except Exception as error:
+            logger.warning("patient_education_fallback reason=search_failed error_type=%s",
+                           type(error).__name__)
     try:
-        return _patient_retriever().search(query, k=config.RAG_TOP_K, min_score=config.RAG_MIN_SCORE)
+        hits = _patient_retriever().search(query, **options)
+        logger.info("patient_education_search mode=bm25 hits=%d latency_ms=%.1f",
+                    len(hits), (perf_counter() - started) * 1000)
+        return hits
     except Exception as error:
         logger.warning("patient_education_retrieval_failed error_type=%s", type(error).__name__)
         return []

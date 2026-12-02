@@ -66,6 +66,15 @@ RAG_MIN_SCORE = float(os.getenv("RAG_MIN_SCORE", "0.35"))
 #   vector 纯多语言向量（中文查询能命中英文块）
 #   hybrid 两路召回 + RRF 排名融合（默认）
 RAG_MODE = (os.getenv("RAG_MODE") or "hybrid").strip().lower()
+# 患者聊天默认混合检索。启动时预热，单次向量调用超时后使用 BM25。
+RAG_PATIENT_HYBRID_ENABLED = os.getenv("RAG_PATIENT_HYBRID_ENABLED", "1") == "1"
+RAG_PATIENT_QUERY_TIMEOUT = float(os.getenv("RAG_PATIENT_QUERY_TIMEOUT", "1.0"))
+if not 0 < RAG_PATIENT_QUERY_TIMEOUT < float("inf"):
+    raise ValueError("RAG_PATIENT_QUERY_TIMEOUT must be finite and positive")
+# 没有词面候选时，语义通道需有足够强的最佳匹配才返回条款。
+RAG_PATIENT_VECTOR_ONLY_GATE = float(os.getenv("RAG_PATIENT_VECTOR_ONLY_GATE", "0.86"))
+if not 0 <= RAG_PATIENT_VECTOR_ONLY_GATE <= 1:
+    raise ValueError("RAG_PATIENT_VECTOR_ONLY_GATE must be between 0 and 1")
 # 多语言向量模型。用 transformers 直接加载（AutoModel + mean pooling），
 # 不引入 sentence-transformers。换模型只改这里。
 RAG_VECTOR_MODEL = (os.getenv("RAG_VECTOR_MODEL") or "intfloat/multilingual-e5-small").strip()

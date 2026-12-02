@@ -35,6 +35,7 @@ from modules.eye_records.follow_up.router import router as eye_follow_up_router
 from modules.eye_records.growth_book.router import router as eye_growth_book_router
 from modules.chat import repository as chat_repository
 from modules.chat.router import router as chat_router
+from modules.knowledge.service import patient_education_lifespan
 from modules.user import sessions
 from modules.user.router import router as account_router
 from modules.visit_prep import repository as visit_prep_repository
@@ -68,7 +69,8 @@ async def setup_cache(app: FastAPI) -> AsyncIterator[None]:
         logger.warning("未配置平台模型（PLATFORM_LLM_API_KEY）：聊天生成不可用。")
 
     try:
-        yield
+        async with patient_education_lifespan():
+            yield
     finally:
         logger.info("Shutting down.")
 

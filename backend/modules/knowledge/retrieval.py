@@ -211,9 +211,11 @@ class VectorIndex:
     QUERY_PREFIX = "query: "
     PASSAGE_PREFIX = "passage: "
 
-    def __init__(self, chunks: list[Chunk], model_name: str | None = None) -> None:
+    def __init__(self, chunks: list[Chunk], model_name: str | None = None, *,
+                 store_namespace: str | None = None) -> None:
         self.chunks = chunks
         self.model_name = model_name or config.RAG_VECTOR_MODEL
+        self.store_namespace = store_namespace
         self._tokenizer = None
         self._model = None
         self._matrix: np.ndarray | None = None
@@ -246,22 +248,32 @@ class VectorIndex:
         with self._lock:
             if self._matrix is not None:
                 return
+            if self.store_namespace and not config.RAG_VECTOR_STORE_PATH:
+                raise ValueError("Scoped vector indexes require a Chroma snapshot directory")
             self._load()
             texts = [f"{self.PASSAGE_PREFIX}{c.title}\n{c.section}\n{c.text}" for c in self.chunks]
             ids = [c.id for c in self.chunks]
             store = None
             if config.RAG_VECTOR_STORE_PATH:
                 try:
+                    store_path = Path(config.RAG_VECTOR_STORE_PATH)
+                    if self.store_namespace:
+                        store_path /= self.store_namespace
+                    model_config = getattr(self._model, "config", None)
+                    revision = getattr(model_config, "_commit_hash", None) or config.RAG_VECTOR_REVISION
                     store = ChromaVectorStore(
-                        Path(config.RAG_VECTOR_STORE_PATH), self._encode_many, self.model_name,
+                        store_path, self._encode_many, self.model_name,
+                        revision=revision, dimension=getattr(model_config, "hidden_size", None),
                     )
                     encoded = store.sync(ids, texts, [self._metadata(c) for c in self.chunks])
                     if encoded:
                         print(f"[RAG] Chroma 新编码 {encoded}/{len(ids)} 条", file=sys.stderr)
-                    self._matrix = store.matrix(ids)
                     self._store = store
+                    self._matrix = store.matrix(ids)
                     return
                 except Exception as exc:  # noqa: BLE001 - 向量库不可用就退回内存编码
+                    if self.store_namespace:
+                        raise
                     print(f"[RAG] 向量库不可用，改用内存编码: {exc}", file=sys.stderr)
                     store = None
             self._matrix = self._encode_many(texts) if texts else np.empty((0, 0), dtype=np.float32)
@@ -308,6 +320,8 @@ class VectorIndex:
                 index_of = {chunk.id: i for i, chunk in enumerate(self.chunks)}
                 candidates = [index_of[key] for key in order if key in index_of]
             except Exception as exc:  # noqa: BLE001 - ANN 失败就退回全量比较
+                if self.store_namespace:
+                    raise
                 print(f"[RAG] Chroma 查询失败，退回全量比较：{exc}", file=sys.stderr)
         sims = self._matrix @ vector
         order = candidates if candidates is not None else sims.argsort()[::-1]
@@ -348,7 +362,8 @@ class Retriever:
     RELATIVE_FLOOR = 0.35
 
     def __init__(self, chunks: list[Chunk], mode: str | None = None,
-                 graph: GraphRetriever | None = None) -> None:
+                 graph: GraphRetriever | None = None, *,
+                 vector_index: VectorIndex | None = None, vector_only_gate: float | None = None) -> None:
         self.chunks = chunks
         self._graph = graph
         self._postings: dict[str, list[tuple[int, int]]] = {}
@@ -366,7 +381,8 @@ class Retriever:
                      for t, hits in self._postings.items()}
 
         self.mode = (mode or config.RAG_MODE).lower()
-        self._vector_index: VectorIndex | None = None
+        self._vector_index = vector_index
+        self._vector_only_gate = vector_only_gate
         self._vector_failed = False
         self._vector_lock = threading.Lock()
 
@@ -439,6 +455,8 @@ class Retriever:
         try:
             return index.search(q, k=k, min_score=config.RAG_VECTOR_MIN_SCORE)
         except Exception as exc:  # noqa: BLE001 - 向量不可用时退回 BM25，不让整条链路挂掉
+            if index.store_namespace:
+                raise
             print(f"[RAG] 向量检索失败，本次退回 BM25：{exc}", file=__import__("sys").stderr)
             self._vector_failed = True
             return []
@@ -725,6 +743,8 @@ class Retriever:
             if not vector_hits:
                 return bm25_hits[:k]
             if not bm25_hits:
+                if self._vector_only_gate is not None and vector_hits[0]["vector"] < self._vector_only_gate:
+                    return []
                 pool = self._diversify(vector_hits, wide)
                 return self._balance_by_lang(pool, k, gate=gate)
             merged = self._rrf([("bm25", bm25_hits), ("vector", vector_hits)], wide)

@@ -5,7 +5,7 @@
 和 .py 混在一起。
 
 - `corpus/`：可审阅的 Markdown 与指南 JSON；
-- `.cache/chroma/`：向量快照（`passages.json`、`vectors.npy`），可删可重建。
+- `.cache/chroma/`：可重建的向量快照，患者科普使用独立子目录。
 """
 
 from __future__ import annotations

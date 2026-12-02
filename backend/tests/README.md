@@ -27,6 +27,7 @@
 | --- | --- |
 | `test_corpus_metadata.py` | 条款元数据：缺失字段不自动变成"已审核"，患者教育材料不能支撑诊疗主题，条款级病种优先，`clause_fit` 只把明确矛盾判为不可用 |
 | `test_graphrag.py` | 图检索与文本检索：图谱构建、概念路径召回、向量缓存与语言配额 |
+| `test_patient_retrieval.py` | 患者混合检索开关、预热、失败和超时回退、Chroma 语料与模型版本隔离 |
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s backend/tests -p test_corpus_metadata.py

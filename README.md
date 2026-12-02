@@ -6,7 +6,7 @@ OcuPanel 是面向公众的在线 AI 眼科自助指引。登录后可整理眼�
 
 - 前端使用 React 和 Vite。
 - 后端使用 Python、FastAPI 和 Pydantic，数据存储使用 SQLite。
-- 对话接入 LangChain 和 OpenAI 兼容模型，知识检索使用 BM25，并支持向量检索。
+- 对话接入 LangChain 和 OpenAI 兼容模型，患者科普默认融合 BM25 和向量检索，向量通道不可用或超时时回退到 BM25。
 
 ## 项目总览
 
