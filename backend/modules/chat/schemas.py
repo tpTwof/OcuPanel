@@ -31,6 +31,8 @@ class MessageRequest(BaseModel):
     text: str = Field(default="", max_length=MAX_TEXT)
     # /suggest 沿用既有建议流程。
     want_advice: bool = False
+    # 中断恢复：长流程从已保存的步骤继续，只在同一消息 ID 上使用。
+    resume: bool = False
     skill: AttachmentSkill | None = None
     quote_message_id: str | None = Field(default=None, max_length=128)
     corrects_message_id: str | None = Field(default=None, max_length=128)

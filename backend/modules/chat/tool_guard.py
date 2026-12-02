@@ -22,6 +22,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from collections.abc import Callable
 from typing import Any, Literal, Sequence, get_args, get_origin
 
 from langchain.agents.middleware import AgentMiddleware, ToolCallRequest
@@ -72,6 +73,8 @@ class TurnPolicy:
     degraded: bool = False
     aborted: str | None = None
     failures: dict[str, int] = field(default_factory=dict)
+    # 步骤存档回调 (工具名, 参数, 结果)；失败只记日志，不影响回答。
+    on_step: Callable[[str, dict[str, Any], Any], None] | None = None
 
 
 def is_transient(exc: BaseException) -> bool:
@@ -150,6 +153,11 @@ class ToolGuardMiddleware(AgentMiddleware):
                 self._log(name, "aborted", attempts, started, len(repairs), type(exc).__name__)
                 raise ToolAbort(f"{name} 失败，且不允许降级") from exc
             self._log(name, "repaired" if repairs else "ok", attempts, started, len(repairs))
+            if self.policy.on_step is not None:
+                try:
+                    self.policy.on_step(name, args, result)
+                except Exception:  # noqa: BLE001 - 记账失败不能让整轮回答失败
+                    logger.warning("tool_step_record_failed tool=%s", name)
             return result
 
     def _fail(self, name: str) -> None:
