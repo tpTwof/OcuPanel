@@ -97,3 +97,7 @@
 ### 年龄相关黄斑变性影像
 
 「黄斑分析」只登记 `amd_macular_findings`，要求黄斑清楚可见。版本 `flair-amd-logit-margin-v1` 使用原始彩照，对比包含玻璃膜疣、视网膜色素变化的描述与对照描述，输出两者的 FLAIR 分数差。本地 `submit` 和 `status` 支持 `--task amd_macular_findings`。当前只展示影像评分和「复核阈值待定」，尚无独立阈值验证。
+
+### 病理性近视相关眼底改变
+
+「近视相关眼底分析」只登记 `pathologic_myopia_fundus`，要求黄斑和视盘清楚可见。版本 `flair-pathologic-myopia-logit-margin-v1` 对比后极部斑片状脉络膜视网膜萎缩与对照描述。本地 `submit` 和 `status` 支持 `--task pathologic_myopia_fundus`。网页显示评分及「复核阈值待定」。[PALM 原始数据论文](https://www.nature.com/articles/s41597-024-02911-2)

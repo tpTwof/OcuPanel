@@ -7,7 +7,7 @@ test('only a standalone leading command activates a chat skill', () => {
   assert.deepEqual(chatSkillInput('  /ocr\n第 2 页'), { skill: 'ocr', text: '第 2 页' })
   assert.deepEqual(chatSkillInput('/fundusx'), { skill: undefined, text: '/fundusx' })
   assert.deepEqual(chatSkillInput('试试 /fundus'), { skill: undefined, text: '试试 /fundus' })
-  for (const skill of ['fundus_vascular', 'fundus_optic_disc', 'fundus_macular']) {
+  for (const skill of ['fundus_vascular', 'fundus_optic_disc', 'fundus_macular', 'fundus_myopia']) {
     assert.deepEqual(chatSkillInput(`/${skill} 待分析`), { skill, text: '待分析' })
   }
 })
