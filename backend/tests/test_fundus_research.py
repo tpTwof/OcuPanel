@@ -18,7 +18,8 @@ from core.exceptions import ApplicationError
 from modules.chat.image_review import CLASSIFY_IMAGE
 from modules.chat.tools import TurnTools
 from modules.files import repository, service as files
-from modules.fundus_research import amd, glaucoma, jobs, pathologic_myopia, repository as job_repository
+from modules.fundus_research import amd, glaucoma, jobs, pathologic_myopia, retinitis_pigmentosa
+from modules.fundus_research import repository as job_repository
 from modules.fundus_research.chat import wait_for_research
 from modules.fundus_research.evaluation import Sample, calibrate, evaluate, validate_manifest
 from modules.fundus_research.flair import MODEL_REVISION, PREPROCESS_VERSION
@@ -214,6 +215,7 @@ class AttachmentResearchTests(ApiTestCase):
             ("fundus_optic_disc", glaucoma.TASK, glaucoma.VERSION, "视盘"),
             ("fundus_macular", amd.TASK, amd.VERSION, "黄斑"),
             ("fundus_myopia", pathologic_myopia.TASK, pathologic_myopia.VERSION, "黄斑、视盘"),
+            ("fundus_peripheral", retinitis_pigmentosa.TASK, retinitis_pigmentosa.VERSION, "周边视网膜"),
         )
 
         with patch("core.config.FUNDUS_RESEARCH_ASSETS", "assets"), patch(
@@ -237,6 +239,8 @@ class AttachmentResearchTests(ApiTestCase):
                             events = self._fundus_events(attachment, f"{skill}-{view_status}", skill=skill)
                         self.assertEqual(events[-1]["type"], "done")
                         self.assertIn(f"清楚看见：{views}。", client.vision.call_args.args[0])
+                        if skill == "fundus_peripheral":
+                            self.assertIn("普通中央眼底照输出 missing", client.vision.call_args.args[0])
                         message = events[-1]["data"]["assistant_message"]["text"]
                         if view_status == "adequate":
                             self.assertIn("影像评分 0.3300", message)
