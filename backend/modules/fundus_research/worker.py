@@ -1,13 +1,18 @@
 """Run local FLAIR work with a deadline outside the HTTP process."""
 
 from dataclasses import replace
+from functools import partial
 from multiprocessing import get_context
 from pathlib import Path
 from time import monotonic, sleep
 
+from core import config
+
+from . import glaucoma
 from .flair import FlairScorer
-from .jobs import active_task_version, run_next
+from .jobs import run_next
 from .linear_probe import PROBE_VERSION, build_scorer
+from .patient_result import active_task_version
 from .service import TASK_VERSION, ResearchResult, score_photos
 
 
@@ -16,13 +21,16 @@ def _infer(send, assets: Path, attachment_id: str, photo: bytes, task_version: s
         from torch import set_num_threads
 
         set_num_threads(4)
+        if task_version == glaucoma.VERSION:
+            return glaucoma.build_scorer(FlairScorer(assets, extra_prompts=glaucoma.PROMPTS))(images)
         flair = FlairScorer(assets)
         scorer = build_scorer(flair) if task_version == PROBE_VERSION else flair
         return scorer(images)
 
     with send:
         result, = score_photos([(attachment_id, photo)], score)
-        send.send(replace(result, task_version=task_version))
+        task = glaucoma.TASK if task_version == glaucoma.VERSION else result.task
+        send.send(replace(result, task_version=task_version, task=task))
 
 
 def infer_with_deadline(assets: Path, attachment_id: str, photo: bytes, timeout: float, *,
@@ -52,13 +60,15 @@ def infer_with_deadline(assets: Path, attachment_id: str, photo: bytes, timeout:
 
 
 def work(assets: Path, timeout: float, *, once: bool) -> None:
-    task_version = active_task_version()
-
-    def infer(attachment_id, photo):
-        return infer_with_deadline(assets, attachment_id, photo, timeout, task_version=task_version)
-
+    versions = (active_task_version(), glaucoma.VERSION) if config.FUNDUS_RESEARCH_GLAUCOMA else (active_task_version(),)
     while True:
-        processed = run_next(infer, timeout, task_version=task_version)
+        processed = False
+        for version in versions:
+            infer = partial(infer_with_deadline, assets, timeout=timeout, task_version=version)
+            if run_next(infer, timeout, task_version=version):
+                processed = True
+                if once:
+                    return
         if once:
             return
         if not processed:

@@ -10,10 +10,10 @@ from time import perf_counter
 
 from core import config, db
 from core.exceptions import ApplicationError
-from modules.fundus_research import jobs, worker
+from modules.fundus_research import glaucoma, jobs, worker
 from modules.fundus_research.evaluation import Sample, calibrate, evaluate, validate_manifest
 from modules.fundus_research.flair import MODEL_REVISION, FlairScorer
-from modules.fundus_research.service import ResearchResult, check_attachment, score_photos
+from modules.fundus_research.service import TASK, ResearchResult, check_attachment, score_photos
 
 
 def _jsonl(path: Path):
@@ -78,9 +78,9 @@ def _run_queue_command(args) -> None:
         return
     ref = (args.user, args.session, args.attachment)
     if args.command == "status":
-        _emit(jobs.status(*ref))
+        _emit(jobs.status(*ref, task=args.task))
     else:
-        _emit(jobs.submit(*ref, retry=args.retry, missing_required_field=args.missing_required_field))
+        _emit(jobs.submit(*ref, retry=args.retry, missing_required_field=args.missing_required_field, task=args.task))
 
 
 def main() -> int:
@@ -96,7 +96,9 @@ def main() -> int:
     action = submit.add_mutually_exclusive_group()
     action.add_argument("--retry", action="store_true")
     action.add_argument("--missing-required-field", action="store_true")
-    commands.add_parser("status", parents=[attachment_ref])
+    status = commands.add_parser("status", parents=[attachment_ref])
+    for command in (submit, status):
+        command.add_argument("--task", choices=(TASK, glaucoma.TASK), default=TASK)
     run_worker = commands.add_parser("worker", parents=[database])
     run_worker.add_argument("--assets", default=config.FUNDUS_RESEARCH_ASSETS)
     run_worker.add_argument("--timeout", type=float, default=60)

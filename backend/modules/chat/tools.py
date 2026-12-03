@@ -23,6 +23,7 @@ from modules.chat.llm import LLMClient
 from modules.chat.tool_guard import TurnPolicy
 from modules.files import service as files
 from modules.files.ocr import image_for_ocr
+from modules.fundus_research import glaucoma
 from modules.fundus_research.chat import enqueue_research_if_enabled
 from modules.fundus_research.patient_result import load_patient_release
 from modules.knowledge.patient_evidence import PatientEvidenceSearch
@@ -109,14 +110,29 @@ class TurnTools:
 
         result = review_image(recognize, progress)
         view_status = None
+        glaucoma_view = None
         if result["eligible_for_fundus_review"] is True and config.FUNDUS_RESEARCH_ASSETS:
-            release = load_patient_release()
-            if release and release.vision_model == self.client.model:
+            release = load_patient_release(vision_model=self.client.model)
+            required_views = ("macula", "optic_disc") if config.FUNDUS_RESEARCH_LINEAR_PROBE else ()
+            if release:
+                required_views = release.required_views
+                result["patient_release_fingerprint"] = release.fingerprint
+            if required_views:
                 if progress:
                     progress("照片已通过一般画质检查，正在确认本次检查所需区域是否可见。")
-                view_status = check_fundus_views(recognize, release.required_views)
+                view_status = check_fundus_views(recognize, required_views)
                 result["patient_view_status"] = view_status if view_status in {"adequate", "missing"} else "uncertain"
-                result["patient_release_fingerprint"] = release.fingerprint
+            if config.FUNDUS_RESEARCH_GLAUCOMA:
+                glaucoma_release = load_patient_release(glaucoma.TASK, vision_model=self.client.model)
+                if glaucoma_release:
+                    result["glaucoma_release_fingerprint"] = glaucoma_release.fingerprint
+                if view_status == "adequate" and "optic_disc" in required_views:
+                    glaucoma_view = "adequate"
+                else:
+                    if progress:
+                        progress("正在确认视盘是否清晰可见。")
+                    glaucoma_view = check_fundus_views(recognize, glaucoma.REQUIRED_VIEWS)
+                result["glaucoma_view_status"] = glaucoma_view if glaucoma_view in {"adequate", "missing"} else "uncertain"
         with db.transaction():
             files.record_fundus_review(
                 self.user_id, self.session_id, attachment_id, data,
@@ -126,6 +142,12 @@ class TurnTools:
                 job_id = enqueue_research_if_enabled(self.user_id, self.session_id, attachment_id, started_at)
                 if job_id:
                     result["research_job_id"] = job_id
+            if glaucoma_view == "adequate":
+                job_id = enqueue_research_if_enabled(
+                    self.user_id, self.session_id, attachment_id, started_at, task=glaucoma.TASK,
+                )
+                if job_id:
+                    result["glaucoma_job_id"] = job_id
         return {"name": name, **result}
 
     def ocr(self, attachment_id: str, page: int = 1) -> dict:

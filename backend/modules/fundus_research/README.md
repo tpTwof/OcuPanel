@@ -1,6 +1,6 @@
 # 眼底研究推理
 
-研究入口是 `python -m tools.fundus_research`，运行目录为 `backend`。聊天在等待后台任务时可展示流式进展，按发布配置给出患者结果或研发完成状态。
+本地查询入口是 `python -m tools.fundus_research`，运行目录为 `backend`。聊天在等待后台任务时可展示流式进展。开发阶段，患者聊天和本地 `status` 使用同一个后台任务的实际分数和对应阈值。
 
 ## 模型资产
 
@@ -32,7 +32,7 @@
 
 在后端、worker 和本地查询终端同时设置 `FUNDUS_RESEARCH_LINEAR_PROBE=1`，在后台任务中使用冻结的 FLAIR 线性分类器 `flair-dr-linear-probe-v1`。默认值为 `0`，后台运行原始提示词打分。任务按分类器版本持久化和领取，研发人员可用相同配置查询对应版本的记录。独立的 `attachment` 与 `dataset` 命令仍使用原始提示词评分。
 
-线性分类器在同一 FLAIR 图像特征上应用仓库内固化并校验的参数。达到 `0.2282363966360309` 时，`status` 的 `signal` 为 `meets_threshold`。阈值以下为 `unresolved`，无法判读或失败时为空。聊天默认反馈研发任务状态，也可通过匹配的试用配置展示患者结果。[跨来源实测](../../../docs/眼底分析/业务规范.md#第三轮实测与发布状态)
+线性分类器在同一 FLAIR 图像特征上应用仓库内固化并校验的参数。冻结阈值为 `0.2282363966360309`。达到阈值时，`status` 的 `signal` 为 `meets_threshold`，阈值以下为 `unresolved`，无法判读或失败时为空。聊天按同一阈值显示评分及比较结果。[跨来源实测](../../../docs/眼底分析/第二层模型检查.md#第三轮实测与发布状态)
 
 ### 独立单图与数据集验证
 
@@ -58,9 +58,9 @@
 
 [调研与验收计划](../../../docs/眼底分析/第二层视觉模型调研.md)
 
-### 患者结果发布
+### 可选阈值档案
 
-在独立标注集验证当前单图工作流后，可设置 `FUNDUS_PATIENT_RELEASE` 指向验收通过的发布 JSON。默认留空。发布 JSON 必须包含以下字段：
+在独立标注集验证当前单图工作流后，可设置 `FUNDUS_PATIENT_RELEASE` 指向对应的阈值档案。变量沿用现有名称。空值时，冻结糖网分类器仍使用自身的试用阈值。原始提示词分数显示「复核阈值待定」。档案包含以下字段：
 
 | 字段 | 内容 |
 | --- | --- |
@@ -71,11 +71,11 @@
 | `required_views` | 验收定义的必要区域，从 `macula`、`optic_disc` 中选择 |
 | `threshold` | 在验证集冻结、通过独立测试集验收的有限数值 |
 
-第一层放行并确认任务视野后，服务等待同一原图的推理结果。达到阈值和低于阈值分别使用核准的患者文案，原始分数继续供研发查询。患者回复在发出前复核原图、模型版本与发布配置，并在消息中记录发布标识。配置撤回后，新请求恢复研发结果状态，既有消息可追溯到原发布版本。发布 JSON 的验收报告引用供运营追溯，服务按配置和模型身份执行判定。
+第一层放行并确认任务所需视野后，服务等待同一原图的推理结果。发送回复前复核原图和任务评分。应用阈值档案时，服务同时核对版本与指纹，并把标识保存在消息中。撤回可选档案后，新请求仍显示实际评分，回到项目自身的阈值状态。
 
-### 患者试用结果
+### 糖网冻结分类器的阈值档案
 
-网页后端与 worker 都设置 `FUNDUS_RESEARCH_LINEAR_PROBE=1`。网页后端的 `FUNDUS_PATIENT_RELEASE` 指向试用 JSON，沿用上表的字段，填写以下试用值：
+网页后端与 worker 都设置 `FUNDUS_RESEARCH_LINEAR_PROBE=1`。如需记录额外的阈值档案标识，网页后端的 `FUNDUS_PATIENT_RELEASE` 可指向 JSON，沿用上表的字段，填写以下值：
 
 | 字段 | 试用值 |
 | --- | --- |
@@ -86,4 +86,10 @@
 | `required_views` | `["macula", "optic_disc"]` |
 | `threshold` | `0.2282363966360309` |
 
-`vision_model` 填当前环境用于类型、画质和视野检查的模型 ID。试用文案分别显示「提示值得眼科医生复核」或「暂时无法给出可靠判读」。消息状态分别为 `trial_review_suggested` 和 `trial_inconclusive`。清空 `FUNDUS_PATIENT_RELEASE` 可关闭新消息的患者试用结果。
+`vision_model` 填当前环境用于类型、画质和视野检查的模型 ID。试用文案显示评分与阈值，并说明「达到复核阈值，提示值得眼科医生复核」或「未达到复核阈值，本次仍无法据此排除相关病变」。消息状态分别为 `trial_review_suggested` 和 `trial_inconclusive`。
+
+### 青光眼相关视盘影像
+
+在后端和 worker 同时设置 `FUNDUS_RESEARCH_GLAUCOMA=1`。第一层放行后，聊天为视盘清楚可见的原图登记独立任务 `glaucoma_optic_disc`，版本为 `flair-glaucoma-logit-margin-v1`。分数来自固定 FLAIR 权重下，视杯凹陷伴神经网膜缘变薄的描述与正常视盘描述的相似度差。研发人员可在 `submit` 和 `status` 中加 `--task glaucoma_optic_disc`。手动登记时由研发人员确认视盘可见；缺失时加 `--missing-required-field`。
+
+青光眼当前没有内置阈值。未配置 `FUNDUS_GLAUCOMA_PATIENT_RELEASE` 时，患者聊天和本地查询都显示分数，结果状态为 `threshold_pending`。通过独立验证后，可用该变量指向阈值档案，`task`、`task_version` 填上述值，`required_views` 填 `["optic_disc"]`，其他字段沿用前文格式。糖网和青光眼可在同一条回复里显示。某项所需视野不足时，仍可返回其他项目的结果。
