@@ -10,7 +10,8 @@ from time import perf_counter
 
 from core import config, db
 from core.exceptions import ApplicationError
-from modules.fundus_research import glaucoma, jobs, worker
+from modules.fundus_research import jobs, worker
+from modules.fundus_research.catalog import PROMPT_TASKS
 from modules.fundus_research.evaluation import Sample, calibrate, evaluate, validate_manifest
 from modules.fundus_research.flair import MODEL_REVISION, FlairScorer
 from modules.fundus_research.service import TASK, ResearchResult, check_attachment, score_photos
@@ -98,7 +99,7 @@ def main() -> int:
     action.add_argument("--missing-required-field", action="store_true")
     status = commands.add_parser("status", parents=[attachment_ref])
     for command in (submit, status):
-        command.add_argument("--task", choices=(TASK, glaucoma.TASK), default=TASK)
+        command.add_argument("--task", choices=(TASK, *PROMPT_TASKS), default=TASK)
     run_worker = commands.add_parser("worker", parents=[database])
     run_worker.add_argument("--assets", default=config.FUNDUS_RESEARCH_ASSETS)
     run_worker.add_argument("--timeout", type=float, default=60)

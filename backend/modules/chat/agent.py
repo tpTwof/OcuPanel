@@ -15,6 +15,7 @@ import json
 
 from modules.chat.schemas import AttachmentSkill
 from modules.chat.transcript import history
+from modules.fundus_research.catalog import FUNDUS_SKILLS
 
 CHAT = (
     "你是 OcuPanel 的在线眼科健康助手。用患者能懂的话回答，需要时调用工具："
@@ -76,8 +77,8 @@ ADVICE = (
 
 
 def system_prompt(advice: bool, skill: AttachmentSkill | None = None) -> str:
-    if skill == "fundus":
-        return SKILL_PROMPTS[skill]
+    if skill in FUNDUS_SKILLS:
+        return SKILL_PROMPTS["fundus"]
     if skill:
         return CHAT + "\n\n" + SKILL_PROMPTS[skill]
     if advice:
@@ -100,7 +101,7 @@ def build_messages(messages: list[dict], request, attachments: list[dict],
                    referenced: dict | None, *, skill_results: list[dict] | None = None,
                    run_context: dict | None = None,
                    history_messages: list[dict] | None = None) -> list[dict]:
-    if request.skill == "fundus":
+    if request.skill in FUNDUS_SKILLS:
         return [{"role": "user", "content": json.dumps({"skill_results": skill_results}, ensure_ascii=False)}]
     context = {
         "message": request.text,

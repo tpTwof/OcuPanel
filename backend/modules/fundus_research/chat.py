@@ -7,7 +7,8 @@ from core import config
 from core.exceptions import ApplicationError
 from modules.files.service import approved_fundus_photo, fundus_research_photo
 
-from . import glaucoma, repository
+from . import repository
+from .catalog import label_for
 from .jobs import submit_in_transaction
 from .patient_result import interpret, matching_release
 from .service import TASK
@@ -59,7 +60,7 @@ def wait_for_research(user_id: str, session_id: str, attachment_id: str, job_id:
         if now >= deadline:
             return {"research_status": "retry"}
         if progress and state != last_state and (state == "running" or now - started >= 2):
-            name = "视盘影像" if job["task"] == glaucoma.TASK else "糖网影像"
+            name = label_for(job["task"])
             progress(f"照片可用于后续检查，{name}检查正在等待开始。" if state == "queued"
                      else f"照片已通过画质检查，正在进行{name}相关分析。")
             last_state = state

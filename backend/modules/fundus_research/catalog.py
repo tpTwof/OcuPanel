@@ -1,0 +1,41 @@
+"""The photo tasks available to each eye-analysis skill."""
+
+from dataclasses import dataclass
+from typing import Literal
+
+from core import config
+
+from . import glaucoma
+from .service import TASK
+
+
+@dataclass(frozen=True)
+class PromptTask:
+    version: str
+    label: str
+    views: tuple[str, ...]
+    prompts: tuple[str, str]
+
+
+PROMPT_TASKS = {
+    glaucoma.TASK: PromptTask(glaucoma.VERSION, "青光眼相关视盘影像信号", glaucoma.REQUIRED_VIEWS, glaucoma.PROMPTS),
+}
+
+FundusSkill = Literal["fundus", "fundus_vascular", "fundus_optic_disc"]
+
+FUNDUS_SKILLS = {
+    "fundus": ("眼底分析", (TASK,)),
+    "fundus_vascular": ("眼底血管分析", (TASK,)),
+    "fundus_optic_disc": ("视盘与视神经分析", (glaucoma.TASK,)),
+}
+
+
+def tasks_for(skill: FundusSkill) -> tuple[str, ...]:
+    tasks = FUNDUS_SKILLS[skill][1]
+    if skill == "fundus" and config.FUNDUS_RESEARCH_GLAUCOMA:
+        return *tasks, glaucoma.TASK
+    return tasks
+
+
+def label_for(task: str) -> str:
+    return "糖网相关影像信号" if task == TASK else PROMPT_TASKS[task].label

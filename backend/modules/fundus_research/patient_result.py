@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 from core import config
 
 from . import glaucoma
+from .catalog import label_for
 from .flair import MODEL_REVISION, PREPROCESS_VERSION
 from .linear_probe import PROBE_THRESHOLD, PROBE_VERSION
 from .service import TASK, TASK_VERSION
@@ -59,8 +60,10 @@ class PatientRelease(BaseModel):
 
 def load_patient_release(task: str = TASK, *, vision_model: str | None = None) -> PatientRelease | None:
     if task == glaucoma.TASK:
-        path = config.FUNDUS_GLAUCOMA_PATIENT_RELEASE if config.FUNDUS_RESEARCH_GLAUCOMA else ""
+        path = config.FUNDUS_GLAUCOMA_PATIENT_RELEASE
         version = glaucoma.VERSION
+    elif task != TASK:
+        return None
     else:
         path = config.FUNDUS_PATIENT_RELEASE
         version = active_task_version()
@@ -118,7 +121,7 @@ def interpret(job, release: PatientRelease | None) -> dict | None:
         signal = "signal_detected" if score >= threshold else "signal_not_detected"
     else:
         signal = "trial_review_suggested" if score >= threshold else "trial_inconclusive"
-    label = "青光眼相关视盘影像信号" if job["task"] == glaucoma.TASK else "糖网相关影像信号"
+    label = label_for(job["task"])
     result = {
         "research_status": signal,
         "approved_reply": trial_reply(label, score, threshold),

@@ -7,17 +7,18 @@ from core import db
 from core.exceptions import ApplicationError
 from modules.files.service import approved_fundus_photo
 
-from . import glaucoma, repository
+from . import repository
+from .catalog import PROMPT_TASKS
 from .flair import MODEL_REVISION, PREPROCESS_VERSION
 from .patient_result import active_task_version, matching_release, score_threshold
 from .service import TASK, ResearchResult
 
 
 def _task_version(task: str) -> str:
-    if task == glaucoma.TASK:
-        return glaucoma.VERSION
     if task == TASK:
         return active_task_version()
+    if task in PROMPT_TASKS:
+        return PROMPT_TASKS[task].version
     raise ValueError("未知眼底分析任务")
 
 

@@ -1,10 +1,12 @@
 export const CHAT_SKILLS = [
   { id: 'suggest', name: 'suggest', description: 'Get eye health advice and guidance on when to seek care' },
   { id: 'ocr', name: 'OCR 识别', description: 'Extract text from photos, screenshots, or scanned PDFs' },
-  { id: 'fundus', name: '眼底分析', description: 'Analyze one color fundus photo' },
+  { id: 'fundus', name: '眼底分析', description: 'Analyze one color fundus photo', fundus: true },
+  { id: 'fundus_vascular', name: '眼底血管分析', description: '检查糖网相关影像信号', fundus: true },
+  { id: 'fundus_optic_disc', name: '视盘与视神经分析', description: '检查青光眼相关视盘影像信号', fundus: true },
 ]
 
-const command = /^\s*\/(suggest|ocr|fundus)(?=\s|$)\s*/
+const command = new RegExp(`^\\s*\\/(${CHAT_SKILLS.map(({ id }) => id).join('|')})(?=\\s|$)\\s*`)
 
 export function chatSkillInput(value) {
   const match = command.exec(value)

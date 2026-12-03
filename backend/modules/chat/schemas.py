@@ -10,12 +10,13 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from core import config
+from modules.fundus_research.catalog import FundusSkill
 
 # 单条输入上限：留得下粘贴的检查单，仍拒绝超长输入，避免尾部的危险表达被静默截断。
 MAX_TEXT = config.CHAT_INPUT_MAX_CHARS
 # 附件 ID 由 files 模块生成（secrets.token_hex(16)[:20]），这里放宽到 40 留有余量。
 AttachmentId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
-AttachmentSkill = Literal["ocr", "fundus"]
+AttachmentSkill = Literal["ocr"] | FundusSkill
 
 
 class SessionRequest(BaseModel):

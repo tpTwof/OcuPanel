@@ -32,6 +32,7 @@ from modules.conversation import service as conversations
 from modules.files import service as files
 from modules.files.repository import list_session_attachments
 from modules.fundus_research import glaucoma
+from modules.fundus_research.catalog import FUNDUS_SKILLS, label_for
 from modules.fundus_research.chat import confirm_patient_result, wait_for_research
 from modules.fundus_research.service import TASK as RETINOPATHY_TASK
 from modules.user.models import User
@@ -122,7 +123,7 @@ def _validate_input(session_id: str, payload: MessageRequest, user: User) -> dic
         if payload.skill:
             suffixes.append(PureWindowsPath(attachment["file_name"]).suffix.lower())
     image_types = {".jpeg", ".jpg", ".png"}
-    if payload.skill == "fundus" and (len(suffixes) != 1 or suffixes[0] not in image_types):
+    if payload.skill in FUNDUS_SKILLS and (len(suffixes) != 1 or suffixes[0] not in image_types):
         raise ApplicationError(422, "眼底分析需要一张 JPEG 或 PNG 图片")
     if payload.skill == "ocr" and (not suffixes or set(suffixes) - (image_types | {".pdf"})):
         raise ApplicationError(422, "OCR 识别需要 JPEG、PNG 图片或 PDF 附件")
@@ -189,14 +190,17 @@ def _record_skill_step(run_id: str | None, step_key: str, output: dict) -> None:
 def _skill_results(payload: MessageRequest, attachments: list[dict], tools: TurnTools,
                    run_id: str | None = None,
                    progress: Callable[[str], None] | None = None) -> list[dict] | None:
-    if payload.skill == "fundus":
+    if payload.skill in FUNDUS_SKILLS:
         attachment_id, = payload.attachment_ids
-        step_key = f"fundus:{attachment_id}"
+        step_key = f"{payload.skill}:{attachment_id}"
         cached = _cached_step(run_id, step_key)
         if cached is not None:
             return [cached]
         logger.info("chat_attachment_skill skill=fundus")
-        result = tools.inspect_image(attachment_id, progress=progress) if progress else tools.inspect_image(attachment_id)
+        options = {"progress": progress} if progress else {}
+        if payload.skill != "fundus":
+            options["skill"] = payload.skill
+        result = tools.inspect_image(attachment_id, **options)
         if "image_type" in result:
             result["image_type_label"] = {
                 "fundus": "已确认是单眼彩色眼底照",
@@ -289,37 +293,45 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
         policy.document_ids = frozenset(item["attachment_id"] for item in documents)
         if run_id:
             policy.on_step = _step_recorder(run_id)
-        bound = () if payload.skill == "fundus" else tools.bind(
+        is_fundus = payload.skill in FUNDUS_SKILLS
+        bound = () if is_fundus else tools.bind(
             policy.document_ids,
             original_question=payload.text,
             referenced_question=reference["text"] if reference and reference["role"] == "user" else "",
         )
-        narration = FundusProgress(client, on_progress) if payload.skill == "fundus" and on_progress else None
+        narration = FundusProgress(client, on_progress) if is_fundus and on_progress else None
         patient_result = None
         additional_results = []
         approved_reply = None
         try:
             progress = narration.report if narration else None
             skill_results = _skill_results(payload, selected, tools, run_id, progress) if payload.skill else None
-            if payload.skill == "fundus":
+            if is_fundus:
                 findings, = skill_results
-                deadline = monotonic() + 70
-                result = _finish_fundus(findings, payload, tools, run_id, progress, deadline=deadline)
-                patient_result = _fundus_release_record(result)
-                if findings.get("glaucoma_view_status"):
-                    other = _finish_fundus(findings, payload, tools, run_id, progress, deadline=deadline,
-                                           glaucoma_task=True)
-                    glaucoma_result = _fundus_release_record(other)
-                    if glaucoma_result:
-                        additional_results.append({"task": glaucoma.TASK, **glaucoma_result})
-                    approved_reply = "\n\n".join((
-                        _fundus_item_text("糖网相关影像信号", result),
-                        _fundus_item_text("青光眼相关视盘影像信号", other),
-                    ))
+                checks = _fundus_checks(findings)
+                if checks:
+                    deadline = monotonic() + 70
+                    replies = []
+                    for task, check in checks.items():
+                        result = _finish_fundus(check, payload, tools, run_id, progress, deadline=deadline)
+                        record = _fundus_release_record(result)
+                        if task == RETINOPATHY_TASK:
+                            patient_result = record
+                        elif record:
+                            additional_results.append({"task": task, **record})
+                        replies.append(_fundus_item_text(label_for(task), result))
+                if checks and (len(checks) > 1 or payload.skill != "fundus"):
+                    if payload.skill != "fundus":
+                        replies.insert(0, FUNDUS_SKILLS[payload.skill][0])
+                    approved_reply = "\n\n".join(replies)
                     skill_results = [{"approved_reply": approved_reply}]
-                else:
+                elif checks:
                     approved_reply = result.get("approved_reply")
                     skill_results = [result]
+                elif findings.get("eligible_for_fundus_review"):
+                    skill_results = [{"research_status": "unavailable"}]
+                else:
+                    skill_results = [{key: value for key, value in findings.items() if key != "name"}]
         finally:
             if narration:
                 narration.close()
@@ -390,20 +402,33 @@ def _fundus_item_text(label: str, result: dict) -> str:
     return f"{label}。{reason}"
 
 
-def _finish_fundus(result: dict, payload: MessageRequest, tools: TurnTools, run_id: str | None,
-                   progress: Callable[[str], None] | None, *, deadline: float, glaucoma_task: bool = False) -> dict:
-    if not result.get("eligible_for_fundus_review"):
-        return {key: value for key, value in result.items() if key != "name"}
-    if glaucoma_task:
-        job_id = result.get("glaucoma_job_id")
-        view_status = result.get("glaucoma_view_status")
-        release_fingerprint = result.get("glaucoma_release_fingerprint")
-        region = "视盘"
-    else:
-        job_id = result.get("research_job_id")
-        view_status = result.get("patient_view_status")
-        release_fingerprint = result.get("patient_release_fingerprint")
-        region = "本次检查需要的眼底区域"
+def _fundus_checks(findings: dict) -> dict:
+    if "fundus_checks" in findings:
+        return findings["fundus_checks"]
+    # Pending turns saved by earlier builds can still be resumed.
+    checks = {}
+    if findings.get("research_job_id") or findings.get("patient_view_status"):
+        checks[RETINOPATHY_TASK] = {
+            "job_id": findings.get("research_job_id"),
+            "view_status": findings.get("patient_view_status"),
+            "release_fingerprint": findings.get("patient_release_fingerprint"),
+        }
+    if findings.get("glaucoma_view_status"):
+        checks[glaucoma.TASK] = {
+            "job_id": findings.get("glaucoma_job_id"),
+            "view_status": findings.get("glaucoma_view_status"),
+            "release_fingerprint": findings.get("glaucoma_release_fingerprint"),
+            "region": "视盘",
+        }
+    return checks
+
+
+def _finish_fundus(check: dict, payload: MessageRequest, tools: TurnTools, run_id: str | None,
+                   progress: Callable[[str], None] | None, *, deadline: float) -> dict:
+    job_id = check.get("job_id")
+    view_status = check.get("view_status")
+    release_fingerprint = check.get("release_fingerprint")
+    region = check.get("region") or "本次检查需要的眼底区域"
     if view_status == "missing":
         return {"research_status": "ungradable", "research_reason": f"照片未清楚显示{region}"}
     if view_status == "uncertain":
@@ -480,7 +505,9 @@ def _save_reply(session: dict, payload: MessageRequest, digest: str, text: str,
     session_id = session["session_id"]
     delivered = advice and agent.is_advice(text)
     repository.remove_failed_attempt(session_id, payload.client_message_id)
-    fallback = {"ocr": "OCR 识别", "fundus": "眼底分析"}.get(payload.skill, "发送了一份资料")
+    fallback = FUNDUS_SKILLS[payload.skill][0] if payload.skill in FUNDUS_SKILLS else (
+        "OCR 识别" if payload.skill == "ocr" else "发送了一份资料"
+    )
     submitted = repository.add_message(
         session_id, role="user", kind="input",
         text=payload.text or fallback,
