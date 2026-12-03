@@ -18,7 +18,7 @@ from core.exceptions import ApplicationError
 from modules.chat.image_review import CLASSIFY_IMAGE
 from modules.chat.tools import TurnTools
 from modules.files import repository, service as files
-from modules.fundus_research import amd, glaucoma, jobs, repository as job_repository
+from modules.fundus_research import amd, glaucoma, jobs, pathologic_myopia, repository as job_repository
 from modules.fundus_research.chat import wait_for_research
 from modules.fundus_research.evaluation import Sample, calibrate, evaluate, validate_manifest
 from modules.fundus_research.flair import MODEL_REVISION, PREPROCESS_VERSION
@@ -213,6 +213,7 @@ class AttachmentResearchTests(ApiTestCase):
             ("fundus_vascular", TASK, PROBE_VERSION, "黄斑、视盘"),
             ("fundus_optic_disc", glaucoma.TASK, glaucoma.VERSION, "视盘"),
             ("fundus_macular", amd.TASK, amd.VERSION, "黄斑"),
+            ("fundus_myopia", pathologic_myopia.TASK, pathologic_myopia.VERSION, "黄斑、视盘"),
         )
 
         with patch("core.config.FUNDUS_RESEARCH_ASSETS", "assets"), patch(

@@ -5,7 +5,7 @@ from typing import Literal
 
 from core import config
 
-from . import amd, glaucoma
+from . import amd, glaucoma, pathologic_myopia
 from .service import TASK
 
 
@@ -20,15 +20,19 @@ class PromptTask:
 PROMPT_TASKS = {
     glaucoma.TASK: PromptTask(glaucoma.VERSION, "青光眼相关视盘影像信号", glaucoma.REQUIRED_VIEWS, glaucoma.PROMPTS),
     amd.TASK: PromptTask(amd.VERSION, "年龄相关黄斑变性影像信号", amd.REQUIRED_VIEWS, amd.PROMPTS),
+    pathologic_myopia.TASK: PromptTask(
+        pathologic_myopia.VERSION, "病理性近视相关眼底改变", pathologic_myopia.REQUIRED_VIEWS, pathologic_myopia.PROMPTS,
+    ),
 }
 
-FundusSkill = Literal["fundus", "fundus_vascular", "fundus_optic_disc", "fundus_macular"]
+FundusSkill = Literal["fundus", "fundus_vascular", "fundus_optic_disc", "fundus_macular", "fundus_myopia"]
 
 FUNDUS_SKILLS = {
     "fundus": ("眼底分析", (TASK,)),
     "fundus_vascular": ("眼底血管分析", (TASK,)),
     "fundus_optic_disc": ("视盘与视神经分析", (glaucoma.TASK,)),
     "fundus_macular": ("黄斑分析", (amd.TASK,)),
+    "fundus_myopia": ("近视相关眼底分析", (pathologic_myopia.TASK,)),
 }
 
 
