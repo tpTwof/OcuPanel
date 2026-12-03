@@ -1,8 +1,13 @@
 """Offline regression cases for the second-layer research workflow."""
 
 import io
+import json
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
 from unittest.mock import Mock, patch
 
 from PIL import Image
@@ -13,8 +18,14 @@ from core.exceptions import ApplicationError
 from modules.chat.image_review import CLASSIFY_IMAGE
 from modules.chat.tools import TurnTools
 from modules.files import repository, service as files
-from modules.fundus_research.evaluation import Sample, evaluate, validate_manifest
-from modules.fundus_research.service import TASK, UnreadablePhoto, check_attachment, score_photos
+from modules.fundus_research import jobs, repository as job_repository
+from modules.fundus_research.chat import wait_for_research
+from modules.fundus_research.evaluation import Sample, calibrate, evaluate, validate_manifest
+from modules.fundus_research.flair import MODEL_REVISION, PREPROCESS_VERSION
+from modules.fundus_research.linear_probe import PROBE_THRESHOLD, PROBE_VERSION
+from modules.fundus_research.patient_result import PATIENT_REPLY, VIEW_CHECK_VERSION, load_patient_release
+from modules.fundus_research.service import TASK, TASK_VERSION, ResearchResult, UnreadablePhoto, check_attachment, score_photos
+from modules.fundus_research.worker import infer_with_deadline
 
 
 class AttachmentResearchTests(ApiTestCase):
@@ -95,25 +106,365 @@ class AttachmentResearchTests(ApiTestCase):
         self.client.delete(f"/api/files/attachments/{attachment}", headers=self.headers)
         self.assertIsNone(repository.get_fundus_review(attachment))
 
-    def test_enabled_chat_research_runs_only_for_a_current_approved_review(self):
+    def test_enabled_chat_research_queues_without_scoring_on_chat_thread(self):
         attachment = self._upload()
-        scorer = Mock(return_value=[0.42])
-        with patch("core.config.FUNDUS_RESEARCH_ASSETS", "assets"), patch(
-            "modules.fundus_research.chat._scorer", return_value=scorer,
-        ):
-            self._inspect(attachment, "usable")
-            scorer.assert_called_once_with([self.original])
-            with db.connect() as conn:
-                result = conn.execute("SELECT status, score FROM file_fundus_research_results").fetchone()
-            self.assertEqual(tuple(result), ("completed", 0.42))
+        ref = (self.owner, self.session, attachment)
+        with patch("core.config.FUNDUS_RESEARCH_ASSETS", "assets"):
+            quality = self._inspect(attachment, "usable")
+            self.assertEqual(quality["quality"], "usable")
+            self.assertNotIn("score", quality)
+            queued = jobs.status(*ref)
+            self.assertEqual(queued["status"], "queued")
+            infer = Mock(return_value=ResearchResult(attachment, "completed", score=.42))
+            self.assertTrue(jobs.run_next(infer, 60))
+            infer.assert_called_once_with(attachment, self.original)
+            result = jobs.status(*ref)
+            self.assertEqual((result["id"], result["status"], result["score"]), (queued["id"], "completed", .42))
+            self.assertEqual(result["model_revision"], MODEL_REVISION)
+            self.assertEqual(result["preprocess_version"], PREPROCESS_VERSION)
             self._inspect(attachment, "reject")
-            scorer.assert_called_once()
-            with db.connect() as conn:
-                result = conn.execute("SELECT status FROM file_fundus_research_results").fetchone()
-            self.assertIsNone(result)
+            self.assertFalse(jobs.run_next(infer, 60))
+            self.assertEqual(jobs.status(*ref)["status"], "not_eligible")
+
+    def test_chat_streams_narration_then_final_outcome_without_research_score(self):
+        attachment = self._upload()
+        streamed = Event()
+        client = Mock()
+        captured = {}
+
+        def vision(prompt, _image):
+            if prompt == CLASSIFY_IMAGE:
+                self.assertTrue(streamed.wait(3))
+                return "fundus"
+            return '{"quality":"good","issues":[]}'
+
+        def narrate(fact, *, system, on_text):
+            if "正在确认" in fact:
+                on_text("我先确认")
+                on_text("这张照片的类型。")
+                streamed.set()
+            if "等待开始" in fact:
+                jobs.run_next(lambda *_: ResearchResult(attachment, "completed", score=.42), 60)
+
+        def reply(messages, *, on_text, **_kwargs):
+            captured.update(json.loads(messages[-1]["content"]))
+            text = "本次检查已完成，结果用于研发验证。"
+            on_text(text)
+            return text
+
+        client.vision.side_effect = vision
+        client.stream_progress.side_effect = narrate
+        client.stream_reply.side_effect = reply
+        with patch("core.config.FUNDUS_RESEARCH_ASSETS", "assets"), patch(
+            "modules.chat.service.platform_client", return_value=client,
+        ):
+            response = self.client.post(f"/api/patient/sessions/{self.session}/messages", headers=self.headers,
+                                        json={"skill": "fundus", "attachment_ids": [attachment],
+                                              "client_message_id": "fundus-progress"})
+
+        self.assertEqual(response.status_code, 200)
+        events = [json.loads(line) for line in response.text.splitlines()]
+        self.assertEqual([event["type"] for event in events], ["start", "progress_delta", "progress_delta",
+                                                             "delta", "done"])
+        self.assertEqual("".join(event["text"] for event in events if event["type"] == "progress_delta"),
+                         "我先确认这张照片的类型。")
+        self.assertEqual(captured["skill_results"], [{"research_status": "completed_research"}])
+        saved = events[-1]["data"]["assistant_message"]
+        self.assertEqual(saved["text"], events[-2]["text"])
+        self.assertNotIn("我先确认", json.dumps(saved, ensure_ascii=False))
+
+    def _released_chat_client(self, release_path: Path, *, task_version=TASK_VERSION, threshold=.42):
+        release = {
+            "release_id": "fixture-release",
+            "validation_reference": "synthetic integration fixture",
+            "task": TASK,
+            "task_version": task_version,
+            "model_revision": MODEL_REVISION,
+            "preprocess_version": PREPROCESS_VERSION,
+            "view_check_version": VIEW_CHECK_VERSION,
+            "vision_model": "fixture-vision",
+            "required_views": ["macula", "optic_disc"],
+            "threshold": threshold,
+        }
+        release_path.write_text(json.dumps(release), encoding="utf-8")
+        client = Mock(model=release["vision_model"])
+        self.stack.enter_context(patch("core.config.FUNDUS_RESEARCH_ASSETS", "assets"))
+        self.stack.enter_context(patch("core.config.FUNDUS_PATIENT_RELEASE", str(release_path)))
+        self.stack.enter_context(patch("modules.chat.service.platform_client", return_value=client))
+        return client
+
+    def _fundus_events(self, attachment: str, turn_id: str) -> list[dict]:
+        response = self.client.post(
+            f"/api/patient/sessions/{self.session}/messages", headers=self.headers,
+            json={"skill": "fundus", "attachment_ids": [attachment], "client_message_id": turn_id},
+        )
+        self.assertEqual(response.status_code, 200)
+        return [json.loads(line) for line in response.text.splitlines()]
+
+    def test_released_scores_reach_patient_chat_at_both_sides_of_threshold(self):
+        folder = self.stack.enter_context(TemporaryDirectory())
+        client = self._released_chat_client(Path(folder) / "release.json")
+
+        def reply(messages, *, on_text, **_kwargs):
+            self.assertIsNone(on_text)
+            result, = json.loads(messages[-1]["content"])["skill_results"]
+            self.assertEqual(set(result), {"research_status", "approved_reply"})
+            return result["approved_reply"]
+
+        client.stream_reply.side_effect = reply
+        for score, signal in ((.42, "signal_detected"), (.39, "signal_not_detected")):
+            with self.subTest(signal=signal):
+                attachment = self._upload()
+                client.vision.side_effect = ["fundus", '{"quality":"good","issues":[]}', "adequate"]
+
+                def process(*args, **kwargs):
+                    jobs.run_next(lambda *_: ResearchResult(attachment, "completed", score=score), 60)
+                    return wait_for_research(*args, **kwargs)
+
+                with patch("modules.chat.service.wait_for_research", side_effect=process):
+                    events = self._fundus_events(attachment, signal)
+                    vision_calls = client.vision.call_count
+                    self.assertEqual(self._fundus_events(attachment, signal), events)
+                    self.assertEqual(client.vision.call_count, vision_calls)
+
+                self.assertEqual(events[-2], {"type": "delta", "text": PATIENT_REPLY[signal]})
+                message = events[-1]["data"]["assistant_message"]
+                self.assertEqual(message["text"], PATIENT_REPLY[signal])
+                self.assertEqual(message["meta"]["fundus_result"]["signal"], signal)
+                self.assertEqual(message["meta"]["fundus_result"]["release_id"], "fixture-release")
+                self.assertNotIn("score", message["meta"]["fundus_result"])
+
+    def test_missing_views_prevent_model_scoring_for_patient_result(self):
+        folder = self.stack.enter_context(TemporaryDirectory())
+        client = self._released_chat_client(Path(folder) / "release.json")
+        attachment = self._upload()
+        client.vision.side_effect = ["fundus", '{"quality":"good","issues":[]}', "missing"]
+
+        def reply(messages, *, on_text, **_kwargs):
+            result, = json.loads(messages[-1]["content"])["skill_results"]
+            self.assertEqual(result["research_status"], "ungradable")
+            text = result["research_reason"]
+            on_text(text)
+            return text
+
+        client.stream_reply.side_effect = reply
+        events = self._fundus_events(attachment, "missing-view")
+        self.assertEqual(events[-2]["text"], "照片未清楚显示本次检查需要的眼底区域")
+        self.assertEqual(jobs.status(self.owner, self.session, attachment)["status"], "not_submitted")
+
+    def test_linear_probe_uses_its_own_queue_and_reports_research_only(self):
+        folder = self.stack.enter_context(TemporaryDirectory())
+        client = self._released_chat_client(Path(folder) / "release.json")
+        legacy_attachment = self._upload()
+        self._inspect(legacy_attachment, "good")
+        legacy_ref = (self.owner, self.session, legacy_attachment)
+        legacy_job = jobs.status(*legacy_ref)
+        self.assertEqual(legacy_job["task_version"], TASK_VERSION)
+
+        def reply(messages, *, on_text, **_kwargs):
+            result, = json.loads(messages[-1]["content"])["skill_results"]
+            self.assertEqual(result, {"research_status": "completed_research"})
+            text = "本次检查已完成，结果用于研发验证。"
+            on_text(text)
+            return text
+
+        client.stream_reply.side_effect = reply
+        with patch("core.config.FUNDUS_RESEARCH_LINEAR_PROBE", True):
+            for score, signal in ((PROBE_THRESHOLD, "meets_threshold"), (0.0, "unresolved")):
+                with self.subTest(signal=signal):
+                    attachment = self._upload()
+                    client.vision.side_effect = ["fundus", '{"quality":"good","issues":[]}']
+                    ref = (self.owner, self.session, attachment)
+
+                    def process(*args, **kwargs):
+                        infer = Mock(return_value=ResearchResult(
+                            attachment, "completed", score=score, task_version=PROBE_VERSION,
+                        ))
+                        self.assertTrue(jobs.run_next(infer, 60))
+                        infer.assert_called_once_with(attachment, self.original)
+                        return wait_for_research(*args, **kwargs)
+
+                    with patch("modules.chat.service.wait_for_research", side_effect=process):
+                        events = self._fundus_events(attachment, signal)
+                    self.assertEqual(events[-1]["type"], "done")
+                    self.assertNotIn("fundus_result", events[-1]["data"]["assistant_message"]["meta"])
+                    result = jobs.status(*ref)
+                    self.assertEqual(result["task_version"], PROBE_VERSION)
+                    self.assertEqual(result["threshold"], PROBE_THRESHOLD)
+                    self.assertEqual(result["signal"], signal)
+        self.assertEqual(jobs.status(*legacy_ref)["status"], "queued")
+
+    def test_explicit_linear_probe_trial_reaches_patient_chat(self):
+        path = Path(self.stack.enter_context(TemporaryDirectory())) / "release.json"
+        client = self._released_chat_client(path, task_version=PROBE_VERSION, threshold=PROBE_THRESHOLD)
+
+        def reply(messages, *, on_text, **_kwargs):
+            result, = json.loads(messages[-1]["content"])["skill_results"]
+            self.assertIsNone(on_text)
+            self.assertEqual(set(result), {"research_status", "approved_reply"})
+            return result["approved_reply"]
+
+        client.stream_reply.side_effect = reply
+        with patch("core.config.FUNDUS_RESEARCH_LINEAR_PROBE", True):
+            for score, signal in ((PROBE_THRESHOLD, "trial_review_suggested"), (0.0, "trial_inconclusive")):
+                with self.subTest(signal=signal):
+                    attachment = self._upload()
+                    client.vision.side_effect = ["fundus", '{"quality":"good","issues":[]}', "adequate"]
+
+                    def process(*args, **kwargs):
+                        self.assertTrue(jobs.run_next(lambda *_: ResearchResult(
+                            attachment, "completed", score=score, task_version=PROBE_VERSION,
+                        ), 60))
+                        return wait_for_research(*args, **kwargs)
+
+                    with patch("modules.chat.service.wait_for_research", side_effect=process):
+                        events = self._fundus_events(attachment, signal)
+                    self.assertEqual(events[-2], {"type": "delta", "text": PATIENT_REPLY[signal]})
+                    result = events[-1]["data"]["assistant_message"]["meta"]["fundus_result"]
+                    self.assertEqual(result["signal"], signal)
+                    self.assertNotIn("score", result)
+
+            profile = json.loads(path.read_text(encoding="utf-8"))
+            for overrides in ({"threshold": 0.0}, {"required_views": ["macula"]}):
+                path.write_text(json.dumps({**profile, **overrides}), encoding="utf-8")
+                self.assertIsNone(load_patient_release())
+
+    def test_changed_release_or_rewritten_result_is_never_emitted(self):
+        folder = self.stack.enter_context(TemporaryDirectory())
+        path = Path(folder) / "release.json"
+        client = self._released_chat_client(path)
+
+        for scenario in ("rewritten", "withdrawn"):
+            with self.subTest(scenario=scenario):
+                attachment = self._upload()
+                client.vision.side_effect = ["fundus", '{"quality":"usable","issues":[]}', "adequate"]
+
+                def process(*args, **kwargs):
+                    jobs.run_next(lambda *_: ResearchResult(attachment, "completed", score=.50), 60)
+                    return wait_for_research(*args, **kwargs)
+
+                def reply(messages, *, on_text, **_kwargs):
+                    self.assertIsNone(on_text)
+                    if scenario == "rewritten":
+                        return PATIENT_REPLY["signal_not_detected"]
+                    path.write_text("{}", encoding="utf-8")
+                    return PATIENT_REPLY["signal_detected"]
+
+                client.stream_reply.side_effect = reply
+                with patch("modules.chat.service.wait_for_research", side_effect=process):
+                    events = self._fundus_events(attachment, scenario)
+                self.assertEqual([event["type"] for event in events], ["start", "error"])
+
+    def test_job_deduplication_lease_recovery_timeout_and_retry(self):
+        attachment = self._upload()
+        ref = (self.owner, self.session, attachment)
+        self._inspect(attachment, "good")
+        with ThreadPoolExecutor(2) as pool:
+            first, second = pool.map(lambda _: jobs.submit(*ref), range(2))
+        self.assertEqual(first["id"], second["id"])
+        now = db.now()
+        version = (TASK_VERSION, MODEL_REVISION, PREPROCESS_VERSION)
+        interrupted = job_repository.claim(now, now + 10, *version)
+        self.assertIsNone(job_repository.claim(now + 1, now + 11, *version))
+        with patch.object(db, "now", return_value=now + 11):
+            infer = Mock(return_value=ResearchResult(attachment, "failed", "inference_timeout"))
+            self.assertTrue(jobs.run_next(infer, 60))
+        job_repository.finish(first["id"], interrupted["attempt"], "completed", None, .99, now + 12)
+        failed = jobs.status(*ref)
+        self.assertEqual((failed["status"], failed["reason"], failed["attempt"], failed["score"]),
+                         ("failed", "inference_timeout", 2, None))
+        self.assertEqual(jobs.submit(*ref)["status"], "failed")
+        self.assertEqual(jobs.submit(*ref, retry=True)["id"], first["id"])
+        self.assertEqual(jobs.status(*ref)["status"], "queued")
+
+    def test_invalidated_attempts_cannot_save_results(self):
+        for action in ("new_review", "delete", "expire", "delete_session"):
+            with self.subTest(action=action):
+                attachment = self._upload()
+                ref = (self.owner, self.session, attachment)
+                self._inspect(attachment, "good")
+                jobs.submit(*ref)
+
+                def infer(attachment_id, _):
+                    if action == "new_review":
+                        self._inspect(attachment_id, "reject")
+                    elif action == "delete":
+                        self.client.delete(f"/api/files/attachments/{attachment_id}", headers=self.headers)
+                    else:
+                        with db.connect() as conn:
+                            if action == "expire":
+                                conn.execute("UPDATE file_attachments SET retention_until = '2000-01-01' "
+                                             "WHERE attachment_id = ?", (attachment_id,))
+                            else:
+                                conn.execute("DELETE FROM care_sessions WHERE id = ?", (self.session,))
+                    return ResearchResult(attachment_id, "completed", score=.42)
+
+                self.assertTrue(jobs.run_next(infer, 60))
+                with db.connect() as conn:
+                    saved = conn.execute("SELECT 1 FROM fundus_research_jobs WHERE attachment_id = ?",
+                                         (attachment,)).fetchone()
+                self.assertIsNone(saved)
+
+    def test_job_status_and_submit_enforce_ownership_and_required_field(self):
+        attachment = self._upload()
+        self._inspect(attachment, "good")
+        other_session = self._new_session(self.headers)
+        other_user = repository.get_session(
+            self._new_session(self.login_headers("different-research-user")),
+        )["user_id"]
+        for operation in (jobs.status, jobs.submit):
+            for user, session in ((self.owner, other_session), (other_user, self.session)):
+                with self.assertRaises(ApplicationError) as caught:
+                    operation(user, session, attachment)
+                self.assertEqual(caught.exception.status_code, 404)
+        result = jobs.submit(self.owner, self.session, attachment, missing_required_field=True)
+        self.assertEqual((result["status"], result["reason"]), ("ungradable", "required_field_missing"))
+        infer = Mock()
+        self.assertFalse(jobs.run_next(infer, 60))
+        infer.assert_not_called()
 
 
 class ResearchOutputTests(unittest.TestCase):
+    def test_calibration_uses_validation_positives_and_accepts_ties(self):
+        grades = [2, 2, 3, 4, 0, 1]
+        samples = [Sample(str(i), f"patient-{i}", "validation", f"{i:064x}", grade, "good")
+                   for i, grade in enumerate(grades)]
+        manifest = validate_manifest(samples + [Sample("holdout", "holdout-patient", "test", "f" * 64, 4, "good")])
+        rows = [
+            dict(sample_id=sample.sample_id, image_sha256=sample.image_sha256,
+                 task=TASK, model_version="fixed", status="completed", score=score)
+            for sample, score in zip(samples, [.9, .6, .6, .3, .4, .6], strict=True)
+        ]
+        result = calibrate(manifest, rows, target_sensitivity=.5)
+        self.assertEqual((result["threshold"], result["overall"]["sensitivity"]), (.6, .75))
+        self.assertEqual(result["overall"]["specificity"], .5)
+        with self.assertRaises(ValueError):
+            calibrate(manifest, rows + [{**rows[0], "sample_id": "holdout", "image_sha256": "f" * 64}],
+                      target_sensitivity=.5)
+
+    def test_image_only_external_test_omits_unknown_patient_counts_and_intervals(self):
+        samples = [Sample(str(i), None, "test", f"{i:064x}", grade, "unknown")
+                   for i, grade in enumerate([0, 2])]
+        with self.assertRaises(ValueError):
+            validate_manifest(samples)
+        with self.assertRaises(ValueError):
+            validate_manifest([replace(samples[0], split="validation")], image_only=True)
+        manifest = validate_manifest(samples, image_only=True)
+        rows = [
+            dict(sample_id=sample.sample_id, image_sha256=sample.image_sha256,
+                 task=TASK, model_version="fixed", status="completed", score=score)
+            for sample, score in zip(samples, [-.2, .2], strict=True)
+        ]
+        report = evaluate(manifest, rows, split="test", threshold=0)["overall"]
+        self.assertEqual(report["samples"], 2)
+        self.assertIsNone(report["patients"])
+        self.assertIsNone(report["sensitivity_ci95"])
+        self.assertIsNone(report["specificity_ci95"])
+
+    def test_worker_terminates_inference_when_deadline_expires(self):
+        result = infer_with_deadline(Path("unused-assets"), "attachment", b"image", timeout=.001)
+        self.assertEqual((result.status, result.reason), ("failed", "inference_timeout"))
+
     def test_threshold_boundaries_and_non_finite_scores(self):
         samples = [(str(i), bytes([i])) for i in range(5)]
         scores = [.29, .30, .42, float("nan"), float("inf")]

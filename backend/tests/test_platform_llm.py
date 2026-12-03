@@ -179,13 +179,15 @@ class PlatformLLMTests(unittest.TestCase):
 
 class MessageStreamingTests(unittest.IsolatedAsyncioTestCase):
     async def test_text_deltas_reach_the_stream_before_done(self):
-        async def submit(text):
+        async def submit(text, progress):
+            await asyncio.to_thread(progress, "正在检查照片。")
             await asyncio.to_thread(text, "先观察")
             await asyncio.to_thread(text, "两小时。")
             return {"assistant_message": {"text": "先观察两小时。", "meta": {}}}
 
         async with aclosing(message_events(submit)) as stream:
             self.assertEqual(json.loads(await anext(stream)), {"type": "start"})
+            self.assertEqual(json.loads(await anext(stream)), {"type": "progress_delta", "text": "正在检查照片。"})
             self.assertEqual(json.loads(await anext(stream)), {"type": "delta", "text": "先观察"})
             self.assertEqual(json.loads(await anext(stream)), {"type": "delta", "text": "两小时。"})
             done = json.loads(await anext(stream))
@@ -195,7 +197,7 @@ class MessageStreamingTests(unittest.IsolatedAsyncioTestCase):
     async def test_application_error_ends_the_stream_with_one_event(self):
         from core.exceptions import ApplicationError
 
-        async def submit(text):
+        async def submit(text, _progress):
             await asyncio.to_thread(text, "半句")
             raise ApplicationError(409, "回复已取消")
 

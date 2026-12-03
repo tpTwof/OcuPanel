@@ -15,6 +15,7 @@ from modules.eye_records.archive import repository as eye_archive_repository
 from modules.eye_records.follow_up import repository as eye_follow_up_repository
 from modules.eye_records.growth_book import repository as eye_growth_book_repository
 from modules.files import repository as files_repository
+from modules.fundus_research import repository as fundus_research_repository
 from modules.user import repository as user_repository
 from modules.user import sessions
 from modules.visit_prep import repository as visit_prep_repository
@@ -32,6 +33,7 @@ INITIALIZERS = (
     care_nav_repository.init_schema,
     clinic_guide_repository.init_schema,
     files_repository.init_schema,
+    fundus_research_repository.init_schema,
 )
 
 

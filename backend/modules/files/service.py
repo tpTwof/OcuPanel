@@ -205,8 +205,16 @@ def fundus_research_photo(
     user_id: str, session_id: str, attachment_id: str, *, reviewed_at: float | None = None,
 ) -> bytes | None:
     with db.transaction(write=False):
-        row = chat_attachment(user_id, session_id, attachment_id)
-        review = repository.get_fundus_review(attachment_id)
+        approved = approved_fundus_photo(user_id, session_id, attachment_id, reviewed_at=reviewed_at)
+    return approved[1] if approved else None
+
+
+def approved_fundus_photo(
+    user_id: str, session_id: str, attachment_id: str, *, reviewed_at: float | None = None,
+) -> tuple[Any, bytes] | None:
+    """Read the original and its approval within the caller's transaction."""
+    row = chat_attachment(user_id, session_id, attachment_id)
+    review = repository.get_fundus_review(attachment_id)
     if row["retention_until"] <= datetime.now(_ZONE).date().isoformat():
         raise ApplicationError(404, "附件不存在")
     data = row["file_blob"]
@@ -214,7 +222,7 @@ def fundus_research_photo(
             and review["quality"] in {"good", "usable"} and review["eligible"] == 1
             and (reviewed_at is None or review["started_at"] == reviewed_at)
             and review["image_sha256"] == hashlib.sha256(data).hexdigest()):
-        return data
+        return review, data
     return None
 
 

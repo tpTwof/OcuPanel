@@ -188,18 +188,18 @@ class RecoveryTests(ApiTestCase):
         ocr_steps = repository.list_steps(ocr_run["run_id"])
         self.assertEqual([step["step_key"] for step in ocr_steps], ["ocr:att-1:2"])
 
-    def test_fundus_turn_records_run_and_returns_advice(self) -> None:
+    def test_fundus_turn_records_run_and_returns_status(self) -> None:
         buffer = io.BytesIO()
         Image.new("RGB", (8, 8), "white").save(buffer, "PNG")
         attachment = self.upload("eye.png", buffer.getvalue())
-        self.model(lambda messages: AIMessage(content="已确认是单眼彩色眼底照，画质清晰。"))
+        self.model(lambda messages: AIMessage(content="本次眼底检查暂不可用。"))
         with patch.object(chat_tools.TurnTools, "inspect_image", return_value={
             "image_type": "fundus", "quality": "good", "quality_label": "图像清晰",
             "quality_issues": [], "eligible_for_fundus_review": True,
         }):
             data = self.send("fundus-1", text="眼底分析", skill="fundus",
                              attachment_ids=[attachment])
-        self.assertIn("单眼彩色眼底照", data["assistant_message"]["text"])
+        self.assertIn("暂不可用", data["assistant_message"]["text"])
         run = repository.get_run(self.session_id, "fundus-1")
         self.assertEqual(run["flow"], "fundus")
         self.assertEqual(run["status"], "done")

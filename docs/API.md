@@ -96,7 +96,7 @@
 
 回复一律逐段流式返回（`Accept: application/x-ndjson`），不存在一次性 JSON 响应。
 
-事件依次为 `start`、若干 `delta`、一次 `done`；本轮失败时以 `error` 结束（HTTP 仍是 200）。`delta` 按顺序拼接就是保存的正文，客户端不需要再用 `done` 覆盖文字。
+事件依次为 `start`、若干 `delta`、一次 `done`。眼底分析可在正文之前收到 `progress_delta`，字段 `text` 是本轮分析进展的增量。失败时以 `error` 结束（HTTP 仍是 200）。`delta` 按顺序拼接就是保存的正文，客户端不需要再用 `done` 覆盖文字。
 
 `done.data` 含 `session`、`user_message`、`assistant_message`、`messages`、`attachments`、`reminders`、`disclosure`。
 
@@ -120,7 +120,7 @@ OCR 与眼底分析会按附件（OCR 按页）记录处理步骤；同一会话
 
 `GET /api/files/attachments/{id}/content` 原样返回附件字节，媒体类型按扩展名给出（`image/png`、`application/pdf` 等），鉴权与删除接口一致：非所属账号 404。前端用它渲染图片缩略图，文档仍只显示文件名。删除未发送的附件用 `DELETE /api/files/attachments/{id}`。
 
-发送 `skill=ocr` 时可关联 JPEG、PNG 或 PDF。图片固定第 1 页，PDF 默认第 1 页，正文可指定「第 2 页」或 `page 2`。发送 `skill=fundus` 时须关联一张 JPEG 或 PNG，确认是单眼彩色眼底照后才评估画质。两项技能都校验账号和会话归属，Agent 将结果整理进 NDJSON 回复。[技能工具字段](眼底分析/接口文档.md#聊天附件与-agent-工具)
+发送 `skill=ocr` 时可关联 JPEG、PNG 或 PDF。图片固定第 1 页，PDF 默认第 1 页，正文可指定「第 2 页」或 `page 2`。发送 `skill=fundus` 时须关联一张 JPEG 或 PNG，确认是单眼彩色眼底照后才评估画质。放行后等待已启用的第二层任务，未放行时回复具体原因。启用患者判读或试用结果后，按对应版本的固定文案展示最终回复，并随消息记录结果码和发布版本。两项技能都校验账号和会话归属，Agent 将最终结果整理进 NDJSON 回复。[技能工具字段](眼底分析/接口文档.md#聊天附件与-agent-工具) · [患者结果字段](眼底分析/接口文档.md#第二层眼底模型检查本地研发)
 
 ## 5. 聊天列表操作（已实现）
 

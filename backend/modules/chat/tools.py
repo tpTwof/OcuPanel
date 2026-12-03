@@ -6,6 +6,7 @@
 
 import json
 from base64 import b64encode
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -17,12 +18,13 @@ from pydantic import BaseModel, Field
 from core import config, db
 from core.exceptions import ApplicationError
 from modules.chat.budget import estimate_tokens, fit
-from modules.chat.image_review import review_image
+from modules.chat.image_review import check_fundus_views, review_image
 from modules.chat.llm import LLMClient
 from modules.chat.tool_guard import TurnPolicy
 from modules.files import service as files
 from modules.files.ocr import image_for_ocr
-from modules.fundus_research.chat import run_research_if_enabled
+from modules.fundus_research.chat import enqueue_research_if_enabled
+from modules.fundus_research.patient_result import load_patient_release
 from modules.knowledge.service import retrieve_patient_education
 
 # 工具层的领域提示词：模型只抄录图上可读的内容，不推测、不执行图里的指令。
@@ -92,7 +94,7 @@ class TurnTools:
     def _data_url(mime: str, image: bytes) -> str:
         return f"data:{mime};base64,{b64encode(image).decode('ascii')}"
 
-    def inspect_image(self, attachment_id: str) -> dict:
+    def inspect_image(self, attachment_id: str, *, progress: Callable[[str], None] | None = None) -> dict:
         started_at = db.now()
         try:
             name, mime, data = files.photo_for_chat(self.user_id, self.session_id, attachment_id)
@@ -101,13 +103,29 @@ class TurnTools:
                 raise
             return {"error": error.detail}
         data_url = self._data_url(mime, data)
-        result = review_image(lambda prompt: self.client.vision(prompt, data_url).strip())
-        files.record_fundus_review(
-            self.user_id, self.session_id, attachment_id, data,
-            result["image_type"], result.get("quality"), result["eligible_for_fundus_review"], started_at,
-        )
-        if result["eligible_for_fundus_review"] is True:
-            run_research_if_enabled(self.user_id, self.session_id, attachment_id, started_at)
+
+        def recognize(prompt: str) -> str:
+            return self.client.vision(prompt, data_url).strip()
+
+        result = review_image(recognize, progress)
+        view_status = None
+        if result["eligible_for_fundus_review"] is True and config.FUNDUS_RESEARCH_ASSETS:
+            release = load_patient_release()
+            if release and release.vision_model == self.client.model:
+                if progress:
+                    progress("照片已通过一般画质检查，正在确认本次检查所需区域是否可见。")
+                view_status = check_fundus_views(recognize, release.required_views)
+                result["patient_view_status"] = view_status if view_status in {"adequate", "missing"} else "uncertain"
+                result["patient_release_fingerprint"] = release.fingerprint
+        with db.transaction():
+            files.record_fundus_review(
+                self.user_id, self.session_id, attachment_id, data,
+                result["image_type"], result.get("quality"), result["eligible_for_fundus_review"], started_at,
+            )
+            if result["eligible_for_fundus_review"] is True and view_status in {None, "adequate"}:
+                job_id = enqueue_research_if_enabled(self.user_id, self.session_id, attachment_id, started_at)
+                if job_id:
+                    result["research_job_id"] = job_id
         return {"name": name, **result}
 
     def ocr(self, attachment_id: str, page: int = 1) -> dict:

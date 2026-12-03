@@ -152,7 +152,7 @@ async def run_turn(case_turn, number, session_id, user, attachment_id, arm, retr
     retrieval.events.clear()
     guard.events.clear()
 
-    async def submit(on_text):
+    async def submit(on_text, _on_progress):
         return await service.submit_message(session_id, payload, user, on_text=on_text)
 
     with patch.object(service, "platform_client", lambda: MeasuredClient(trace, arm)):

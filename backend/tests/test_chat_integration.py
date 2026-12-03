@@ -58,8 +58,9 @@ class VisualRecoveryIntegrationTests(ApiTestCase):
             self.assertEqual(vision.call_count, 1)
             self.assertEqual(len(model_requests), 2)
             self.assertEqual(model_requests[0]["skill_results"], model_requests[1]["skill_results"])
-            self.assertEqual(model_requests[1]["message"], original_text)
+            self.assertNotIn("message", model_requests[1])
             self.assertEqual(resumed[-1]["type"], "done")
+            self.assertEqual(resumed[-1]["data"]["user_message"]["text"], original_text)
             self.assertEqual(replayed[-1]["data"], resumed[-1]["data"])
             self.assertEqual(len(repository.list_messages(session_id)), 2)
 

@@ -18,7 +18,7 @@ def _event(kind: str, **fields: Any) -> str:
     return json.dumps({"type": kind, **fields}, ensure_ascii=False) + "\n"
 
 
-async def message_events(submit: Callable[[Text], Awaitable[dict[str, Any]]]) -> AsyncIterator[str]:
+async def message_events(submit: Callable[[Text, Text], Awaitable[dict[str, Any]]]) -> AsyncIterator[str]:
     """一轮生成的 NDJSON：`start`、若干 `delta`、`done`。
 
     `delta` 就是模型正在写的正文，按顺序拼接后与 `done` 里保存的 `text` 一致；客户端
@@ -28,19 +28,20 @@ async def message_events(submit: Callable[[Text], Awaitable[dict[str, Any]]]) ->
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[str | None] = asyncio.Queue()
 
-    def push(text: str) -> None:
+    def push(kind: str, text: str) -> None:
         # 这一轮在同步线程里跑。客户端断开后线程可能还在，所以事件循环关闭时安静退出。
         try:
-            loop.call_soon_threadsafe(queue.put_nowait, text)
+            loop.call_soon_threadsafe(queue.put_nowait, _event(kind, text=text))
         except RuntimeError:
             if not loop.is_closed():
                 raise
 
-    task = asyncio.ensure_future(submit(push))
+    task = asyncio.ensure_future(submit(lambda text: push("delta", text),
+                                        lambda text: push("progress_delta", text)))
     task.add_done_callback(lambda _: queue.put_nowait(None))
     try:
-        while (text := await queue.get()) is not None:
-            yield _event("delta", text=text)
+        while (event := await queue.get()) is not None:
+            yield event
         result = await task
     except ApplicationError as error:
         yield _event("error", status=error.status_code, detail=error.detail)

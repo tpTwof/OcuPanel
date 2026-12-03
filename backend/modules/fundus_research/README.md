@@ -1,6 +1,6 @@
 # 眼底研究推理
 
-第二层目前用于本地研发。入口是 `python -m tools.fundus_research`，运行目录为 `backend`。患者聊天继续只展示第一层结果。
+研究入口是 `python -m tools.fundus_research`，运行目录为 `backend`。聊天在等待后台任务时可展示流式进展，按发布配置给出患者结果或研发完成状态。
 
 ## 模型资产
 
@@ -13,7 +13,28 @@
 
 ## 运行
 
-本地网页研发可在后端环境中设置 `FUNDUS_RESEARCH_ASSETS` 为模型资产目录，再用聊天菜单中的「眼底分析」上传并发送照片。默认关闭网页第二层推理。第一层确认「清晰」或「可用」后，本地 FLAIR 读取同一原图。结果保存在研发数据库的 `file_fundus_research_results`，患者正文仍展示第一层结果。
+### 后台任务
+
+本地网页研发可在后端环境中设置 `FUNDUS_RESEARCH_ASSETS` 为模型资产目录。启用后，聊天菜单中的「眼底分析」在第一层放行原图时登记第二层任务，当轮最多等待后台任务 70 秒，再由 Agent 生成最终回复。先启动后端完成数据库初始化或升级，再在另一个终端启动本地 worker，指向网页所用的同一数据库。网页自动登记默认关闭。
+
+```powershell
+..\.venv\Scripts\python.exe -m tools.fundus_research worker --assets "$assetsPath" --database "$researchDb"
+..\.venv\Scripts\python.exe -m tools.fundus_research status --database "$researchDb" --user "$userId" --session "$sessionId" --attachment "$attachmentId"
+..\.venv\Scripts\python.exe -m tools.fundus_research submit --database "$researchDb" --user "$userId" --session "$sessionId" --attachment "$attachmentId"
+```
+
+- `submit` 手动登记或复用任务。首次手动提交时可加 `--missing-required-field`，直接记录不可判读。任务级视野的自动判断仍需验证。启用网页自动登记的环境，研究人员可用下节的单图命令独立记录这类样本。
+- `status` 输出当前放行及当前模型配置对应的任务，包含原图摘要、任务与权重版本、预处理版本、状态、尝试次数以及成功时的原始分数。命令限具备本地研发数据库访问权的运行人员使用。
+- `worker` 默认持续取任务，`--once` 最多取一个。worker 应与登记任务的网页使用同一代码版本。每个任务在独立进程中加载并运行 FLAIR，`--timeout` 默认 60 秒并包含模型加载。逾时终止推理并记录失败。worker 异常退出后，其他 worker 可以在该任务租约到期后接手。仅当任务已失败时，`submit --retry` 才重新排队。
+- 任务与放行记录关联。新的第一层检查取代放行后，或原附件、会话被删除或清理后，对应任务也会被清理。已有 `file_fundus_research_results` 保留为历史研发记录，新任务记录在 `fundus_research_jobs`。
+
+### 第三轮冻结分类器
+
+在后端、worker 和本地查询终端同时设置 `FUNDUS_RESEARCH_LINEAR_PROBE=1`，在后台任务中使用冻结的 FLAIR 线性分类器 `flair-dr-linear-probe-v1`。默认值为 `0`，后台运行原始提示词打分。任务按分类器版本持久化和领取，研发人员可用相同配置查询对应版本的记录。独立的 `attachment` 与 `dataset` 命令仍使用原始提示词评分。
+
+线性分类器在同一 FLAIR 图像特征上应用仓库内固化并校验的参数。达到 `0.2282363966360309` 时，`status` 的 `signal` 为 `meets_threshold`。阈值以下为 `unresolved`，无法判读或失败时为空。聊天默认反馈研发任务状态，也可通过匹配的试用配置展示患者结果。[跨来源实测](../../../docs/眼底分析/业务规范.md#第三轮实测与发布状态)
+
+### 独立单图与数据集验证
 
 从已初始化的研发数据库读取同一账号、会话、附件。输入与第一层保存的图像摘要不匹配，或者第一层结果不允许时，模型调用次数为零。第一层上线前已上传的图片没有历史放行记录，可在原会话中重新做第一层。
 
@@ -27,9 +48,42 @@
 
 ```powershell
 ..\.venv\Scripts\python.exe -m tools.fundus_research dataset --assets "$assetsPath" --manifest "$manifestPath" --split validation --batch-size 4 > flair-validation.jsonl
+..\.venv\Scripts\python.exe -m tools.fundus_research calibrate --manifest "$manifestPath" --predictions flair-validation.jsonl --target-sensitivity $validationSensitivity > flair-calibration.json
 ..\.venv\Scripts\python.exe -m tools.fundus_research evaluate --manifest "$manifestPath" --split test --predictions "$flairTestResults" --threshold $flairThreshold --comparison "$visionFmTestResults" --comparison-threshold $visionFmThreshold
 ```
 
 `evaluate` 可独立评价 FLAIR，或使用可选对照文件。对照文件需由取得使用权的 VisionFM 运行环境导出，同样按样本给出 `sample_id`、`image_sha256`、`task`、`model_version`、`score` 与 `status`。工具要求两边对同一清单完整覆盖。阈值分别在验证集确定。敏感度与特异度以得到分数的对应阳性和阴性为分母，并报告患者级 bootstrap 置信区间。覆盖率、不可判读率与失败率以全部评价样本为分母。
 
+`calibrate` 只接收验证集的预测，按事先给定的目标敏感度选取满足目标的最高分界，分数等于分界的样本计为达到。使用生成报告中的固定阈值评价测试集。缺少患者分组的公开数据可使用 `dataset --split test --image-only` 和 `evaluate --split test --image-only` 做图像级探索评估。此模式允许 `patient_id: null` 和 `quality: "unknown"`，患者数和患者级置信区间留空。这类数据只进入测试分组。
+
 [调研与验收计划](../../../docs/眼底分析/第二层视觉模型调研.md)
+
+### 患者结果发布
+
+在独立标注集验证当前单图工作流后，可设置 `FUNDUS_PATIENT_RELEASE` 指向验收通过的发布 JSON。默认留空。发布 JSON 必须包含以下字段：
+
+| 字段 | 内容 |
+| --- | --- |
+| `release_id`、`validation_reference` | 固定发布标识和本项目对应的验收报告引用 |
+| `task`、`task_version` | `moderate_or_higher_dr`、`flair-dr-logit-margin-v1` |
+| `model_revision`、`preprocess_version` | FLAIR 固定权重提交、`rgb-long-side-512-bottom-right-pad-v1` |
+| `view_check_version`、`vision_model` | `fundus-required-views-v1`、经验收的图像类型、画质和视野检查模型 ID |
+| `required_views` | 验收定义的必要区域，从 `macula`、`optic_disc` 中选择 |
+| `threshold` | 在验证集冻结、通过独立测试集验收的有限数值 |
+
+第一层放行并确认任务视野后，服务等待同一原图的推理结果。达到阈值和低于阈值分别使用核准的患者文案，原始分数继续供研发查询。患者回复在发出前复核原图、模型版本与发布配置，并在消息中记录发布标识。配置撤回后，新请求恢复研发结果状态，既有消息可追溯到原发布版本。发布 JSON 的验收报告引用供运营追溯，服务按配置和模型身份执行判定。
+
+### 患者试用结果
+
+网页后端与 worker 都设置 `FUNDUS_RESEARCH_LINEAR_PROBE=1`。网页后端的 `FUNDUS_PATIENT_RELEASE` 指向试用 JSON，沿用上表的字段，填写以下试用值：
+
+| 字段 | 试用值 |
+| --- | --- |
+| `release_id` | 如 `flair-linear-probe-trial-v1` |
+| `validation_reference` | 本项目第三轮跨来源实测的报告引用 |
+| `task_version` | `flair-dr-linear-probe-v1` |
+| `model_revision` | `5f6bdd0a068353dc41a896ba3abdd7c0f6d35938` |
+| `required_views` | `["macula", "optic_disc"]` |
+| `threshold` | `0.2282363966360309` |
+
+`vision_model` 填当前环境用于类型、画质和视野检查的模型 ID。试用文案分别显示「提示值得眼科医生复核」或「暂时无法给出可靠判读」。消息状态分别为 `trial_review_suggested` 和 `trial_inconclusive`。清空 `FUNDUS_PATIENT_RELEASE` 可关闭新消息的患者试用结果。

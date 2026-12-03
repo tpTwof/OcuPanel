@@ -128,7 +128,10 @@ async function readStream(response, onProgress) {
         } catch {
           throw new Error(t('回复格式异常，请重试。'))
         }
-        if (event.type === 'done') return event.data
+        if (event.type === 'done') {
+          if (event.data?.assistant_message) onProgress?.(event)
+          return event.data
+        }
         if (event.type === 'error') {
           const error = new Error(t(event.detail))
           error.status = event.status
