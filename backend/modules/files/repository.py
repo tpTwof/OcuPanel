@@ -132,7 +132,7 @@ def save_fundus_review(attachment_id: str, image_sha256: str, image_type: str,
                ON CONFLICT(attachment_id) DO UPDATE SET
                    image_sha256=excluded.image_sha256, image_type=excluded.image_type,
                    quality=excluded.quality, eligible=excluded.eligible, started_at=excluded.started_at
-               WHERE excluded.started_at >= file_fundus_reviews.started_at""",
+               WHERE excluded.started_at > file_fundus_reviews.started_at""",
             (image_sha256, image_type, quality, eligible, started_at, attachment_id),
         )
         conn.execute(
@@ -147,21 +147,6 @@ def get_fundus_review(attachment_id: str) -> sqlite3.Row | None:
         return conn.execute(
             "SELECT * FROM file_fundus_reviews WHERE attachment_id = ?", (attachment_id,),
         ).fetchone()
-
-
-def save_fundus_research_result(attachment_id: str, reviewed_at: float, model_revision: str,
-                                task_version: str, status: str, reason: str | None, score: float | None) -> None:
-    with db.connect() as conn:
-        conn.execute(
-            """INSERT INTO file_fundus_research_results
-               (attachment_id, reviewed_at, model_revision, task_version, status, reason, score)
-               SELECT attachment_id, started_at, ?, ?, ?, ?, ? FROM file_fundus_reviews
-               WHERE attachment_id = ? AND started_at = ? AND eligible = 1
-               ON CONFLICT(attachment_id) DO UPDATE SET reviewed_at=excluded.reviewed_at,
-                   model_revision=excluded.model_revision, task_version=excluded.task_version,
-                   status=excluded.status, reason=excluded.reason, score=excluded.score""",
-            (model_revision, task_version, status, reason, score, attachment_id, reviewed_at),
-        )
 
 
 def update_extraction(

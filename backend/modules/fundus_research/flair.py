@@ -10,6 +10,7 @@ from PIL import Image
 from .service import UnreadablePhoto
 
 MODEL_REVISION = "5f6bdd0a068353dc41a896ba3abdd7c0f6d35938"
+PREPROCESS_VERSION = "rgb-long-side-512-bottom-right-pad-v1"
 ASSET_HASHES = {
     "model.safetensors": "050334cd934fa3126435c202c41f493ca222fc3fe3ea9c50cf21f67c792a1440",
     "config.json": "4a470c65801cab55fc1cc5854aa2bfebc18428ac1989777e9acefc5a9f0c1444",
@@ -22,7 +23,7 @@ PROMPTS = (
 
 
 class FlairScorer:
-    def __init__(self, assets: Path) -> None:
+    def __init__(self, assets: Path, *, extra_prompts: Sequence[str] = ()) -> None:
         import torch
         from safetensors import safe_open
         from torchvision.models import resnet50
@@ -61,7 +62,8 @@ class FlairScorer:
             self.scale = weights.get_tensor("logit_scale").clamp(0, 4.6052).exp()
 
         tokenizer = BertTokenizerFast(vocab_file=str(assets / "vocab.txt"))
-        inputs = tokenizer(list(PROMPTS), truncation=True, padding=True, max_length=77, return_tensors="pt")
+        inputs = tokenizer([*PROMPTS, *extra_prompts], truncation=True, padding=True,
+                           max_length=77, return_tensors="pt")
         with torch.inference_mode():
             hidden = text(input_ids=inputs.input_ids, attention_mask=inputs.attention_mask,
                           output_hidden_states=True).hidden_states
@@ -90,9 +92,16 @@ class FlairScorer:
         tensor = self.resize(tensor, [height, width], antialias=True)
         return self.torch.nn.functional.pad(tensor, (0, 512 - width, 0, 512 - height))
 
-    def __call__(self, images: Sequence[bytes]) -> list[float]:
+    def image_features(self, images: Sequence[bytes]):
         with self.torch.inference_mode():
             pixels = self.torch.stack([self._pixels(image) for image in images])
-            image_features = self._project(self.vision(pixels), self.projection)
-            logits = (self.text_features @ image_features.T).T * self.scale
+            return self._project(self.vision(pixels), self.projection)
+
+    def logits(self, image_features):
+        with self.torch.inference_mode():
+            return (self.text_features @ image_features.T).T * self.scale
+
+    def __call__(self, images: Sequence[bytes]) -> list[float]:
+        logits = self.logits(self.image_features(images))
+        with self.torch.inference_mode():
             return (logits[:, 1] - logits[:, 0]).tolist()

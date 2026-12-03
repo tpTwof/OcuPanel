@@ -89,4 +89,4 @@ $projectPython = '.\.venv\Scripts\python.exe'
 
 ## 第二层眼底研究
 
-在 `backend/` 运行 `python -m tools.fundus_research`。推理使用校验过的本地 FLAIR 权重。模型资产、数据清单和对照运行方式见[眼底研究推理](../modules/fundus_research/README.md)。
+在 `backend/` 运行 `python -m tools.fundus_research`。用 `worker` 处理持久化任务，用 `submit` 和 `status` 管理研发任务。推理使用校验过的本地 FLAIR 权重。运行命令、模型资产、数据清单和对照方式见[眼底研究推理](../modules/fundus_research/README.md)。

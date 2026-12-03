@@ -495,6 +495,16 @@ def complete_turn(session_id: str, client_message_id: str) -> bool:
     return row["status"] == "cancelled" if row else False
 
 
+def renew_turn(session_id: str, client_message_id: str) -> bool:
+    with db.connect() as conn:
+        result = conn.execute(
+            "UPDATE care_turns SET updated_at = ? WHERE session_id = ? AND client_message_id = ?"
+            " AND status = 'generating'",
+            (db.now(), session_id, client_message_id),
+        )
+        return result.rowcount == 1
+
+
 def claim_stale_turn(session_id: str, client_message_id: str, stale_before: float) -> bool:
     """接管一个过期未推进的轮（进程崩溃遗留），成功返回 True。
 

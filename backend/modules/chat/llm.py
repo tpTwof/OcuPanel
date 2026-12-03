@@ -225,6 +225,23 @@ class LLMClient:
             max_tokens=max_tokens,
         )
 
+    def stream_progress(self, fact: str, *, system: str, on_text: Callable[[str], None]) -> None:
+        """Stream a short public update using only the supplied observation."""
+        messages = _to_messages([{"role": "system", "content": system}, {"role": "user", "content": fact}])
+        options = _thinking_options(self.base_url)
+        try:
+            for chunk in self._build_client().stream(messages, temperature=0.3, max_tokens=96,
+                                                     timeout=5, extra_body=options):
+                content = chunk.content
+                if isinstance(content, str):
+                    on_text(content)
+                elif isinstance(content, list):
+                    for part in content:
+                        if isinstance(part, dict) and part.get("type") == "text":
+                            on_text(part.get("text", ""))
+        except Exception as exc:
+            raise LLMUnavailable(describe_llm_error(exc, self.base_url)) from exc
+
     def stream_reply(self, messages: list[dict], *, system: str, tools=(),
                      on_text: Callable[[str], None] | None = None,
                      middleware: Sequence[Any] = ()) -> str:

@@ -19,6 +19,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 from core import config, db  # noqa: E402
 from database import init_db  # noqa: E402
+from modules.chat.llm import LLMClient  # noqa: E402
 from modules.user import repository as user_repository  # noqa: E402
 from modules.user import sessions  # noqa: E402
 
@@ -39,6 +40,9 @@ def offline_services() -> Iterator[None]:
     with ExitStack() as stack:
         stack.enter_context(patch.object(config, "RAG_ENABLED", False))
         stack.enter_context(patch.object(config, "PLATFORM_LLM_API_KEY", None))
+        stack.enter_context(patch.object(config, "FUNDUS_RESEARCH_ASSETS", ""))
+        stack.enter_context(patch.object(config, "FUNDUS_PATIENT_RELEASE", ""))
+        stack.enter_context(patch.object(LLMClient, "stream_progress", return_value=None))
         yield
 
 

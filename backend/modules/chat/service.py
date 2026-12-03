@@ -20,6 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from core import config, db
 from core.exceptions import ApplicationError
 from modules.chat import agent, repository, transcript
+from modules.chat.fundus_progress import FundusProgress
 from modules.chat.llm import LLMUnavailable, platform_client, redact
 from modules.chat.models import AI_DISCLOSURE as AI_DISCLOSURE, PLATFORM_LIMITS as PLATFORM_LIMITS
 from modules.chat.schemas import MessageRequest, SessionRequest
@@ -29,6 +30,7 @@ from modules.chat.utils import repository as personal_records
 from modules.conversation import service as conversations
 from modules.files import service as files
 from modules.files.repository import list_session_attachments
+from modules.fundus_research.chat import confirm_patient_result, wait_for_research
 from modules.user.models import User
 
 EXPORT_SCHEMA_VERSION = 1
@@ -150,8 +152,9 @@ def _check_message_access(session_id: str, payload: MessageRequest, user: User) 
 
 
 async def submit_message(session_id: str, payload: MessageRequest, user: User, *,
-                         on_text: Callable[[str], None] | None = None) -> dict[str, Any]:
-    return await run_in_threadpool(submit, session_id, payload, user, on_text=on_text)
+                         on_text: Callable[[str], None] | None = None,
+                         on_progress: Callable[[str], None] | None = None) -> dict[str, Any]:
+    return await run_in_threadpool(submit, session_id, payload, user, on_text=on_text, on_progress=on_progress)
 
 
 def _advice_turn(payload: MessageRequest, messages: list[dict]) -> bool:
@@ -181,7 +184,8 @@ def _record_skill_step(run_id: str | None, step_key: str, output: dict) -> None:
 
 
 def _skill_results(payload: MessageRequest, attachments: list[dict], tools: TurnTools,
-                   run_id: str | None = None) -> list[dict] | None:
+                   run_id: str | None = None,
+                   progress: Callable[[str], None] | None = None) -> list[dict] | None:
     if payload.skill == "fundus":
         attachment_id, = payload.attachment_ids
         step_key = f"fundus:{attachment_id}"
@@ -189,7 +193,7 @@ def _skill_results(payload: MessageRequest, attachments: list[dict], tools: Turn
         if cached is not None:
             return [cached]
         logger.info("chat_attachment_skill skill=fundus")
-        result = tools.inspect_image(attachment_id)
+        result = tools.inspect_image(attachment_id, progress=progress) if progress else tools.inspect_image(attachment_id)
         if "image_type" in result:
             result["image_type_label"] = {
                 "fundus": "已确认是单眼彩色眼底照",
@@ -218,7 +222,8 @@ def _skill_results(payload: MessageRequest, attachments: list[dict], tools: Turn
 
 
 def submit(session_id: str, payload: MessageRequest, user: User, *,
-           on_text: Callable[[str], None] | None = None) -> dict[str, Any]:
+           on_text: Callable[[str], None] | None = None,
+           on_progress: Callable[[str], None] | None = None) -> dict[str, Any]:
     payload = _with_request_text(payload)
     if payload.resume:
         # 刷新/换设备后前端只剩下 client_message_id：用 run 里的请求快照补回原话与附件。
@@ -281,23 +286,55 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
         policy.document_ids = frozenset(item["attachment_id"] for item in documents)
         if run_id:
             policy.on_step = _step_recorder(run_id)
-        bound = tools.bind(policy.document_ids, original_question=payload.text,
-                           referenced_question=reference["text"] if reference and reference["role"] == "user" else "")
-        skill_results = _skill_results(payload, selected, tools, run_id) if payload.skill else None
+        bound = () if payload.skill == "fundus" else tools.bind(
+            policy.document_ids,
+            original_question=payload.text,
+            referenced_question=reference["text"] if reference and reference["role"] == "user" else "",
+        )
+        narration = FundusProgress(client, on_progress) if payload.skill == "fundus" and on_progress else None
+        patient_result = None
+        approved_reply = None
+        try:
+            progress = narration.report if narration else None
+            skill_results = _skill_results(payload, selected, tools, run_id, progress) if payload.skill else None
+            if payload.skill == "fundus":
+                result, = skill_results
+                result = _finish_fundus(result, payload, tools, run_id, progress)
+                approved_reply = result.get("approved_reply")
+                if approved_reply:
+                    patient_result = {
+                        "signal": result["research_status"],
+                        "release_id": result.pop("release_id"),
+                        "release_fingerprint": result.pop("release_fingerprint"),
+                        "job_id": result.pop("research_job_id"),
+                    }
+                skill_results = [result]
+        finally:
+            if narration:
+                narration.close()
         text = client.stream_reply(
             agent.build_messages(messages, payload, documents, reference,
                                  skill_results=skill_results,
                                  run_context=run_context, history_messages=history_messages),
             system=agent.system_prompt(advice, payload.skill),
             tools=bound,
-            on_text=on_text,
+            on_text=None if approved_reply else on_text,
             middleware=[ToolGuardMiddleware(policy, bound)],
         )
+        if approved_reply and text != approved_reply:
+            raise LLMUnavailable("眼底患者结果与核准文案不一致")
         with db.transaction():
             session = _ensure_writable(_authorize(session_id, user))
-            if not repository.complete_turn(session_id, client_id):
-                return _save_reply(session, payload, digest, text, attachments, advice,
-                                   degraded=policy.degraded, run_id=run_id)
+            cancelled = repository.complete_turn(session_id, client_id)
+            if not cancelled:
+                if patient_result:
+                    confirm_patient_result(user["id"], session_id, payload.attachment_ids[0], patient_result)
+                saved = _save_reply(session, payload, digest, text, attachments, advice,
+                                    degraded=policy.degraded, run_id=run_id, patient_result=patient_result)
+        if not cancelled:
+            if approved_reply and on_text:
+                on_text(text)
+            return saved
         if run_id:
             repository.finish_run(session_id, client_id, "cancelled")
         raise ApplicationError(409, "回复已取消")
@@ -314,6 +351,33 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
             type(error).__name__, redact(str(error)),
         )
         raise ApplicationError(503, "在线助手暂时无法生成回复，请重试") from None
+
+
+def _finish_fundus(result: dict, payload: MessageRequest, tools: TurnTools, run_id: str | None,
+                   progress: Callable[[str], None] | None) -> dict:
+    facts = dict(result)
+    facts.pop("name", None)
+    job_id = facts.pop("research_job_id", None)
+    view_status = facts.pop("patient_view_status", None)
+    release_fingerprint = facts.pop("patient_release_fingerprint", None)
+    if not facts.get("eligible_for_fundus_review"):
+        return facts
+    if view_status == "missing":
+        return {"research_status": "ungradable", "research_reason": "照片未清楚显示本次检查需要的眼底区域"}
+    if view_status == "uncertain":
+        return {"research_status": "ungradable", "research_reason": "无法确认本次检查需要的眼底区域是否清晰可见"}
+    if not job_id:
+        return {"research_status": "unavailable"}
+
+    def keep_waiting() -> None:
+        if repository.renew_turn(tools.session_id, payload.client_message_id):
+            return
+        if repository.complete_turn(tools.session_id, payload.client_message_id) and run_id:
+            repository.finish_run(tools.session_id, payload.client_message_id, "cancelled")
+        raise ApplicationError(409, "回复已取消")
+
+    return wait_for_research(tools.user_id, tools.session_id, payload.attachment_ids[0], job_id,
+                             progress=progress, keep_waiting=keep_waiting, release_fingerprint=release_fingerprint)
 
 
 def _step_recorder(run_id: str) -> Callable[[str, dict, Any], None]:
@@ -368,7 +432,7 @@ def _fail_run(session_id: str, client_message_id: str, run_id: str | None) -> No
 
 def _save_reply(session: dict, payload: MessageRequest, digest: str, text: str,
                 attachments: list[dict], advice: bool, *, degraded: bool = False,
-                run_id: str | None = None) -> dict[str, Any]:
+                run_id: str | None = None, patient_result: dict[str, str] | None = None) -> dict[str, Any]:
     session_id = session["session_id"]
     delivered = advice and agent.is_advice(text)
     repository.remove_failed_attempt(session_id, payload.client_message_id)
@@ -388,6 +452,8 @@ def _save_reply(session: dict, payload: MessageRequest, digest: str, text: str,
         meta["degraded"] = True
     if payload.skill:
         meta["attachment_skill"] = payload.skill
+    if patient_result:
+        meta["fundus_result"] = patient_result
     if delivered:
         meta["template"] = "advice_v1"
     elif advice:

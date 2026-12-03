@@ -4,8 +4,9 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
+from decimal import Decimal
 from itertools import groupby
-from math import isfinite
+from math import ceil, isfinite
 from random import Random
 
 from .service import TASK
@@ -14,7 +15,7 @@ from .service import TASK
 @dataclass(frozen=True)
 class Sample:
     sample_id: str
-    patient_id: str
+    patient_id: str | None
     split: str
     image_sha256: str
     grade: int
@@ -26,21 +27,23 @@ class Sample:
     duplicate_group: str = ""
 
 
-def validate_manifest(samples: Iterable[Sample]) -> dict[str, Sample]:
+def validate_manifest(samples: Iterable[Sample], *, image_only: bool = False) -> dict[str, Sample]:
     by_id: dict[str, Sample] = {}
     patient_splits: dict[str, str] = {}
     duplicate_splits: dict[str, str] = {}
     digests: set[str] = set()
+    splits = {"test"} if image_only else {"development", "validation", "test"}
+    qualities = {"good", "usable", "unknown"} if image_only else {"good", "usable"}
     for sample in samples:
-        if not sample.sample_id or not sample.patient_id or sample.sample_id in by_id:
+        if (not sample.sample_id or sample.sample_id in by_id
+                or (not sample.patient_id and not (image_only and sample.patient_id is None))):
             raise ValueError("样本 ID 重复或标识缺失")
-        if (sample.split not in {"development", "validation", "test"}
-                or sample.quality not in {"good", "usable"}
+        if (sample.split not in splits or sample.quality not in qualities
                 or type(sample.grade) is not int or not 0 <= sample.grade <= 4
                 or not isinstance(sample.missing_required_field, bool)
                 or not re.fullmatch(r"[0-9a-f]{64}", sample.image_sha256)):
             raise ValueError("样本分组、画质、分级或 SHA-256 无效")
-        if patient_splits.setdefault(sample.patient_id, sample.split) != sample.split:
+        if sample.patient_id and patient_splits.setdefault(sample.patient_id, sample.split) != sample.split:
             raise ValueError("同一患者跨数据集分组")
         if sample.duplicate_group and duplicate_splits.setdefault(
             sample.duplicate_group, sample.split,
@@ -73,9 +76,11 @@ def _ranking(scored: list[tuple[float, bool]]) -> tuple[float | None, float | No
 
 
 def _intervals(rows: list[tuple[Sample, dict]], threshold: float) -> list[list[float] | None]:
+    if any(sample.patient_id is None for sample, _ in rows):
+        return [None, None]
     by_patient: dict[str, list[tuple[bool, bool]]] = defaultdict(list)
     for sample, result in rows:
-        if result["status"] == "completed":
+        if sample.patient_id is not None and result["status"] == "completed":
             by_patient[sample.patient_id].append((sample.grade >= 2, result["score"] >= threshold))
     patients = list(by_patient.values())
     if len(patients) < 2:
@@ -107,8 +112,9 @@ def _metrics(rows: list[tuple[Sample, dict]], threshold: float) -> dict:
     negative_scored = len(scored) - positive_scored
     auc, ap = _ranking(scored)
     sensitivity_ci, specificity_ci = _intervals(rows, threshold)
+    patient_ids = {sample.patient_id for sample, _ in rows}
     return {
-        "samples": len(rows), "patients": len({sample.patient_id for sample, _ in rows}),
+        "samples": len(rows), "patients": None if None in patient_ids else len(patient_ids),
         "positives": sum(sample.grade >= 2 for sample, _ in rows),
         "scored": len(scored), "positive_scored": positive_scored, "negative_scored": negative_scored,
         "tp": tp, "fp": fp, "fn": positive_scored - tp, "tn": negative_scored - fp,
@@ -122,10 +128,9 @@ def _metrics(rows: list[tuple[Sample, dict]], threshold: float) -> dict:
     }
 
 
-def evaluate(samples: dict[str, Sample], predictions: Iterable[dict], *, split: str,
-             threshold: float) -> dict:
-    if not isfinite(threshold):
-        raise ValueError("评价阈值必须为有限值")
+def _matched_predictions(samples: dict[str, Sample], predictions: Iterable[dict], split: str) -> tuple[
+    list[tuple[Sample, dict]], str,
+]:
     selected = {key: sample for key, sample in samples.items() if sample.split == split}
     rows = {}
     for result in predictions:
@@ -146,7 +151,35 @@ def evaluate(samples: dict[str, Sample], predictions: Iterable[dict], *, split: 
     if len(versions) != 1 or not all(isinstance(version, str) and version for version in versions):
         raise ValueError("评价必须使用同一可追溯的模型版本")
 
-    pairs = [(sample, rows[sample_id]) for sample_id, sample in selected.items()]
+    return [(sample, rows[sample_id]) for sample_id, sample in selected.items()], next(iter(versions))
+
+
+def calibrate(samples: dict[str, Sample], predictions: Iterable[dict], *,
+              target_sensitivity: float) -> dict:
+    """Select the highest threshold meeting the prespecified validation sensitivity."""
+    if not isfinite(target_sensitivity) or not 0 < target_sensitivity <= 1:
+        raise ValueError("目标敏感度须大于 0 且不超过 1")
+    pairs, version = _matched_predictions(samples, predictions, "validation")
+    positive_scores = sorted(
+        (result["score"] for sample, result in pairs if sample.grade >= 2 and result["status"] == "completed"),
+        reverse=True,
+    )
+    if not positive_scores or not any(
+        sample.grade < 2 and result["status"] == "completed" for sample, result in pairs
+    ):
+        raise ValueError("阈值验证至少需要得到分数的阳性和阴性样本")
+    threshold = positive_scores[ceil(Decimal(str(target_sensitivity)) * len(positive_scores)) - 1]
+    return {
+        "task": TASK, "model_version": version, "split": "validation", "threshold": threshold,
+        "target_sensitivity": target_sensitivity, "overall": _metrics(pairs, threshold),
+    }
+
+
+def evaluate(samples: dict[str, Sample], predictions: Iterable[dict], *, split: str,
+             threshold: float) -> dict:
+    if not isfinite(threshold):
+        raise ValueError("评价阈值必须为有限值")
+    pairs, version = _matched_predictions(samples, predictions, split)
     groups: dict[str, list[tuple[Sample, dict]]] = defaultdict(list)
     for pair in pairs:
         sample = pair[0]
@@ -154,6 +187,6 @@ def evaluate(samples: dict[str, Sample], predictions: Iterable[dict], *, split: 
             value = getattr(sample, key)
             if value:
                 groups[f"{key}:{value}"].append(pair)
-    return {"task": TASK, "model_version": next(iter(versions)), "split": split,
+    return {"task": TASK, "model_version": version, "split": split,
             "threshold": threshold, "overall": _metrics(pairs, threshold),
             "groups": {key: _metrics(group, threshold) for key, group in groups.items()}}

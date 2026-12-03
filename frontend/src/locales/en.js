@@ -105,6 +105,8 @@ export default {
   "本条消息处理失败。": "This message could not be processed.",
   "保存摘要": "Save summary",
   "正在生成回复…": "Generating a reply…",
+  "分析中…": "Analyzing…",
+  "分析过程": "Analysis progress",
   "查看": "View",
   "回复由 AI 生成，仅供健康信息与就医准备。": "Replies are AI-generated and are provided for health information and visit preparation only.",
   "很高兴能够帮您": "How can I help?",

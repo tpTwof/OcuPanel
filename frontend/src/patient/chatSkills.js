@@ -1,7 +1,7 @@
 export const CHAT_SKILLS = [
   { id: 'suggest', name: 'suggest', description: 'Get eye health advice and guidance on when to seek care' },
   { id: 'ocr', name: 'OCR 识别', description: 'Extract text from photos, screenshots, or scanned PDFs' },
-  { id: 'fundus', name: '眼底分析', description: 'Identify fundus photos and check image quality' },
+  { id: 'fundus', name: '眼底分析', description: 'Analyze one color fundus photo' },
 ]
 
 const command = /^\s*\/(suggest|ocr|fundus)(?=\s|$)\s*/

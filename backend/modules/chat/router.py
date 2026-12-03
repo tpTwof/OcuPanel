@@ -26,8 +26,8 @@ async def message(session_id: str, body: MessageRequest, user: CurrentUser):
     """一轮对话。回复一律逐段流式返回（NDJSON）。"""
     await service.check_message_access(session_id, body, user)
 
-    async def turn(text):
-        return await service.submit_message(session_id, body, user, on_text=text)
+    async def turn(text, progress):
+        return await service.submit_message(session_id, body, user, on_text=text, on_progress=progress)
 
     return StreamingResponse(
         streaming.message_events(turn),

@@ -6,6 +6,7 @@ import { attachmentKind, attachmentsOfMessage } from '../../patient/attachments.
 import { chatSkillInput, selectChatSkill } from '../../patient/chatSkills.js'
 import { SAVED_NOTICE_MS, saveNotice } from '../../patient/chatNotice.js'
 import { useScrollIndicator } from '../../useScrollIndicator.js'
+import AnalysisProgress from '../chat/AnalysisProgress.jsx'
 import AttachmentItems from '../chat/AttachmentItems.jsx'
 import AttachmentPicker from '../chat/AttachmentPicker.jsx'
 import Markdown from '../Markdown.jsx'
@@ -24,6 +25,7 @@ export default function ConversationView({
   const [text, setText] = useState('')
   const [skillError, setSkillError] = useState('')
   const [pending, setPending] = useState(null)
+  const [analysisByMessage, setAnalysisByMessage] = useState({})
   // 已点过"继续"的未完成轮：不重复提示，等下一轮结果覆盖。
   const [resumed, setResumed] = useState(null)
   // 选好但还没发送的附件：先留在输入框里，可以逐个移除。
@@ -35,6 +37,7 @@ export default function ConversationView({
   const [savedSection, setSavedSection] = useState(null)
   const [started, setStarted] = useState(false)
   const sending = useRef(false)
+  const analysisExpanded = useRef(null)
   const input = useRef(null)
   // 对话区：可滚动时常驻显示圆角位置指示条，停在最新消息处时贴在底边。
   const { area: scroll, content: scrollContent, thumb: scrollThumb } = useScrollIndicator()
@@ -63,7 +66,9 @@ export default function ConversationView({
     if (busy || sending.current) return false
     sending.current = true
     setStarted(true)
-    setPending({ label, text: '' })
+    setPending({ label, text: '', analysis: '', expanded: true })
+    analysisExpanded.current = null
+    let analysis = ''
     // 附件先离开输入框，进入待发气泡；失败再放回去，别让用户以为已经发出去了。
     if (attachments.length) {
       setDraft((previous) => previous.filter((item) => !attachments.includes(item)))
@@ -72,6 +77,16 @@ export default function ConversationView({
     try {
       const ok = await onMessage({ ...payload, client_message_id: payload.client_message_id || newMessageId() }, (event) => {
         if (event.type === 'delta') setPending((reply) => ({ ...reply, text: reply.text + event.text }))
+        if (event.type === 'progress_delta') {
+          analysis += event.text
+          setPending((reply) => ({ ...reply, analysis }))
+        }
+        if (event.type === 'done' && analysis.trim()) {
+          setAnalysisByMessage((current) => ({
+            ...current,
+            [event.data.assistant_message.id]: { text: analysis.trim(), expanded: analysisExpanded.current ?? false },
+          }))
+        }
       })
       // 这一轮没发出去（比如输入被拒绝），退回欢迎页，别把用户留在空对话里。
       if (!ok && showWelcome) setStarted(false)
@@ -222,9 +237,15 @@ export default function ConversationView({
                 // 建议由后端按模板段名判定，前端只看 kind。
                 const advice = assistant && message.kind === 'advice'
                 const attached = attachmentsOfMessage(message, files)
+                const analysis = assistant ? analysisByMessage[message.id] : null
                 return <li className={`message message-${message.role}`} key={message.id}>
                   <span className="visually-hidden">{assistant ? t('AI 眼科助手') : t('患者')}</span>
                   <AttachmentItems items={attached} className="message-attachments" />
+                  {analysis ? <AnalysisProgress {...analysis} complete onToggle={(expanded) => {
+                    setAnalysisByMessage((current) => ({
+                      ...current, [message.id]: { ...current[message.id], expanded },
+                    }))
+                  }} /> : null}
                   <div className="chat-bubble">
                     {message.text ? <Markdown className="message-text" text={message.text} /> : null}
                     {message.status === 'failed' ? <p className="error">{t('本条消息处理失败。')}</p> : null}
@@ -240,11 +261,19 @@ export default function ConversationView({
                     <Markdown className="message-text" text={pending.label} />
                   </div>
                 </li>
-                <li className="message message-assistant" aria-live="off"><div className="chat-bubble">
-                  {pending.text ? <Markdown className="message-text chat-streaming" text={pending.text} />
-                    : <span className="chat-pending" role="status">
-                      <span className="spinner" aria-hidden="true" />{t('正在生成回复…')}</span>}
-                </div></li>
+                <li className="message message-assistant" aria-live="off">
+                  {pending.analysis.trim() ? <AnalysisProgress text={pending.analysis} complete={Boolean(pending.text)}
+                    expanded={Boolean(pending.expanded && (!pending.text || analysisExpanded.current))}
+                    onToggle={(expanded) => {
+                      analysisExpanded.current = expanded
+                      setPending((reply) => ({ ...reply, expanded }))
+                    }} /> : null}
+                  {pending.text || !pending.analysis.trim() ? <div className="chat-bubble">
+                    {pending.text ? <Markdown className="message-text chat-streaming" text={pending.text} />
+                      : <span className="chat-pending" role="status">
+                        <span className="spinner" aria-hidden="true" />{t('正在生成回复…')}</span>}
+                  </div> : null}
+                </li>
               </> : null}
             </ol>
             {showWelcome ? <div className="chat-start-composer">{composer()}</div> : null}

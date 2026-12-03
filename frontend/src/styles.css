@@ -976,6 +976,48 @@ summary:active {
   font-size: var(--text-small);
 }
 
+.chat-analysis {
+  margin: 0 0 8px;
+  padding-inline: 12px;
+  color: var(--color-muted);
+  font-size: var(--text-small);
+}
+
+.chat-analysis-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.chat-analysis-arrow {
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.chat-analysis-toggle[aria-expanded='true'] .chat-analysis-arrow {
+  transform: translateY(1px) rotate(225deg);
+}
+
+.chat-analysis-text {
+  max-width: 56ch;
+  margin: 0 0 2px;
+  padding-inline-start: 10px;
+  border-inline-start: 1px solid var(--color-rule);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* 逐字输出时的光标：跟在最后一块正文后面，只提示还在写，不改变字重和行距 */
 .chat-streaming > :last-child::after {
   content: '';

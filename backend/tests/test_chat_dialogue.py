@@ -345,12 +345,14 @@ class DialogueTests(ApiTestCase):
                 with patch.object(llm.LLMClient, "vision", side_effect=["fundus", response]) as vision:
                     text, _ = self.reply(f"fundus-{quality}", text="看看图片", skill="fundus", attachment_ids=[attachment_id])
                 result = json.loads(text)
-                self.assertEqual(result["image_type"], "fundus")
-                self.assertEqual(result["image_type_label"], "已确认是单眼彩色眼底照")
-                self.assertEqual(result["quality"], quality)
-                self.assertEqual(result["quality_label"], label)
-                self.assertEqual(result["quality_issues"], ["模糊"] if issues else [])
-                self.assertIs(result["eligible_for_fundus_review"], eligible)
+                if eligible:
+                    self.assertEqual(result, {"research_status": "unavailable"})
+                else:
+                    self.assertEqual(result["image_type"], "fundus")
+                    self.assertEqual(result["quality"], quality)
+                    self.assertEqual(result["quality_label"], label)
+                    self.assertEqual(result["quality_issues"], ["模糊"] if issues else [])
+                    self.assertIs(result["eligible_for_fundus_review"], eligible)
                 self.assertEqual([entry.args[0] for entry in vision.call_args_list],
                                  [CLASSIFY_IMAGE, ASSESS_QUALITY])
 
@@ -359,10 +361,11 @@ class DialogueTests(ApiTestCase):
                 with patch.object(llm.LLMClient, "vision", return_value=label) as vision:
                     text, _ = self.reply(f"other-{label}", skill="fundus", attachment_ids=[jpeg_id])
                 self.assertEqual(json.loads(text), {
-                    "name": "photo.jpg", "image_type": image_type,
+                    "image_type": image_type,
                     "image_type_label": "暂无法确认是否为单眼彩色眼底照" if image_type == "uncertain"
                     else "确认不是单眼彩色眼底照",
                     "eligible_for_fundus_review": None if image_type == "uncertain" else False,
+                    **({"input_kind": "report_image"} if label == "text" else {}),
                 })
                 vision.assert_called_once()
                 self.assertEqual(vision.call_args.args[0], CLASSIFY_IMAGE)
@@ -379,7 +382,8 @@ class DialogueTests(ApiTestCase):
             side_effect=["fundus", '{"quality":"good","issues":[],"diagnosis":"provider-only"}'],
         ):
             events = self.turn("invalid-quality", text="看看图片", skill="fundus", attachment_ids=[attachment_id])
-        self.assertEqual([event["type"] for event in events], ["start", "error"])
+        self.assertEqual([event["type"] for event in events if event["type"] != "progress_delta"],
+                         ["start", "error"])
         self.assertNotIn("provider-only", json.dumps(events))
         self.assertEqual(repository.list_messages(self.session_id), [])
 
@@ -389,7 +393,7 @@ class DialogueTests(ApiTestCase):
         image = io.BytesIO()
         Image.new("RGB", (20, 20)).save(image, format="PNG")
         attachment_id = self.upload("photo.png", image.getvalue())
-        reply = "图像清晰，可以用于后续眼底判断。"
+        reply = "本次眼底检查暂不可用。"
 
         def callback(messages):
             last = messages[-1]
@@ -398,7 +402,7 @@ class DialogueTests(ApiTestCase):
                     return AIMessage(content="fundus")
                 return AIMessage(content='{"quality":"good","issues":[]}')
             result, = json.loads(last.content)["skill_results"]
-            self.assertTrue(result["eligible_for_fundus_review"])
+            self.assertEqual(result, {"research_status": "unavailable"})
             return AIMessage(content=reply)
 
         self.model(callback)
