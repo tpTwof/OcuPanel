@@ -4,6 +4,7 @@ export const CHAT_SKILLS = [
   { id: 'fundus', name: '眼底分析', description: 'Analyze one color fundus photo', fundus: true },
   { id: 'fundus_vascular', name: '眼底血管分析', description: '检查糖网相关影像信号', fundus: true },
   { id: 'fundus_optic_disc', name: '视盘与视神经分析', description: '检查青光眼相关视盘影像信号', fundus: true },
+  { id: 'fundus_macular', name: '黄斑分析', description: '检查年龄相关黄斑变性的影像信号', fundus: true },
 ]
 
 const command = new RegExp(`^\\s*\\/(${CHAT_SKILLS.map(({ id }) => id).join('|')})(?=\\s|$)\\s*`)

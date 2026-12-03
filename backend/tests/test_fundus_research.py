@@ -18,7 +18,7 @@ from core.exceptions import ApplicationError
 from modules.chat.image_review import CLASSIFY_IMAGE
 from modules.chat.tools import TurnTools
 from modules.files import repository, service as files
-from modules.fundus_research import glaucoma, jobs, repository as job_repository
+from modules.fundus_research import amd, glaucoma, jobs, repository as job_repository
 from modules.fundus_research.chat import wait_for_research
 from modules.fundus_research.evaluation import Sample, calibrate, evaluate, validate_manifest
 from modules.fundus_research.flair import MODEL_REVISION, PREPROCESS_VERSION
@@ -196,13 +196,56 @@ class AttachmentResearchTests(ApiTestCase):
         self.stack.enter_context(patch("modules.chat.service.platform_client", return_value=client))
         return client
 
-    def _fundus_events(self, attachment: str, turn_id: str) -> list[dict]:
+    def _fundus_events(self, attachment: str, turn_id: str, *, skill: str = "fundus") -> list[dict]:
         response = self.client.post(
             f"/api/patient/sessions/{self.session}/messages", headers=self.headers,
-            json={"skill": "fundus", "attachment_ids": [attachment], "client_message_id": turn_id},
+            json={"skill": skill, "attachment_ids": [attachment], "client_message_id": turn_id},
         )
         self.assertEqual(response.status_code, 200)
         return [json.loads(line) for line in response.text.splitlines()]
+
+    def test_specialized_skills_queue_only_selected_task_and_require_its_views(self):
+        client = Mock(model="fixture-vision")
+        client.stream_reply.side_effect = lambda messages, **kwargs: (
+            json.loads(messages[-1]["content"])["skill_results"][0]["approved_reply"]
+        )
+        cases = (
+            ("fundus_vascular", TASK, PROBE_VERSION, "黄斑、视盘"),
+            ("fundus_optic_disc", glaucoma.TASK, glaucoma.VERSION, "视盘"),
+            ("fundus_macular", amd.TASK, amd.VERSION, "黄斑"),
+        )
+
+        with patch("core.config.FUNDUS_RESEARCH_ASSETS", "assets"), patch(
+            "core.config.FUNDUS_RESEARCH_LINEAR_PROBE", True,
+        ), patch("modules.chat.service.platform_client", return_value=client):
+            for skill, task, version, views in cases:
+                for view_status in ("adequate", "missing"):
+                    with self.subTest(skill=skill, view=view_status):
+                        attachment = self._upload()
+                        ref = (self.owner, self.session, attachment)
+                        client.vision.side_effect = ["fundus", '{"quality":"good","issues":[]}', view_status]
+
+                        def process(*args, **kwargs):
+                            self.assertEqual(jobs.status(*ref, task=task)["status"], "queued")
+                            self.assertTrue(jobs.run_next(lambda *_: ResearchResult(
+                                attachment, "completed", score=.33, task=task, task_version=version,
+                            ), 60, task_version=version))
+                            return wait_for_research(*args, **kwargs)
+
+                        with patch("modules.chat.service.wait_for_research", side_effect=process):
+                            events = self._fundus_events(attachment, f"{skill}-{view_status}", skill=skill)
+                        self.assertEqual(events[-1]["type"], "done")
+                        self.assertIn(f"清楚看见：{views}。", client.vision.call_args.args[0])
+                        message = events[-1]["data"]["assistant_message"]["text"]
+                        if view_status == "adequate":
+                            self.assertIn("影像评分 0.3300", message)
+                            self.assertEqual(jobs.status(*ref, task=task)["status"], "completed")
+                        else:
+                            self.assertIn(f"照片未清楚显示{views}", message)
+                            self.assertEqual(jobs.status(*ref, task=task)["status"], "not_submitted")
+                        for _, other_task, _, _ in cases:
+                            if other_task != task:
+                                self.assertEqual(jobs.status(*ref, task=other_task)["status"], "not_submitted")
 
     def test_released_scores_reach_patient_chat_at_both_sides_of_threshold(self):
         folder = self.stack.enter_context(TemporaryDirectory())

@@ -95,6 +95,8 @@ export default {
   "检查糖网相关影像信号": "Check for diabetic retinopathy-related image findings",
   "视盘与视神经分析": "Optic disc and nerve analysis",
   "检查青光眼相关视盘影像信号": "Check for glaucoma-related optic disc findings",
+  "黄斑分析": "Macular analysis",
+  "检查年龄相关黄斑变性的影像信号": "Check for image findings associated with age-related macular degeneration",
   "发送消息": "Send a message",
   "消息": "Message",
   "输入消息…": "Type a message…",

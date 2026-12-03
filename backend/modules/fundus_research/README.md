@@ -90,6 +90,10 @@
 
 ### 青光眼相关视盘影像
 
-在后端和 worker 同时设置 `FUNDUS_RESEARCH_GLAUCOMA=1`。第一层放行后，聊天为视盘清楚可见的原图登记独立任务 `glaucoma_optic_disc`，版本为 `flair-glaucoma-logit-margin-v1`。分数来自固定 FLAIR 权重下，视杯凹陷伴神经网膜缘变薄的描述与正常视盘描述的相似度差。研发人员可在 `submit` 和 `status` 中加 `--task glaucoma_optic_disc`。手动登记时由研发人员确认视盘可见；缺失时加 `--missing-required-field`。
+选择「视盘与视神经分析」后，聊天为视盘清楚可见且通过第一层的原图登记独立任务 `glaucoma_optic_disc`，版本为 `flair-glaucoma-logit-margin-v1`。原变量 `FUNDUS_RESEARCH_GLAUCOMA=1` 继续控制兼容入口是否也包含该项。分数来自固定 FLAIR 权重下，视杯凹陷伴神经网膜缘变薄的描述与正常视盘描述的相似度差。本地 `submit` 和 `status` 支持 `--task glaucoma_optic_disc`。手动登记时需确认视盘可见；缺失时加 `--missing-required-field`。
 
 青光眼当前没有内置阈值。未配置 `FUNDUS_GLAUCOMA_PATIENT_RELEASE` 时，患者聊天和本地查询都显示分数，结果状态为 `threshold_pending`。通过独立验证后，可用该变量指向阈值档案，`task`、`task_version` 填上述值，`required_views` 填 `["optic_disc"]`，其他字段沿用前文格式。糖网和青光眼可在同一条回复里显示。某项所需视野不足时，仍可返回其他项目的结果。
+
+### 年龄相关黄斑变性影像
+
+「黄斑分析」只登记 `amd_macular_findings`，要求黄斑清楚可见。版本 `flair-amd-logit-margin-v1` 使用原始彩照，对比包含玻璃膜疣、视网膜色素变化的描述与对照描述，输出两者的 FLAIR 分数差。本地 `submit` 和 `status` 支持 `--task amd_macular_findings`。当前只展示影像评分和「复核阈值待定」，尚无独立阈值验证。
