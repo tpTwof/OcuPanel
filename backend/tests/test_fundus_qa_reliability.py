@@ -149,6 +149,9 @@ class ReliabilityQA(ApiTestCase):
         photo = self.upload()
         _, infer = self.completed_message(photo)
         result = self.message(photo, skill="fundus_optic_disc")
-        self.assertEqual(result.status_code, 409, result.text)
+        self.assertEqual(result.status_code, 200, result.text)
+        events = [json.loads(line) for line in result.text.splitlines()]
+        self.assertEqual([event["type"] for event in events], ["start", "error"])
+        self.assertEqual(events[-1]["status"], 409)
         infer.assert_called_once()
         self.assertEqual(self.task_count(photo), 1)
