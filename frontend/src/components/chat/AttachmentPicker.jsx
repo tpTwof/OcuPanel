@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 import { CHAT_SKILLS } from '../../patient/chatSkills.js'
+import { getLanguage } from '../../preferences.js'
 import { useScrollIndicator } from '../../useScrollIndicator.js'
 import { CHAT_ACCEPT } from '../../uploads.js'
 
@@ -13,14 +14,15 @@ const ICONS = {
   fundus: 'M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
 }
 
-function MenuItem({ id, name, description, onClick }) {
+function MenuItem({ id, name, description, fundus, onClick }) {
+  const language = fundus ? (getLanguage() === 'en' ? 'en' : 'zh-CN') : id === 'upload' ? 'zh-CN' : 'en'
   return <button type="button" className="chat-menu-item" role="menuitem" onClick={onClick}>
     <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none"
       stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-      <path d={ICONS[id]} />
+      <path d={ICONS[fundus ? 'fundus' : id]} />
     </svg>
     <span className="chat-menu-name">{t(name)}</span>
-    <small lang={id === 'upload' ? 'zh-CN' : 'en'}>{description}</small>
+    <small lang={language}>{fundus ? t(description) : description}</small>
   </button>
 }
 

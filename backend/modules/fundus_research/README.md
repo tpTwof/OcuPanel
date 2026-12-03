@@ -101,3 +101,7 @@
 ### 病理性近视相关眼底改变
 
 「近视相关眼底分析」只登记 `pathologic_myopia_fundus`，要求黄斑和视盘清楚可见。版本 `flair-pathologic-myopia-logit-margin-v1` 对比后极部斑片状脉络膜视网膜萎缩与对照描述。本地 `submit` 和 `status` 支持 `--task pathologic_myopia_fundus`。网页显示评分及「复核阈值待定」。[PALM 原始数据论文](https://www.nature.com/articles/s41597-024-02911-2)
+
+### 视网膜色素变性相关影像
+
+「周边视网膜分析」只登记 `retinitis_pigmentosa_fundus`，要求可辨认后极部以外的中周边视网膜和血管。中央彩照在周边视野检查时拦截。版本 `flair-retinitis-pigmentosa-logit-margin-v1` 对比中周边骨细胞样色素沉积、视网膜血管变细与对照描述。本地 `submit` 和 `status` 支持 `--task retinitis_pigmentosa_fundus`。网页显示评分及「复核阈值待定」。[NEI 视网膜色素变性检查说明](https://www.nei.nih.gov/eye-health-information/eye-conditions-and-diseases/retinitis-pigmentosa)
