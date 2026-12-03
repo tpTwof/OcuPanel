@@ -39,8 +39,10 @@ DEFAULT_MODEL = "gpt-4.1"
 FUNDUS_RESEARCH_ASSETS = (os.getenv("FUNDUS_RESEARCH_ASSETS") or "").strip()
 # Select the frozen linear probe for local research jobs.
 FUNDUS_RESEARCH_LINEAR_PROBE = os.getenv("FUNDUS_RESEARCH_LINEAR_PROBE", "0") == "1"
+FUNDUS_RESEARCH_GLAUCOMA = os.getenv("FUNDUS_RESEARCH_GLAUCOMA", "0") == "1"
 # Optional deployment profile for an independently validated patient result.
 FUNDUS_PATIENT_RELEASE = (os.getenv("FUNDUS_PATIENT_RELEASE") or "").strip()
+FUNDUS_GLAUCOMA_PATIENT_RELEASE = (os.getenv("FUNDUS_GLAUCOMA_PATIENT_RELEASE") or "").strip()
 
 # 单次模型调用超时（秒）与重试次数。不设上限时一个卡住的请求能拖死整条链路。
 LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "60"))

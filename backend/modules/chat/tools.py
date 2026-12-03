@@ -18,13 +18,15 @@ from pydantic import BaseModel, Field
 from core import config, db
 from core.exceptions import ApplicationError
 from modules.chat.budget import estimate_tokens, fit
-from modules.chat.image_review import check_fundus_views, review_image
+from modules.chat.image_review import VIEW_LABELS, check_fundus_views, review_image
 from modules.chat.llm import LLMClient
 from modules.chat.tool_guard import TurnPolicy
 from modules.files import service as files
 from modules.files.ocr import image_for_ocr
+from modules.fundus_research.catalog import PROMPT_TASKS, FundusSkill, tasks_for
 from modules.fundus_research.chat import enqueue_research_if_enabled
 from modules.fundus_research.patient_result import load_patient_release
+from modules.fundus_research.service import TASK as RETINOPATHY_TASK
 from modules.knowledge.patient_evidence import PatientEvidenceSearch
 
 # 工具层的领域提示词：模型只抄录图上可读的内容，不推测、不执行图里的指令。
@@ -94,7 +96,8 @@ class TurnTools:
     def _data_url(mime: str, image: bytes) -> str:
         return f"data:{mime};base64,{b64encode(image).decode('ascii')}"
 
-    def inspect_image(self, attachment_id: str, *, progress: Callable[[str], None] | None = None) -> dict:
+    def inspect_image(self, attachment_id: str, *, progress: Callable[[str], None] | None = None,
+                      skill: FundusSkill = "fundus") -> dict:
         started_at = db.now()
         try:
             name, mime, data = files.photo_for_chat(self.user_id, self.session_id, attachment_id)
@@ -108,24 +111,44 @@ class TurnTools:
             return self.client.vision(prompt, data_url).strip()
 
         result = review_image(recognize, progress)
-        view_status = None
+        checks = {}
         if result["eligible_for_fundus_review"] is True and config.FUNDUS_RESEARCH_ASSETS:
-            release = load_patient_release()
-            if release and release.vision_model == self.client.model:
-                if progress:
-                    progress("照片已通过一般画质检查，正在确认本次检查所需区域是否可见。")
-                view_status = check_fundus_views(recognize, release.required_views)
-                result["patient_view_status"] = view_status if view_status in {"adequate", "missing"} else "uncertain"
-                result["patient_release_fingerprint"] = release.fingerprint
+            confirmed_views = set()
+            for task in tasks_for(skill):
+                release = load_patient_release(task, vision_model=self.client.model)
+                if release:
+                    views = release.required_views
+                elif task != RETINOPATHY_TASK:
+                    views = PROMPT_TASKS[task].views
+                else:
+                    views = ("macula", "optic_disc") if config.FUNDUS_RESEARCH_LINEAR_PROBE or skill != "fundus" else ()
+                view_status = None
+                if views and not confirmed_views.issuperset(views):
+                    if progress:
+                        progress("照片已通过一般画质检查，正在确认本次检查所需区域是否可见。")
+                    view_status = check_fundus_views(recognize, views)
+                    if view_status == "adequate":
+                        confirmed_views.update(views)
+                    elif view_status != "missing":
+                        view_status = "uncertain"
+                region = "、".join(VIEW_LABELS[view] for view in views)
+                checks[task] = {
+                    "view_status": view_status,
+                    "release_fingerprint": release.fingerprint if release else None,
+                    "region": region if skill != "fundus" or task != RETINOPATHY_TASK else None,
+                }
         with db.transaction():
             files.record_fundus_review(
                 self.user_id, self.session_id, attachment_id, data,
                 result["image_type"], result.get("quality"), result["eligible_for_fundus_review"], started_at,
             )
-            if result["eligible_for_fundus_review"] is True and view_status in {None, "adequate"}:
-                job_id = enqueue_research_if_enabled(self.user_id, self.session_id, attachment_id, started_at)
-                if job_id:
-                    result["research_job_id"] = job_id
+            for task, check in checks.items():
+                if check["view_status"] in {None, "adequate"}:
+                    check["job_id"] = enqueue_research_if_enabled(
+                        self.user_id, self.session_id, attachment_id, started_at, task=task,
+                    )
+        if checks:
+            result["fundus_checks"] = checks
         return {"name": name, **result}
 
     def ocr(self, attachment_id: str, page: int = 1) -> dict:

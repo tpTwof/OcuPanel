@@ -3,55 +3,60 @@
 from collections.abc import Callable
 from sqlite3 import Row
 
-from core import config, db
+from core import db
 from core.exceptions import ApplicationError
 from modules.files.service import approved_fundus_photo
 
 from . import repository
+from .catalog import PROMPT_TASKS
 from .flair import MODEL_REVISION, PREPROCESS_VERSION
-from .linear_probe import PROBE_THRESHOLD, PROBE_VERSION
-from .service import TASK, TASK_VERSION, ResearchResult
+from .patient_result import active_task_version, matching_release, score_threshold
+from .service import TASK, ResearchResult
 
 
-def active_task_version() -> str:
-    return PROBE_VERSION if config.FUNDUS_RESEARCH_LINEAR_PROBE else TASK_VERSION
+def _task_version(task: str) -> str:
+    if task == TASK:
+        return active_task_version()
+    if task in PROMPT_TASKS:
+        return PROMPT_TASKS[task].version
+    raise ValueError("未知眼底分析任务")
 
 
 def submit(user_id: str, session_id: str, attachment_id: str, *, reviewed_at: float | None = None,
-           retry: bool = False, missing_required_field: bool = False) -> dict:
+           retry: bool = False, missing_required_field: bool = False, task: str = TASK) -> dict:
     with db.transaction():
         return submit_in_transaction(user_id, session_id, attachment_id, reviewed_at=reviewed_at,
-                                     retry=retry, missing_required_field=missing_required_field)
+                                     retry=retry, missing_required_field=missing_required_field, task=task)
 
 
 def submit_in_transaction(user_id: str, session_id: str, attachment_id: str, *,
                           reviewed_at: float | None = None, retry: bool = False,
-                          missing_required_field: bool = False) -> dict:
+                          missing_required_field: bool = False, task: str = TASK) -> dict:
     approved = approved_fundus_photo(user_id, session_id, attachment_id, reviewed_at=reviewed_at)
     if approved is None:
         return {"status": "not_eligible", "reason": "first_layer_not_approved"}
     review, _ = approved
-    task_version = active_task_version()
+    task_version = _task_version(task)
     key = (attachment_id, review["started_at"], task_version, MODEL_REVISION, PREPROCESS_VERSION)
     job = repository.find(*key)
     if job is None and not retry:
         status = "ungradable" if missing_required_field else "queued"
         reason = "required_field_missing" if missing_required_field else None
         repository.create(db.new_id(), attachment_id, review["started_at"], review["image_sha256"],
-                          TASK, task_version, MODEL_REVISION, PREPROCESS_VERSION, status, reason, db.now())
+                          task, task_version, MODEL_REVISION, PREPROCESS_VERSION, status, reason, db.now())
     elif job is not None and retry:
         repository.retry(job["id"], db.now())
     return _describe(repository.find(*key))
 
 
-def status(user_id: str, session_id: str, attachment_id: str) -> dict:
+def status(user_id: str, session_id: str, attachment_id: str, *, task: str = TASK) -> dict:
     with db.transaction(write=False):
         approved = approved_fundus_photo(user_id, session_id, attachment_id)
         if approved is None:
             return {"status": "not_eligible", "reason": "first_layer_not_approved"}
         review, _ = approved
         return _describe(repository.find(
-            attachment_id, review["started_at"], active_task_version(), MODEL_REVISION, PREPROCESS_VERSION,
+            attachment_id, review["started_at"], _task_version(task), MODEL_REVISION, PREPROCESS_VERSION,
         ))
 
 
@@ -60,14 +65,14 @@ def _describe(job: Row | None) -> dict:
         return {"status": "not_submitted"}
     fields = dict(job)
     fields.pop("lease_until")
-    if fields["task_version"] == PROBE_VERSION:
-        score = fields["score"]
-        signal = None
-        if fields["status"] == "completed" and score is not None:
-            signal = "meets_threshold" if score >= PROBE_THRESHOLD else "unresolved"
-        return {**fields, "threshold": PROBE_THRESHOLD, "threshold_version": PROBE_VERSION,
-                "signal": signal, "ai_generated": True}
-    return {**fields, "threshold": None, "threshold_version": None, "ai_generated": True}
+    threshold = score_threshold(fields["task_version"], matching_release(job))
+    signal = None
+    score = fields["score"]
+    if fields["status"] == "completed" and score is not None:
+        signal = ("threshold_pending" if threshold is None else
+                  "meets_threshold" if score >= threshold else "unresolved")
+    return {**fields, "threshold": threshold, "threshold_version": fields["task_version"] if threshold is not None
+            else None, "signal": signal, "ai_generated": True}
 
 
 def _current_photo(job: dict) -> bytes | None:

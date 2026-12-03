@@ -1,28 +1,38 @@
 """Run local FLAIR work with a deadline outside the HTTP process."""
 
 from dataclasses import replace
+from functools import partial
 from multiprocessing import get_context
 from pathlib import Path
 from time import monotonic, sleep
 
+from .catalog import PROMPT_TASKS
 from .flair import FlairScorer
-from .jobs import active_task_version, run_next
+from .jobs import run_next
 from .linear_probe import PROBE_VERSION, build_scorer
+from .patient_result import active_task_version
 from .service import TASK_VERSION, ResearchResult, score_photos
 
 
 def _infer(send, assets: Path, attachment_id: str, photo: bytes, task_version: str) -> None:
+    task_id, task = next(((key, task) for key, task in PROMPT_TASKS.items() if task.version == task_version),
+                         (None, None))
+
     def score(images):
         from torch import set_num_threads
 
         set_num_threads(4)
+        if task:
+            flair = FlairScorer(assets, extra_prompts=task.prompts)
+            negative, positive = flair.logits(flair.image_features(images))[:, -2:].unbind(dim=1)
+            return (positive - negative).tolist()
         flair = FlairScorer(assets)
         scorer = build_scorer(flair) if task_version == PROBE_VERSION else flair
         return scorer(images)
 
     with send:
         result, = score_photos([(attachment_id, photo)], score)
-        send.send(replace(result, task_version=task_version))
+        send.send(replace(result, task_version=task_version, task=task_id or result.task))
 
 
 def infer_with_deadline(assets: Path, attachment_id: str, photo: bytes, timeout: float, *,
@@ -52,13 +62,15 @@ def infer_with_deadline(assets: Path, attachment_id: str, photo: bytes, timeout:
 
 
 def work(assets: Path, timeout: float, *, once: bool) -> None:
-    task_version = active_task_version()
-
-    def infer(attachment_id, photo):
-        return infer_with_deadline(assets, attachment_id, photo, timeout, task_version=task_version)
-
+    versions = (active_task_version(), *(task.version for task in PROMPT_TASKS.values()))
     while True:
-        processed = run_next(infer, timeout, task_version=task_version)
+        processed = False
+        for version in versions:
+            infer = partial(infer_with_deadline, assets, timeout=timeout, task_version=version)
+            if run_next(infer, timeout, task_version=version):
+                processed = True
+                if once:
+                    return
         if once:
             return
         if not processed:

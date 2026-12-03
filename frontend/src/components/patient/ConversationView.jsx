@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { newMessageId } from '../../api.js'
 import { attachmentKind, attachmentsOfMessage } from '../../patient/attachments.js'
-import { chatSkillInput, selectChatSkill } from '../../patient/chatSkills.js'
+import { CHAT_SKILLS, chatSkillInput, selectChatSkill } from '../../patient/chatSkills.js'
 import { SAVED_NOTICE_MS, saveNotice } from '../../patient/chatNotice.js'
 import { useScrollIndicator } from '../../useScrollIndicator.js'
 import AnalysisProgress from '../chat/AnalysisProgress.jsx'
@@ -102,10 +102,11 @@ export default function ConversationView({
   const submit = async () => {
     const { skill, text: message } = chatSkillInput(text)
     const wantAdvice = skill === 'suggest'
+    const selectedSkill = CHAT_SKILLS.find((item) => item.id === skill)
     if (!skill && !message && !draft.length) return
     const attachments = draft
     const images = attachments.filter((item) => attachmentKind(item.file_name) === 'image')
-    if (skill === 'fundus' && (images.length !== 1 || attachments.length !== 1)) {
+    if (selectedSkill?.fundus && (images.length !== 1 || attachments.length !== 1)) {
       setSkillError('眼底分析需要一张 JPEG 或 PNG 图片。')
       return
     }
@@ -116,7 +117,7 @@ export default function ConversationView({
     }
     setSkillError('')
     const label = message || (wantAdvice ? t(ADVICE_REQUEST)
-      : skill === 'ocr' ? t('OCR 识别') : skill === 'fundus' ? t('眼底分析') : t(FILES_ONLY_REQUEST))
+      : t(selectedSkill?.name || FILES_ONLY_REQUEST))
     const ok = await send({
       text: message, want_advice: wantAdvice,
       skill: skill && !wantAdvice ? skill : undefined,

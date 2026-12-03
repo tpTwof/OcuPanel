@@ -42,6 +42,8 @@ def offline_services() -> Iterator[None]:
         stack.enter_context(patch.object(config, "PLATFORM_LLM_API_KEY", None))
         stack.enter_context(patch.object(config, "FUNDUS_RESEARCH_ASSETS", ""))
         stack.enter_context(patch.object(config, "FUNDUS_PATIENT_RELEASE", ""))
+        stack.enter_context(patch.object(config, "FUNDUS_RESEARCH_GLAUCOMA", False))
+        stack.enter_context(patch.object(config, "FUNDUS_GLAUCOMA_PATIENT_RELEASE", ""))
         stack.enter_context(patch.object(LLMClient, "stream_progress", return_value=None))
         yield
 

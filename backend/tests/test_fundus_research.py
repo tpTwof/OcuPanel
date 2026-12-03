@@ -18,12 +18,12 @@ from core.exceptions import ApplicationError
 from modules.chat.image_review import CLASSIFY_IMAGE
 from modules.chat.tools import TurnTools
 from modules.files import repository, service as files
-from modules.fundus_research import jobs, repository as job_repository
+from modules.fundus_research import amd, glaucoma, jobs, repository as job_repository
 from modules.fundus_research.chat import wait_for_research
 from modules.fundus_research.evaluation import Sample, calibrate, evaluate, validate_manifest
 from modules.fundus_research.flair import MODEL_REVISION, PREPROCESS_VERSION
 from modules.fundus_research.linear_probe import PROBE_THRESHOLD, PROBE_VERSION
-from modules.fundus_research.patient_result import PATIENT_REPLY, VIEW_CHECK_VERSION, load_patient_release
+from modules.fundus_research.patient_result import VIEW_CHECK_VERSION, load_patient_release, trial_reply
 from modules.fundus_research.service import TASK, TASK_VERSION, ResearchResult, UnreadablePhoto, check_attachment, score_photos
 from modules.fundus_research.worker import infer_with_deadline
 
@@ -126,7 +126,7 @@ class AttachmentResearchTests(ApiTestCase):
             self.assertFalse(jobs.run_next(infer, 60))
             self.assertEqual(jobs.status(*ref)["status"], "not_eligible")
 
-    def test_chat_streams_narration_then_final_outcome_without_research_score(self):
+    def test_chat_streams_narration_then_score_when_threshold_pending(self):
         attachment = self._upload()
         streamed = Event()
         client = Mock()
@@ -148,9 +148,8 @@ class AttachmentResearchTests(ApiTestCase):
 
         def reply(messages, *, on_text, **_kwargs):
             captured.update(json.loads(messages[-1]["content"]))
-            text = "本次检查已完成，结果用于研发验证。"
-            on_text(text)
-            return text
+            self.assertIsNone(on_text)
+            return captured["skill_results"][0]["approved_reply"]
 
         client.vision.side_effect = vision
         client.stream_progress.side_effect = narrate
@@ -168,9 +167,12 @@ class AttachmentResearchTests(ApiTestCase):
                                                              "delta", "done"])
         self.assertEqual("".join(event["text"] for event in events if event["type"] == "progress_delta"),
                          "我先确认这张照片的类型。")
-        self.assertEqual(captured["skill_results"], [{"research_status": "completed_research"}])
+        expected = trial_reply("糖网相关影像信号", .42, None)
+        self.assertEqual(captured["skill_results"], [{"research_status": "threshold_pending", "approved_reply": expected}])
         saved = events[-1]["data"]["assistant_message"]
         self.assertEqual(saved["text"], events[-2]["text"])
+        self.assertEqual(saved["meta"]["fundus_result"]["score"], .42)
+        self.assertIsNone(saved["meta"]["fundus_result"]["threshold"])
         self.assertNotIn("我先确认", json.dumps(saved, ensure_ascii=False))
 
     def _released_chat_client(self, release_path: Path, *, task_version=TASK_VERSION, threshold=.42):
@@ -189,17 +191,61 @@ class AttachmentResearchTests(ApiTestCase):
         release_path.write_text(json.dumps(release), encoding="utf-8")
         client = Mock(model=release["vision_model"])
         self.stack.enter_context(patch("core.config.FUNDUS_RESEARCH_ASSETS", "assets"))
+        self.stack.enter_context(patch("core.config.PLATFORM_LLM_MODEL", release["vision_model"]))
         self.stack.enter_context(patch("core.config.FUNDUS_PATIENT_RELEASE", str(release_path)))
         self.stack.enter_context(patch("modules.chat.service.platform_client", return_value=client))
         return client
 
-    def _fundus_events(self, attachment: str, turn_id: str) -> list[dict]:
+    def _fundus_events(self, attachment: str, turn_id: str, *, skill: str = "fundus") -> list[dict]:
         response = self.client.post(
             f"/api/patient/sessions/{self.session}/messages", headers=self.headers,
-            json={"skill": "fundus", "attachment_ids": [attachment], "client_message_id": turn_id},
+            json={"skill": skill, "attachment_ids": [attachment], "client_message_id": turn_id},
         )
         self.assertEqual(response.status_code, 200)
         return [json.loads(line) for line in response.text.splitlines()]
+
+    def test_specialized_skills_queue_only_selected_task_and_require_its_views(self):
+        client = Mock(model="fixture-vision")
+        client.stream_reply.side_effect = lambda messages, **kwargs: (
+            json.loads(messages[-1]["content"])["skill_results"][0]["approved_reply"]
+        )
+        cases = (
+            ("fundus_vascular", TASK, PROBE_VERSION, "黄斑、视盘"),
+            ("fundus_optic_disc", glaucoma.TASK, glaucoma.VERSION, "视盘"),
+            ("fundus_macular", amd.TASK, amd.VERSION, "黄斑"),
+        )
+
+        with patch("core.config.FUNDUS_RESEARCH_ASSETS", "assets"), patch(
+            "core.config.FUNDUS_RESEARCH_LINEAR_PROBE", True,
+        ), patch("modules.chat.service.platform_client", return_value=client):
+            for skill, task, version, views in cases:
+                for view_status in ("adequate", "missing"):
+                    with self.subTest(skill=skill, view=view_status):
+                        attachment = self._upload()
+                        ref = (self.owner, self.session, attachment)
+                        client.vision.side_effect = ["fundus", '{"quality":"good","issues":[]}', view_status]
+
+                        def process(*args, **kwargs):
+                            self.assertEqual(jobs.status(*ref, task=task)["status"], "queued")
+                            self.assertTrue(jobs.run_next(lambda *_: ResearchResult(
+                                attachment, "completed", score=.33, task=task, task_version=version,
+                            ), 60, task_version=version))
+                            return wait_for_research(*args, **kwargs)
+
+                        with patch("modules.chat.service.wait_for_research", side_effect=process):
+                            events = self._fundus_events(attachment, f"{skill}-{view_status}", skill=skill)
+                        self.assertEqual(events[-1]["type"], "done")
+                        self.assertIn(f"清楚看见：{views}。", client.vision.call_args.args[0])
+                        message = events[-1]["data"]["assistant_message"]["text"]
+                        if view_status == "adequate":
+                            self.assertIn("影像评分 0.3300", message)
+                            self.assertEqual(jobs.status(*ref, task=task)["status"], "completed")
+                        else:
+                            self.assertIn(f"照片未清楚显示{views}", message)
+                            self.assertEqual(jobs.status(*ref, task=task)["status"], "not_submitted")
+                        for _, other_task, _, _ in cases:
+                            if other_task != task:
+                                self.assertEqual(jobs.status(*ref, task=other_task)["status"], "not_submitted")
 
     def test_released_scores_reach_patient_chat_at_both_sides_of_threshold(self):
         folder = self.stack.enter_context(TemporaryDirectory())
@@ -227,12 +273,13 @@ class AttachmentResearchTests(ApiTestCase):
                     self.assertEqual(self._fundus_events(attachment, signal), events)
                     self.assertEqual(client.vision.call_count, vision_calls)
 
-                self.assertEqual(events[-2], {"type": "delta", "text": PATIENT_REPLY[signal]})
+                expected = trial_reply("糖网相关影像信号", score, .42)
+                self.assertEqual(events[-2], {"type": "delta", "text": expected})
                 message = events[-1]["data"]["assistant_message"]
-                self.assertEqual(message["text"], PATIENT_REPLY[signal])
+                self.assertEqual(message["text"], expected)
                 self.assertEqual(message["meta"]["fundus_result"]["signal"], signal)
                 self.assertEqual(message["meta"]["fundus_result"]["release_id"], "fixture-release")
-                self.assertNotIn("score", message["meta"]["fundus_result"])
+                self.assertEqual(message["meta"]["fundus_result"]["score"], score)
 
     def test_missing_views_prevent_model_scoring_for_patient_result(self):
         folder = self.stack.enter_context(TemporaryDirectory())
@@ -252,7 +299,7 @@ class AttachmentResearchTests(ApiTestCase):
         self.assertEqual(events[-2]["text"], "照片未清楚显示本次检查需要的眼底区域")
         self.assertEqual(jobs.status(self.owner, self.session, attachment)["status"], "not_submitted")
 
-    def test_linear_probe_uses_its_own_queue_and_reports_research_only(self):
+    def test_linear_probe_uses_its_own_queue_and_default_threshold_without_matching_profile(self):
         folder = self.stack.enter_context(TemporaryDirectory())
         client = self._released_chat_client(Path(folder) / "release.json")
         legacy_attachment = self._upload()
@@ -263,17 +310,15 @@ class AttachmentResearchTests(ApiTestCase):
 
         def reply(messages, *, on_text, **_kwargs):
             result, = json.loads(messages[-1]["content"])["skill_results"]
-            self.assertEqual(result, {"research_status": "completed_research"})
-            text = "本次检查已完成，结果用于研发验证。"
-            on_text(text)
-            return text
+            self.assertIsNone(on_text)
+            return result["approved_reply"]
 
         client.stream_reply.side_effect = reply
         with patch("core.config.FUNDUS_RESEARCH_LINEAR_PROBE", True):
             for score, signal in ((PROBE_THRESHOLD, "meets_threshold"), (0.0, "unresolved")):
                 with self.subTest(signal=signal):
                     attachment = self._upload()
-                    client.vision.side_effect = ["fundus", '{"quality":"good","issues":[]}']
+                    client.vision.side_effect = ["fundus", '{"quality":"good","issues":[]}', "adequate"]
                     ref = (self.owner, self.session, attachment)
 
                     def process(*args, **kwargs):
@@ -287,8 +332,12 @@ class AttachmentResearchTests(ApiTestCase):
                     with patch("modules.chat.service.wait_for_research", side_effect=process):
                         events = self._fundus_events(attachment, signal)
                     self.assertEqual(events[-1]["type"], "done")
-                    self.assertNotIn("fundus_result", events[-1]["data"]["assistant_message"]["meta"])
+                    message = events[-1]["data"]["assistant_message"]
+                    self.assertEqual(message["text"], trial_reply("糖网相关影像信号", score, PROBE_THRESHOLD))
+                    shown = message["meta"]["fundus_result"]
+                    self.assertNotIn("release_id", shown)
                     result = jobs.status(*ref)
+                    self.assertEqual((shown["score"], shown["threshold"]), (result["score"], result["threshold"]))
                     self.assertEqual(result["task_version"], PROBE_VERSION)
                     self.assertEqual(result["threshold"], PROBE_THRESHOLD)
                     self.assertEqual(result["signal"], signal)
@@ -319,15 +368,90 @@ class AttachmentResearchTests(ApiTestCase):
 
                     with patch("modules.chat.service.wait_for_research", side_effect=process):
                         events = self._fundus_events(attachment, signal)
-                    self.assertEqual(events[-2], {"type": "delta", "text": PATIENT_REPLY[signal]})
+                    self.assertEqual(events[-2]["text"], trial_reply("糖网相关影像信号", score, PROBE_THRESHOLD))
                     result = events[-1]["data"]["assistant_message"]["meta"]["fundus_result"]
                     self.assertEqual(result["signal"], signal)
-                    self.assertNotIn("score", result)
+                    self.assertEqual(result["score"], score)
 
             profile = json.loads(path.read_text(encoding="utf-8"))
             for overrides in ({"threshold": 0.0}, {"required_views": ["macula"]}):
                 path.write_text(json.dumps({**profile, **overrides}), encoding="utf-8")
                 self.assertIsNone(load_patient_release())
+
+    def test_fundus_chat_returns_per_task_scores_and_keeps_available_results(self):
+        folder = Path(self.stack.enter_context(TemporaryDirectory()))
+        dr_path = folder / "dr.json"
+        client = self._released_chat_client(dr_path, task_version=PROBE_VERSION, threshold=PROBE_THRESHOLD)
+        glaucoma_path = folder / "glaucoma.json"
+        profile = json.loads(dr_path.read_text(encoding="utf-8"))
+        glaucoma_path.write_text(json.dumps({
+            **profile, "release_id": "glaucoma-fixture", "task": glaucoma.TASK, "task_version": glaucoma.VERSION,
+            "required_views": ["optic_disc"], "threshold": 0.3,
+        }), encoding="utf-8")
+
+        def reply(messages, *, on_text, **_kwargs):
+            self.assertIsNone(on_text)
+            result, = json.loads(messages[-1]["content"])["skill_results"]
+            return result["approved_reply"]
+
+        client.stream_reply.side_effect = reply
+        with patch("core.config.FUNDUS_RESEARCH_LINEAR_PROBE", True), patch(
+            "core.config.FUNDUS_RESEARCH_GLAUCOMA", True,
+        ), patch("core.config.FUNDUS_GLAUCOMA_PATIENT_RELEASE", str(glaucoma_path)):
+            for scenario, regions in (("both", ["adequate"]), ("disc_only", ["missing", "adequate"]),
+                                      ("neither", ["missing", "missing"]), ("glaucoma_failed", ["adequate"]),
+                                      ("unreleased", ["adequate"])):
+                with self.subTest(scenario=scenario):
+                    attachment = self._upload()
+                    client.vision.side_effect = ["fundus", '{"quality":"good","issues":[]}', *regions]
+                    ref = self.owner, self.session, attachment
+
+                    def process(*args, **kwargs):
+                        for task, version, score in ((TASK, PROBE_VERSION, 0.42), (glaucoma.TASK, glaucoma.VERSION, 0.1)):
+                            if jobs.status(*ref, task=task)["status"] == "queued":
+                                if scenario == "glaucoma_failed" and task == glaucoma.TASK:
+                                    prediction = ResearchResult(attachment, "failed", "inference_failed",
+                                                                task=task, task_version=version)
+                                else:
+                                    prediction = ResearchResult(attachment, "completed", score=score,
+                                                                task=task, task_version=version)
+                                self.assertTrue(jobs.run_next(lambda *_: prediction, 60, task_version=version))
+                        return wait_for_research(*args, **kwargs)
+
+                    with patch("modules.chat.service.wait_for_research", side_effect=process), patch(
+                        "core.config.FUNDUS_GLAUCOMA_PATIENT_RELEASE",
+                        "" if scenario == "unreleased" else str(glaucoma_path),
+                    ):
+                        events = self._fundus_events(attachment, f"multi-{scenario}")
+                    self.assertEqual(events[-1]["type"], "done")
+                    message = events[-1]["data"]["assistant_message"]
+                    if scenario == "both":
+                        self.assertIn("影像评分 0.4200", message["text"])
+                        self.assertIn("影像评分 0.1000，复核阈值 0.3000", message["text"])
+                        self.assertIn("未达到复核阈值", message["text"])
+                        self.assertEqual([row["task"] for row in message["meta"]["fundus_results"]],
+                                         [TASK, glaucoma.TASK])
+                    elif scenario == "disc_only":
+                        self.assertIn("照片未清楚显示本次检查需要的眼底区域", message["text"])
+                        self.assertIn("影像评分 0.1000", message["text"])
+                        self.assertEqual(jobs.status(*ref)["status"], "not_submitted")
+                    elif scenario == "glaucoma_failed":
+                        self.assertIn("影像评分 0.4200", message["text"])
+                        self.assertIn("青光眼相关视盘影像信号。本次未能完成评分", message["text"])
+                        self.assertEqual(jobs.status(*ref, task=glaucoma.TASK)["status"], "failed")
+                        self.assertNotIn("fundus_results", message["meta"])
+                    elif scenario == "unreleased":
+                        self.assertIn("青光眼相关视盘影像信号。影像评分 0.1000，复核阈值待定", message["text"])
+                        self.assertEqual(message["text"].count("影像评分"), 2)
+                        shown = message["meta"]["fundus_results"][-1]
+                        with patch("core.config.FUNDUS_GLAUCOMA_PATIENT_RELEASE", ""):
+                            result = jobs.status(*ref, task=glaucoma.TASK)
+                        self.assertEqual(result["status"], "completed")
+                        self.assertEqual(shown["signal"], result["signal"])
+                        self.assertEqual((shown["score"], shown["threshold"]), (result["score"], result["threshold"]))
+                    else:
+                        self.assertIn("照片未清楚显示视盘", message["text"])
+                        self.assertEqual(jobs.status(*ref, task=glaucoma.TASK)["status"], "not_submitted")
 
     def test_changed_release_or_rewritten_result_is_never_emitted(self):
         folder = self.stack.enter_context(TemporaryDirectory())
@@ -346,9 +470,9 @@ class AttachmentResearchTests(ApiTestCase):
                 def reply(messages, *, on_text, **_kwargs):
                     self.assertIsNone(on_text)
                     if scenario == "rewritten":
-                        return PATIENT_REPLY["signal_not_detected"]
+                        return trial_reply("糖网相关影像信号", .30, .42)
                     path.write_text("{}", encoding="utf-8")
-                    return PATIENT_REPLY["signal_detected"]
+                    return trial_reply("糖网相关影像信号", .50, .42)
 
                 client.stream_reply.side_effect = reply
                 with patch("modules.chat.service.wait_for_research", side_effect=process):
