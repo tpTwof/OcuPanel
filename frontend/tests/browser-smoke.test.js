@@ -14,16 +14,43 @@ const SMOKE_SCRIPT = path.resolve(__dirname, '..', 'scripts', 'browser-smoke.mjs
 test('findBrowser rejects missing explicit browser path with named error', () => {
   assert.throws(
     () => findBrowser('/nonexistent/chrome-binary'),
-    /指定的浏览器路径不存在/,
+    /指定的浏览器路径不是有效文件/,
   )
 })
 
-test('CLI exits non-zero when browser path is invalid', () => {
-  const res = spawnSync(process.execPath, [SMOKE_SCRIPT, '--browser', '/nonexistent/chrome'], {
-    encoding: 'utf8',
-  })
-  assert.notEqual(res.status, 0)
-  assert.match(res.stderr, /浏览器冒烟失败/)
+test('CLI exits non-zero and leaves no temp profile when --browser is a directory or non-executable file', () => {
+  const isoTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ocupanel-iso-tmp-'))
+  const fakeDist = path.join(isoTmp, 'dist')
+  fs.mkdirSync(fakeDist, { recursive: true })
+  fs.writeFileSync(path.join(fakeDist, 'index.html'), '<!doctype html><html></html>')
+  const nonExecFile = path.join(isoTmp, 'not-a-browser.txt')
+  fs.writeFileSync(nonExecFile, 'plain text')
+
+  const env = { ...process.env, TMP: isoTmp, TEMP: isoTmp, TMPDIR: isoTmp }
+  try {
+    // 1) 目录作为 --browser
+    const dirRes = spawnSync(
+      process.execPath,
+      [SMOKE_SCRIPT, '--browser', isoTmp, '--dist', fakeDist, '--timeout', '3000'],
+      { encoding: 'utf8', env },
+    )
+    assert.notEqual(dirRes.status, 0)
+    assert.match(dirRes.stderr, /浏览器冒烟失败/)
+
+    // 2) 存在的非可执行文件作为 --browser（触发 ChildProcess 异步 error，仍应回收临时目录）
+    const fileRes = spawnSync(
+      process.execPath,
+      [SMOKE_SCRIPT, '--browser', nonExecFile, '--dist', fakeDist, '--timeout', '3000'],
+      { encoding: 'utf8', env },
+    )
+    assert.notEqual(fileRes.status, 0)
+    assert.match(fileRes.stderr, /浏览器冒烟失败/)
+
+    const leftovers = fs.readdirSync(isoTmp).filter((name) => name.startsWith('ocupanel-smoke-'))
+    assert.deepEqual(leftovers, [])
+  } finally {
+    fs.rmSync(isoTmp, { recursive: true, force: true })
+  }
 })
 
 test('createSmokeServer rejects missing dist/index.html', () => {

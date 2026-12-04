@@ -36,11 +36,19 @@ const MIME_TYPES = {
   '.woff2': 'font/woff2',
 }
 
+function isExistingFile(filePath) {
+  try {
+    return Boolean(filePath) && fs.statSync(filePath).isFile()
+  } catch {
+    return false
+  }
+}
+
 export function findBrowser(overridePath = '', platform = process.platform, env = process.env) {
   const explicit = overridePath || env.CHROME_PATH || ''
   if (explicit) {
-    if (fs.existsSync(explicit)) return explicit
-    throw new Error(`指定的浏览器路径不存在：${explicit}`)
+    if (isExistingFile(explicit)) return explicit
+    throw new Error(`指定的浏览器路径不是有效文件：${explicit}`)
   }
 
   const candidates = platform === 'win32'
@@ -60,13 +68,13 @@ export function findBrowser(overridePath = '', platform = process.platform, env 
       ]
 
   for (const candidate of candidates) {
-    if (candidate && fs.existsSync(candidate)) return candidate
+    if (isExistingFile(candidate)) return candidate
   }
 
   if (platform !== 'win32') {
     for (const cmd of ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser']) {
       const res = spawnSync('which', [cmd], { encoding: 'utf8' })
-      if (res.status === 0 && res.stdout.trim()) return res.stdout.trim()
+      if (res.status === 0 && isExistingFile(res.stdout.trim())) return res.stdout.trim()
     }
   }
 
@@ -189,18 +197,22 @@ async function listenLoopback(server) {
   return `http://127.0.0.1:${addr.port}`
 }
 
-async function waitForDevToolsPort(profileDir, child, timeoutMs) {
+async function waitForDevToolsPort(profileDir, child, timeoutMs, getSpawnError = () => null) {
   const portFile = path.join(profileDir, 'DevToolsActivePort')
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
+    const spawnErr = getSpawnError()
+    if (spawnErr) {
+      throw new Error(`启动浏览器失败：${spawnErr.message}`)
+    }
     if (fs.existsSync(portFile)) {
       const lines = fs.readFileSync(portFile, 'utf8').trim().split(/\r?\n/)
       if (lines.length >= 2 && /^\d+$/.test(lines[0])) {
         return { port: Number(lines[0]), browserPath: lines[1] }
       }
     }
-    if (child.exitCode !== null) {
-      throw new Error(`浏览器提前退出（exitCode=${child.exitCode}）`)
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(`浏览器提前退出（exitCode=${child.exitCode}, signal=${child.signalCode}）`)
     }
     await new Promise((r) => setTimeout(r, 50))
   }
@@ -301,13 +313,19 @@ export async function stopBrowserAndCleanup(child, profileDir, { shutdownMs = DE
   }
 
   if (profileDir && fs.existsSync(profileDir)) {
+    let lastErr = null
     for (let i = 0; i < 10; i++) {
       try {
         fs.rmSync(profileDir, { recursive: true, force: true })
+        lastErr = null
         break
-      } catch {
+      } catch (err) {
+        lastErr = err
         await new Promise((r) => setTimeout(r, 100))
       }
+    }
+    if (fs.existsSync(profileDir)) {
+      throw new Error(`清理临时浏览器目录失败：${profileDir}${lastErr ? `（${lastErr.message}）` : ''}`)
     }
   }
 }
@@ -339,13 +357,22 @@ export async function runSmoke({
       'about:blank',
     ]
     child = spawnBrowser(executable, args, { stdio: 'ignore' })
+    let spawnError = null
+    if (child && typeof child.on === 'function') {
+      child.on('error', (err) => { spawnError = err })
+    }
 
     if (runScenario) {
       await runScenario({ baseUrl, state, child, profileDir })
       return { baseUrl, state, profileDir }
     }
 
-    const { port, browserPath: wsPath } = await waitForDevToolsPort(profileDir, child, timeoutMs)
+    const { port, browserPath: wsPath } = await waitForDevToolsPort(
+      profileDir,
+      child,
+      timeoutMs,
+      () => spawnError,
+    )
     cdp = await CDPClient.connect(`ws://127.0.0.1:${port}${wsPath}`, timeoutMs)
 
     const { targetId } = await cdp.call('Target.createTarget', { url: 'about:blank' })
