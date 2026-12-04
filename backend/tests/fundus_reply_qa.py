@@ -179,7 +179,7 @@ def api_cases(client):
                 if len(done) == 1:
                     message = done[0]["data"]["assistant_message"]
                     row["reply"] = message["text"]
-                    saved = repository.get_message(fixture.session, message["message_id"])
+                    saved = repository.get_message(fixture.session, message["id"])
                     row["saved_matches"] = saved is not None and saved["text"] == row["reply"]
                     row["exact"] = expected is None or row["reply"] == expected
             finally:
@@ -191,6 +191,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--env-file", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--api-only", action="store_true", help="rerun only the four patient API cases")
     args = parser.parse_args()
     if not args.env_file.is_file():
         parser.error("The specified dotenv file does not exist")
@@ -207,10 +208,11 @@ def main():
             print(json.dumps(row, ensure_ascii=False), file=output, flush=True)
             print(row["case"], row.get("error", row["seconds"]), flush=True)
 
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            cases = fixed_cases() + free_cases() + progress_cases()
-            for row in pool.map(lambda case: test_reply(client, case), cases):
-                save(row)
+        if not args.api_only:
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                cases = fixed_cases() + free_cases() + progress_cases()
+                for row in pool.map(lambda case: test_reply(client, case), cases):
+                    save(row)
         for row in api_cases(client):
             save(row)
 
