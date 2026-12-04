@@ -24,17 +24,19 @@ import argparse
 import json
 from pathlib import Path
 import socket
+import subprocess
 import sys
-import threading
+import tempfile
 import time
 import urllib.error
 import urllib.request
 
 TIMEOUT = 15
 DEFAULT_READY_TIMEOUT = 15.0
+DEFAULT_SHUTDOWN_TIMEOUT = 5.0
 
 
-def request(base, method, path, token=None, body=None, headers=None):
+def request(base, method, path, token=None, body=None, headers=None, *, direct: bool = False):
     url = f"{base.rstrip('/')}{path}"
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data=data, method=method)
@@ -44,8 +46,10 @@ def request(base, method, path, token=None, body=None, headers=None):
         req.add_header("Authorization", f"Bearer {token}")
     for key, value in (headers or {}).items():
         req.add_header(key, value)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({})) if direct else None
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as response:
+        cm = opener.open(req, timeout=TIMEOUT) if opener is not None else urllib.request.urlopen(req, timeout=TIMEOUT)
+        with cm as response:
             return response.status, json.loads(response.read() or b"{}")
     except urllib.error.HTTPError as exc:
         raw = exc.read()
@@ -56,7 +60,7 @@ def request(base, method, path, token=None, body=None, headers=None):
         return exc.code, payload
 
 
-def run_checks(base: str, *, cleanup: bool = False) -> int:
+def run_checks(base: str, *, cleanup: bool = False, direct: bool = False) -> int:
     stamp = str(int(time.time()))
     results: list[tuple[bool, str]] = []
 
@@ -64,9 +68,12 @@ def run_checks(base: str, *, cleanup: bool = False) -> int:
         results.append((ok, label))
         print(("  OK   " if ok else "  FAIL ") + label)
 
+    def req(method, path, token=None, body=None, headers=None):
+        return request(base, method, path, token=token, body=body, headers=headers, direct=direct)
+
     def register(name: str) -> str:
-        status, body = request(
-            base, "POST", "/api/account/register",
+        status, body = req(
+            "POST", "/api/account/register",
             body={"username": name, "password": "secret123", "display_name": name},
         )
         if status != 200:
@@ -76,43 +83,43 @@ def run_checks(base: str, *, cleanup: bool = False) -> int:
     print("1) 生成两个账号并各自建立一条问询")
     token_a = register(f"iso-a-{stamp}")
     token_b = register(f"iso-b-{stamp}")
-    status, created_a = request(
-        base, "POST", "/api/patient/sessions",
+    status, created_a = req(
+        "POST", "/api/patient/sessions",
         token=token_a, body={"title": "验收会话 A"},
     )
     check(status == 201, "账号 A 可以创建会话")
     session_a = created_a["session"]["session_id"]
-    status, created_b = request(
-        base, "POST", "/api/patient/sessions",
+    status, created_b = req(
+        "POST", "/api/patient/sessions",
         token=token_b, body={"title": "验收会话 B"},
     )
     check(status == 201, "账号 B 可以创建会话")
     session_b = created_b["session"]["session_id"]
 
     print("2) 跨账号读取与删除必须失败")
-    status, _ = request(base, "GET", f"/api/patient/sessions/{session_a}", token=token_b)
+    status, _ = req("GET", f"/api/patient/sessions/{session_a}", token=token_b)
     check(status == 404, "B 读 A 的记录返回 404（不区分'不存在'与'不是你的'）")
-    status, _ = request(
-        base, "PATCH", f"/api/patient/sessions/{session_a}",
+    status, _ = req(
+        "PATCH", f"/api/patient/sessions/{session_a}",
         token=token_b, body={"title": "越权修改"},
     )
     check(status == 404, "B 不能修改 A 的记录")
-    status, _ = request(base, "DELETE", f"/api/patient/sessions/{session_a}", token=token_b)
+    status, _ = req("DELETE", f"/api/patient/sessions/{session_a}", token=token_b)
     check(status == 404, "B 不能删除 A 的记录")
 
     print("3) 未登录与旧访客凭据均无法访问业务")
     for headers in ({}, {"X-Patient-Key": "retired-guest-key"}, {"Authorization": "Bearer expired"}):
-        status, _ = request(base, "GET", f"/api/patient/sessions/{session_a}", headers=headers)
+        status, _ = req("GET", f"/api/patient/sessions/{session_a}", headers=headers)
         check(status == 401, "会话详情要求有效账号")
-        status, _ = request(base, "POST", "/api/patient/sessions", body={}, headers=headers)
+        status, _ = req("POST", "/api/patient/sessions", body={}, headers=headers)
         check(status == 401, "创建会话要求有效账号")
 
     print("4) 历史与导出只包含自己的记录")
-    status, listing = request(base, "GET", "/api/patient/sessions", token=token_a)
+    status, listing = req("GET", "/api/patient/sessions", token=token_a)
     own = [item["session_id"] for item in listing.get("items", [])]
     check(status == 200 and session_a in own, "A 的历史里有自己的记录")
     check(session_b not in own, "A 的历史里没有 B 的记录")
-    status, exported = request(base, "GET", "/api/patient/export", token=token_a)
+    status, exported = req("GET", "/api/patient/export", token=token_a)
     exported_ids = [
         item["session"]["session_id"] for item in exported.get("sessions", [])
     ]
@@ -127,14 +134,14 @@ def run_checks(base: str, *, cleanup: bool = False) -> int:
         ("GET", "/api/screening/cases"),
         ("PUT", "/api/account/llm"),
     ):
-        status, _ = request(base, method, path, token=token_a)
+        status, _ = req(method, path, token=token_a)
         check(status == 410, f"{method} {path} 返回 410")
 
     if cleanup:
         print("6) 清理本次创建的问询记录")
         for session_id, token in ((session_a, token_a), (session_b, token_b)):
-            status, _ = request(
-                base, "DELETE", f"/api/patient/sessions/{session_id}",
+            status, _ = req(
+                "DELETE", f"/api/patient/sessions/{session_id}",
                 token=token,
             )
             check(status == 200, f"删除 {session_id[:8]}…")
@@ -158,77 +165,115 @@ def _bind_loopback_socket() -> socket.socket:
     return sock
 
 
-def _wait_ready(server, thread: threading.Thread, timeout: float) -> bool:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if getattr(server, "started", False):
-            return True
-        if not thread.is_alive():
-            return False
-        time.sleep(0.05)
-    return bool(getattr(server, "started", False))
-
-
-def _load_offline_server(sock: socket.socket):
+def _serve_temp_db(db_path: Path, ready_file: Path) -> int:
+    """独立子进程入口：用临时 SQLite 与离线夹具在 127.0.0.1 随机端口运行 FastAPI。"""
     repo_root = Path(__file__).resolve().parents[1]
     for path in (repo_root / "backend" / "tests", repo_root / "backend"):
         text = str(path)
         if text not in sys.path:
             sys.path.insert(0, text)
+    from unittest.mock import patch
     import uvicorn
-    from main import app
+    from core import db
+    from database import init_db
+    from support import offline_services
 
-    config = uvicorn.Config(app, host="127.0.0.1", port=sock.getsockname()[1], log_level="warning")
-    return uvicorn.Server(config)
+    with patch.object(db, "DB_PATH", db_path), offline_services():
+        init_db()
+        from main import app
+
+        sock = _bind_loopback_socket()
+        port = sock.getsockname()[1]
+
+        class _NotifyingServer(uvicorn.Server):
+            async def startup(self, sockets=None):
+                await super().startup(sockets=sockets)
+                if self.started:
+                    ready_file.write_text(str(port), encoding="utf-8")
+
+        config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+        server = _NotifyingServer(config)
+        try:
+            server.run(sockets=[sock])
+        finally:
+            sock.close()
+    return 0
+
+
+def _spawn_server_process(db_path: Path, ready_file: Path) -> subprocess.Popen:
+    return subprocess.Popen(
+        [
+            sys.executable,
+            str(Path(__file__).resolve()),
+            "--serve-temp-db",
+            str(db_path),
+            "--ready-file",
+            str(ready_file),
+        ],
+    )
+
+
+def _wait_ready_port(proc: subprocess.Popen, ready_file: Path, timeout: float) -> int | None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if ready_file.exists():
+            text = ready_file.read_text(encoding="utf-8").strip()
+            if text.isdigit():
+                return int(text)
+        if proc.poll() is not None:
+            return None
+        time.sleep(0.05)
+    return None
+
+
+def _stop_process(proc: subprocess.Popen, timeout: float) -> None:
+    if proc.poll() is not None:
+        return
+    proc.terminate()
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=timeout)
 
 
 def run_spawned(
     *,
     cleanup: bool = False,
     ready_timeout: float = DEFAULT_READY_TIMEOUT,
-    server_factory=_load_offline_server,
+    shutdown_timeout: float = DEFAULT_SHUTDOWN_TIMEOUT,
+    process_factory=_spawn_server_process,
     checker=run_checks,
 ) -> int:
-    """在临时 SQLite 与离线服务夹具内启动回环服务，执行隔离检查后回收资源。"""
-    repo_root = Path(__file__).resolve().parents[1]
-    tests_dir = str(repo_root / "backend" / "tests")
-    if tests_dir not in sys.path:
-        sys.path.insert(0, tests_dir)
-    from support import offline_services, temp_database
-
-    with temp_database(), offline_services():
-        sock = _bind_loopback_socket()
-        port = sock.getsockname()[1]
-        server = None
-        thread = None
+    """父进程掌管临时目录，独立子进程运行临时回环服务，确保子进程完全退出后再清理目录。"""
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        db_path = root / "ocupanel.db"
+        ready_file = root / "ready.port"
+        proc = process_factory(db_path, ready_file)
         try:
-            server = server_factory(sock)
-            thread = threading.Thread(
-                target=server.run,
-                kwargs={"sockets": [sock]},
-                name="isolation-uvicorn",
-                daemon=True,
-            )
-            thread.start()
-            if not _wait_ready(server, thread, ready_timeout):
+            port = _wait_ready_port(proc, ready_file, ready_timeout)
+            if port is None:
                 print(f"临时服务启动超时（>{ready_timeout:.1f}s）或提前退出", file=sys.stderr)
                 return 1
-            return checker(f"http://127.0.0.1:{port}", cleanup=cleanup)
+            return checker(f"http://127.0.0.1:{port}", cleanup=cleanup, direct=True)
         finally:
-            if server is not None:
-                server.should_exit = True
-            if thread is not None:
-                thread.join(timeout=5.0)
-            sock.close()
+            _stop_process(proc, shutdown_timeout)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base", default="http://127.0.0.1:8000")
     parser.add_argument("--cleanup", action="store_true")
-    parser.add_argument("--spawn", action="store_true", help="使用临时 SQLite 与离线夹具在回环随机端口启动服务")
+    parser.add_argument("--spawn", action="store_true", help="使用临时 SQLite 与离线夹具在回环随机端口启动独立子进程服务")
     parser.add_argument("--ready-timeout", type=float, default=DEFAULT_READY_TIMEOUT)
+    parser.add_argument("--serve-temp-db", help=argparse.SUPPRESS)
+    parser.add_argument("--ready-file", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    if args.serve_temp_db:
+        if not args.ready_file:
+            raise SystemExit("--serve-temp-db requires --ready-file")
+        return _serve_temp_db(Path(args.serve_temp_db), Path(args.ready_file))
     if args.spawn:
         return run_spawned(cleanup=args.cleanup, ready_timeout=args.ready_timeout)
     return run_checks(args.base, cleanup=args.cleanup)

@@ -1,11 +1,15 @@
-"""一键隔离检查（tools/check_isolation.py --spawn）的生命周期与回收测试。"""
+"""一键隔离检查（tools/check_isolation.py --spawn）的代理直连、子进程生命周期与强制回收测试。"""
 
 from __future__ import annotations
 
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
+import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 import threading
-import time
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -24,96 +28,109 @@ def _load_module():
     return module
 
 
-class _FakeServer:
-    def __init__(self, *, ready: bool = True):
-        self.started = False
-        self.should_exit = False
-        self._ready = ready
-        self.sockets = []
-        self.exited = threading.Event()
+class _OkHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = json.dumps({"ok": True}).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
-    def run(self, sockets=None):
-        self.sockets = list(sockets or [])
-        if self._ready:
-            self.started = True
-        while not self.should_exit:
-            time.sleep(0.01)
-        self.exited.set()
+    def log_message(self, format, *args):
+        return
 
 
 class IsolationRunnerTests(TestCase):
-    def test_spawned_success_uses_temp_db_loopback_and_cleans_up(self):
+    def test_direct_request_bypasses_http_proxy(self):
+        mod = _load_module()
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), _OkHandler)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            base = f"http://127.0.0.1:{httpd.server_address[1]}"
+            with patch.dict(os.environ, {"HTTP_PROXY": "http://127.0.0.1:9", "NO_PROXY": ""}):
+                status, payload = mod.request(base, "GET", "/ping", direct=True)
+            self.assertEqual(status, 200)
+            self.assertEqual(payload, {"ok": True})
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            thread.join(timeout=2.0)
+
+    def test_spawned_success_uses_temp_dir_direct_mode_and_stops_subprocess(self):
         mod = _load_module()
         repo_db = db.DB_PATH
         observed = {}
 
-        def factory(sock):
-            observed["addr"] = sock.getsockname()
-            observed["db_path"] = db.DB_PATH
-            observed["sock"] = sock
-            server = _FakeServer(ready=True)
-            observed["server"] = server
-            return server
+        def factory(db_path, ready_file):
+            observed["db_path"] = db_path
+            ready_file.write_text("43210", encoding="utf-8")
+            proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+            observed["proc"] = proc
+            return proc
 
-        def checker(base, *, cleanup=False):
+        def checker(base, *, cleanup=False, direct=False):
             observed["base"] = base
             observed["cleanup"] = cleanup
+            observed["direct"] = direct
             return 0
 
-        code = mod.run_spawned(cleanup=True, server_factory=factory, checker=checker)
+        code = mod.run_spawned(cleanup=True, process_factory=factory, checker=checker)
         self.assertEqual(code, 0)
-        self.assertEqual(observed["addr"][0], "127.0.0.1")
-        self.assertGreater(observed["addr"][1], 0)
-        self.assertEqual(observed["base"], f"http://127.0.0.1:{observed['addr'][1]}")
+        self.assertEqual(observed["base"], "http://127.0.0.1:43210")
         self.assertTrue(observed["cleanup"])
+        self.assertTrue(observed["direct"])
         self.assertNotEqual(observed["db_path"], repo_db)
-        self.assertTrue(observed["server"].should_exit)
-        self.assertTrue(observed["server"].exited.is_set())
-        self.assertEqual(observed["sock"].fileno(), -1)
+        self.assertIsNotNone(observed["proc"].poll())
         self.assertFalse(observed["db_path"].parent.exists())
 
-    def test_spawned_check_failure_returns_nonzero_and_cleans_up(self):
+    def test_spawned_check_failure_kills_uncooperative_child_before_cleanup(self):
         mod = _load_module()
         observed = {}
 
-        def factory(sock):
-            observed["db_path"] = db.DB_PATH
-            observed["sock"] = sock
-            server = _FakeServer(ready=True)
-            observed["server"] = server
-            return server
+        def factory(db_path, ready_file):
+            observed["db_path"] = db_path
+            ready_file.write_text("43211", encoding="utf-8")
+            proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+            observed["proc"] = proc
+            return proc
 
-        code = mod.run_spawned(server_factory=factory, checker=lambda base, cleanup=False: 1)
+        code = mod.run_spawned(
+            shutdown_timeout=0.1,
+            process_factory=factory,
+            checker=lambda base, cleanup=False, direct=False: 1,
+        )
         self.assertEqual(code, 1)
-        self.assertTrue(observed["server"].should_exit)
-        self.assertTrue(observed["server"].exited.is_set())
-        self.assertEqual(observed["sock"].fileno(), -1)
+        self.assertIsNotNone(observed["proc"].poll())
         self.assertFalse(observed["db_path"].parent.exists())
 
-    def test_spawned_ready_timeout_returns_nonzero_and_cleans_up(self):
+    def test_spawned_ready_timeout_terminates_child_and_cleans_up(self):
         mod = _load_module()
         observed = {}
 
-        def factory(sock):
-            observed["db_path"] = db.DB_PATH
-            observed["sock"] = sock
-            server = _FakeServer(ready=False)
-            observed["server"] = server
-            return server
+        def factory(db_path, ready_file):
+            observed["db_path"] = db_path
+            proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+            observed["proc"] = proc
+            return proc
 
         called = False
 
-        def checker(base, cleanup=False):
+        def checker(base, cleanup=False, direct=False):
             nonlocal called
             called = True
             return 0
 
-        code = mod.run_spawned(ready_timeout=0.1, server_factory=factory, checker=checker)
+        code = mod.run_spawned(
+            ready_timeout=0.1,
+            shutdown_timeout=0.1,
+            process_factory=factory,
+            checker=checker,
+        )
         self.assertEqual(code, 1)
         self.assertFalse(called)
-        self.assertTrue(observed["server"].should_exit)
-        self.assertTrue(observed["server"].exited.is_set())
-        self.assertEqual(observed["sock"].fileno(), -1)
+        self.assertIsNotNone(observed["proc"].poll())
         self.assertFalse(observed["db_path"].parent.exists())
 
     def test_manual_base_mode_preserves_direct_run_checks(self):
