@@ -99,11 +99,17 @@ def validate_file(data: bytes, file_name: str) -> int:
             raise ApplicationError(422, "文件损坏或不可读")
         return pages
     if data[:3] == b"\xff\xd8\xff" or data[:8] == b"\x89PNG\r\n\x1a\n":
-        try:
-            from PIL import Image
+        from PIL import Image
 
+        try:
             with Image.open(io.BytesIO(data)) as image:
+                if image.width * image.height > MAX_PHOTO_PIXELS:
+                    raise ApplicationError(413, "图片超过 2400 万像素")
                 image.verify()
+        except ApplicationError:
+            raise
+        except Image.DecompressionBombError:
+            raise ApplicationError(413, "图片超过 2400 万像素") from None
         except Exception:
             raise ApplicationError(422, "文件损坏或不可读") from None
         return 1

@@ -10,7 +10,7 @@ info:
     当前后端兜底路由对 /api/* 返回 410（不是 404）。
 
     凭据为 Bearer 或 X-Patient-Key 二选一；对象级越权一律 404。
-    上限 10 MiB / PDF 30 页 / PDF、JPEG、PNG；匿名 30 天、账号最长 365 天。
+    上限 10 MiB / PDF 30 页 / JPEG、PNG 2400 万像素 / PDF、JPEG、PNG；匿名 30 天、账号最长 365 天。
     原文与机器识别结果分别保存，标「机器识别，需人工核对」；识别失败可重试，不静默丢内容。
     日志与统计不回显文件内容。急症入口始终独立可用，走 GET /api/patient/safety。
   license:
@@ -44,7 +44,7 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "413":
-          description: 文件超过 10 MiB 或 PDF 超过 30 页
+          description: 文件超过 10 MiB、PDF 超过 30 页或图片超过 2400 万像素
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -204,7 +204,7 @@ components:
         file:
           type: string
           format: binary
-          description: PDF、JPEG 或 PNG；最多 10 MiB；PDF 最多 30 页
+          description: PDF、JPEG 或 PNG；最多 10 MiB；PDF 最多 30 页；JPEG/PNG 最多 2400 万像素
     UploadResult:
       type: object
       required: [attachment_id, session_id, status, file_name, size_bytes, page_count, extracted_at, retention_until, notice]

@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 from core.exceptions import ApplicationError
+
+logger = logging.getLogger(__name__)
 
 MEDIA_TYPE = "application/x-ndjson"
 HEADERS = {"Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"}
@@ -45,6 +48,12 @@ async def message_events(submit: Callable[[Text, Text], Awaitable[dict[str, Any]
         result = await task
     except ApplicationError as error:
         yield _event("error", status=error.status_code, detail=error.detail)
+        return
+    except asyncio.CancelledError:
+        raise
+    except Exception as error:
+        logger.warning("chat_stream_failed error_type=%s", type(error).__name__)
+        yield _event("error", status=500, detail="回复生成失败，请稍后重试。")
         return
     finally:
         if not task.done():

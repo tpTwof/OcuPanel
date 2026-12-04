@@ -52,8 +52,16 @@ npm.cmd --prefix frontend run dev
 在仓库根目录运行：
 
 ```powershell
+npm.cmd --prefix frontend test
 npm.cmd --prefix frontend run build
-node --test 'frontend/tests/*.test.js'
+```
+
+如需同时运行后端离线回归，可在仓库根目录执行（与 [后端回归测试](../backend/tests/README.md) 一致）：
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s backend/tests
+npm.cmd --prefix frontend test
+npm.cmd --prefix frontend run build
 ```
 
 浏览器联调时检查登录门槛、回跳、会话切换、失败重试以及窄屏和打印。接口契约见 [项目接口](../docs/API.md) 与 [业务接口索引](../docs/业务拓展/README.md)。

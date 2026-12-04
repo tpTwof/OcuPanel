@@ -239,3 +239,40 @@ class FilesTests(TestCase):
             conn.execute("UPDATE file_attachments SET retention_until = ? WHERE attachment_id = ?", (past, expired))
         self.assertEqual(service.purge_expired(), 1)
         self.assertEqual(self.client.get(f"{PREFIX}/attachments/{expired}", headers=self.headers).status_code, 404)
+
+    def test_oversized_photo_pixels_rejected_on_both_upload_paths_and_historical_readable(self):
+        # 5000 x 5000 = 25,000,000 > 24,000,000；纯色 PNG 体积远小于 10 MiB，可稳定触发像素上限。
+        buffer = io.BytesIO()
+        Image.new("L", (5000, 5000), 255).save(buffer, format="PNG")
+        oversized_png = buffer.getvalue()
+        self.assertLess(len(oversized_png), service.MAX_BYTES)
+
+        # 1) 单件上传入口返回 413 且不落库
+        single = self.upload(data=oversized_png, filename="huge.png")
+        self.assertEqual(single.status_code, 413)
+        self.assertIn("2400 万像素", single.json()["detail"])
+        self.assertEqual(repository.list_session_attachments(self.user_session), [])
+
+        # 2) 聊天批量上传入口返回 413 且整批原子回滚不落库
+        batch = [("files", ("notes.txt", b"visit notes")), ("files", ("huge.png", oversized_png))]
+        chat_res = self.client.post(
+            f"/api/patient/sessions/{self.user_session}/attachments",
+            headers=self.headers,
+            files=batch,
+        )
+        self.assertEqual(chat_res.status_code, 413)
+        self.assertIn("2400 万像素", chat_res.json()["detail"])
+        self.assertEqual(repository.list_session_attachments(self.user_session), [])
+
+        # 3) 合规图片与损坏图片维持既有行为
+        ok = self.upload(data=png_bytes(), filename="ok.png")
+        self.assertEqual(ok.status_code, 202)
+        broken = self.upload(data=b"\x89PNG\r\n\x1a\ncorrupt", filename="broken.png")
+        self.assertEqual(broken.status_code, 422)
+
+        # 4) 历史已入库的超限附件仍可按原内容读取
+        with db.transaction():
+            stored = service.store_attachment(self.identity(True), self.user_session, "legacy.png", oversized_png, 1)
+        content = self.client.get(f"{PREFIX}/attachments/{stored.attachment_id}/content", headers=self.headers)
+        self.assertEqual(content.status_code, 200)
+        self.assertEqual(content.content, oversized_png)

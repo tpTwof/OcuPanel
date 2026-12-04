@@ -44,11 +44,21 @@
 .\.venv\Scripts\python.exe backend\tools\corpus_coverage.py --write docs\语料覆盖矩阵.md
 ```
 
+## 离线质量门（前后端统一命令）
+
+在依赖已安装的环境中，仓库根目录执行以下三条离线命令（不调用真实模型、不读写仓库 `ocupanel.db`），退出码均为 0：
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s backend/tests
+npm.cmd --prefix frontend test
+npm.cmd --prefix frontend run build
+```
+
 ## 在线自检
 
-离线回归之外，还有两件事只能在运行中的服务上验证：
+离线回归之外，还有两件事需要在运行中的服务上验证：
 
-- `python tools/check_isolation.py`：真实 HTTP 的登录与账号隔离检查（含旧接口 410）；
-- 人工走查：断网时首屏仍显示急症清单、未登录能出急症卡、旧版非急症解释不可用时有 `degraded` 提示且行动保持一致。
+- `.\.venv\Scripts\python.exe tools\check_isolation.py --base http://127.0.0.1:8000 --cleanup`：真实 HTTP 的登录门槛、跨账号读写 404 与旧接口 410 检查（前提：本地后端已启动且使用临时或测试库；脚本会新建 `iso-a-*`/`iso-b-*` 测试账号，`--cleanup` 只清理问询记录）；
+- 人工/浏览器走查：未登录访问业务路径重定向至 `/login?next=...`、登录后回跳、工具页切换返回 `/` 保留聊天状态、模型不可用时结束本轮并在消息框外显示错误、窄屏首屏保留主输入框与 AI 生成标识。
 
 这些回归检查的是**软件契约**与固定输入下的状态，不代表真实病例或模型的临床验证。临床解释质量与建议适用性仍需专业复核。

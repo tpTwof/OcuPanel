@@ -1,13 +1,6 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Component, Suspense, lazy, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 
-import GrowthBook from './eyeRecords/GrowthBook.jsx'
-import EyeHealthArchive from './eyeRecords/EyeHealthArchive.jsx'
-import ChildVisionPlan from './eyeRecords/ChildVisionPlan.jsx'
-import CareNavPage from './careNav/CareNavPage.jsx'
-import CampusDetailPage from './careNav/CampusDetailPage.jsx'
-import ClinicGuidePage from './clinicGuide/ClinicGuidePage.jsx'
 import LoginView from './login/LoginView.jsx'
-import VisitPrep from './VisitPrep.jsx'
 import { fetchMe, getToken, subscribeToToken } from '../api.js'
 import { t } from '../i18n.js'
 import {
@@ -15,6 +8,57 @@ import {
   HOME_PATH, LIST_PATH, LOGIN_PATH, PAGE_TITLES, PLAN_PATH, isVisitPath, isCampusDetailPath,
   loginHref, campusDetailId,
 } from '../routes.js'
+
+const ROUTE_LOADERS = {
+  archive: () => import('./eyeRecords/EyeHealthArchive.jsx'),
+  growth: () => import('./eyeRecords/GrowthBook.jsx'),
+  plan: () => import('./eyeRecords/ChildVisionPlan.jsx'),
+  visit: () => import('./VisitPrep.jsx'),
+  careNav: () => import('./careNav/CareNavPage.jsx'),
+  campusDetail: () => import('./careNav/CampusDetailPage.jsx'),
+  clinicGuide: () => import('./clinicGuide/ClinicGuidePage.jsx'),
+}
+
+function createLazyRoutes() {
+  return {
+    EyeHealthArchive: lazy(ROUTE_LOADERS.archive),
+    GrowthBook: lazy(ROUTE_LOADERS.growth),
+    ChildVisionPlan: lazy(ROUTE_LOADERS.plan),
+    VisitPrep: lazy(ROUTE_LOADERS.visit),
+    CareNavPage: lazy(ROUTE_LOADERS.careNav),
+    CampusDetailPage: lazy(ROUTE_LOADERS.campusDetail),
+    ClinicGuidePage: lazy(ROUTE_LOADERS.clinicGuide),
+  }
+}
+
+class RouteErrorBoundary extends Component {
+  constructor(props) {
+    super(props)
+    this.state = { failed: false }
+  }
+
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+
+  componentDidUpdate(prevProps) {
+    if (this.state.failed && (prevProps.resetKey !== this.props.resetKey || prevProps.retryKey !== this.props.retryKey)) {
+      this.setState({ failed: false })
+    }
+  }
+
+  render() {
+    if (this.state.failed) {
+      return (
+        <div className="boot" role="alert">
+          <p>{t('页面加载失败，请重试。')}</p>
+          <button type="button" className="button" onClick={this.props.onRetry}>{t('重试')}</button>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
 
 // 壳层只负责三件事：路径 → 页面、标题、导航。
 // `/` 是对话。DoctorWorkspace 根据路径显示会话侧栏或就医工具分栏。
@@ -35,6 +79,8 @@ export default function ProjectShell({ DoctorWorkspace, language }) {
   const token = useSyncExternalStore(subscribeToToken, getToken)
   const [verification, setVerification] = useState(null)
   const [attempt, setAttempt] = useState(0)
+  const [routeRetry, setRouteRetry] = useState(0)
+  const lazyRoutes = useMemo(() => createLazyRoutes(), [routeRetry])
   const visitGuard = useRef(null)
   const position = useRef({ page, index: 0 })
   const restoring = useRef(false)
@@ -149,31 +195,47 @@ export default function ProjectShell({ DoctorWorkspace, language }) {
     </div>
   }
 
-  const toolPages = (
-    <>
-      {page === ARCHIVE_PATH ? (
-        <EyeHealthArchive key={token} token={token} onLogin={() => open(loginHref(ARCHIVE_PATH))}
-          onNavigate={navigate} />
-      ) : null}
-      {page === GROWTH_PATH ? (
-        <GrowthBook onLogin={() => open(loginHref(GROWTH_PATH))} onNavigate={navigate}
-          onOpenDoctor={navigate} doctorPath={HOME_PATH} />
-      ) : null}
-      {page === PLAN_PATH ? (
-        <ChildVisionPlan onLogin={() => open(loginHref(PLAN_PATH))} onNavigate={navigate} />
-      ) : null}
-      {isVisitPath(page) ? (
-        <VisitPrep path={page} open={open} navigate={navigate} draftGuard={visitGuard} />
-      ) : null}
+  const {
+    EyeHealthArchive,
+    GrowthBook,
+    ChildVisionPlan,
+    VisitPrep,
+    CareNavPage,
+    CampusDetailPage,
+    ClinicGuidePage,
+  } = lazyRoutes
 
-      {page === CARE_NAV_PATH ? <CareNavPage onNavigate={navigate} /> : null}
-      {isCampusDetailPath(page) ? (
-        <CampusDetailPage key={page} campusId={campusDetailId(page)} onNavigate={navigate} />
-      ) : null}
-      {page === CLINIC_GUIDE_PATH ? (
-        <ClinicGuidePage onLogin={() => open(loginHref(CLINIC_GUIDE_PATH))} onNavigate={navigate} />
-      ) : null}
-    </>
+  const toolPages = (
+    <RouteErrorBoundary
+      resetKey={page}
+      retryKey={routeRetry}
+      onRetry={() => setRouteRetry((value) => value + 1)}
+    >
+      <Suspense fallback={<p className="boot" role="status">{t('正在加载页面…')}</p>}>
+        {page === ARCHIVE_PATH ? (
+          <EyeHealthArchive key={token} token={token} onLogin={() => open(loginHref(ARCHIVE_PATH))}
+            onNavigate={navigate} />
+        ) : null}
+        {page === GROWTH_PATH ? (
+          <GrowthBook onLogin={() => open(loginHref(GROWTH_PATH))} onNavigate={navigate}
+            onOpenDoctor={navigate} doctorPath={HOME_PATH} />
+        ) : null}
+        {page === PLAN_PATH ? (
+          <ChildVisionPlan onLogin={() => open(loginHref(PLAN_PATH))} onNavigate={navigate} />
+        ) : null}
+        {isVisitPath(page) ? (
+          <VisitPrep path={page} open={open} navigate={navigate} draftGuard={visitGuard} />
+        ) : null}
+
+        {page === CARE_NAV_PATH ? <CareNavPage onNavigate={navigate} /> : null}
+        {isCampusDetailPath(page) ? (
+          <CampusDetailPage key={page} campusId={campusDetailId(page)} onNavigate={navigate} />
+        ) : null}
+        {page === CLINIC_GUIDE_PATH ? (
+          <ClinicGuidePage onLogin={() => open(loginHref(CLINIC_GUIDE_PATH))} onNavigate={navigate} />
+        ) : null}
+      </Suspense>
+    </RouteErrorBoundary>
   )
 
   return (

@@ -1199,4 +1199,6 @@ export default {
   "预览图片：{v1}": "Preview image: {v1}",
   "点击查看大图": "Click to view full image",
   "关闭预览": "Close preview",
+  "正在加载页面…": "Loading page…",
+  "页面加载失败，请重试。": "Could not load the page. Please try again.",
 }
