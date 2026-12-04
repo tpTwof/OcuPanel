@@ -234,7 +234,7 @@ def _stop_process(proc: subprocess.Popen, timeout: float) -> None:
         proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         proc.kill()
-        proc.wait(timeout=timeout)
+        proc.wait()
 
 
 def run_spawned(

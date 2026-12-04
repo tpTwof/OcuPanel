@@ -87,12 +87,37 @@ class IsolationRunnerTests(TestCase):
 
     def test_spawned_check_failure_kills_uncooperative_child_before_cleanup(self):
         mod = _load_module()
+        events = []
         observed = {}
 
+        class _UncooperativeProc:
+            def __init__(self, temp_dir: Path):
+                self._temp_dir = temp_dir
+                self._exited = False
+                self._wait_calls = 0
+
+            def poll(self):
+                return 0 if self._exited else None
+
+            def terminate(self):
+                events.append(("terminate", self._temp_dir.exists()))
+
+            def kill(self):
+                events.append(("kill", self._temp_dir.exists()))
+
+            def wait(self, timeout=None):
+                self._wait_calls += 1
+                if self._wait_calls == 1:
+                    events.append(("wait_timeout", timeout, self._temp_dir.exists()))
+                    raise subprocess.TimeoutExpired(cmd="fake", timeout=timeout)
+                events.append(("wait_after_kill", timeout, self._temp_dir.exists()))
+                self._exited = True
+                return -9
+
         def factory(db_path, ready_file):
-            observed["db_path"] = db_path
+            observed["temp_dir"] = db_path.parent
             ready_file.write_text("43211", encoding="utf-8")
-            proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+            proc = _UncooperativeProc(db_path.parent)
             observed["proc"] = proc
             return proc
 
@@ -102,8 +127,17 @@ class IsolationRunnerTests(TestCase):
             checker=lambda base, cleanup=False, direct=False: 1,
         )
         self.assertEqual(code, 1)
+        self.assertEqual(
+            events,
+            [
+                ("terminate", True),
+                ("wait_timeout", 0.1, True),
+                ("kill", True),
+                ("wait_after_kill", None, True),
+            ],
+        )
         self.assertIsNotNone(observed["proc"].poll())
-        self.assertFalse(observed["db_path"].parent.exists())
+        self.assertFalse(observed["temp_dir"].exists())
 
     def test_spawned_ready_timeout_terminates_child_and_cleans_up(self):
         mod = _load_module()
