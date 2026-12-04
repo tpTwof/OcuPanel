@@ -1,0 +1,127 @@
+{
+  "frozen_sha256": "2e2df9aa17ab02e7ae4f3c25317c0306ebe88e23218d14af7a90577ce8600437",
+  "selected": "linear_probe",
+  "test_images": 300,
+  "candidates": {
+    "binary_prompt": {
+      "single_threshold": {
+        "target_flag": 161,
+        "target_below": 19,
+        "target_defer": 0,
+        "other_flag": 67,
+        "other_below": 53,
+        "other_defer": 0
+      },
+      "two_thresholds": {
+        "target_flag": 68,
+        "target_below": 19,
+        "target_defer": 93,
+        "other_flag": 3,
+        "other_below": 53,
+        "other_defer": 64
+      },
+      "positive_only": {
+        "target_flag": 68,
+        "target_below": 0,
+        "target_defer": 112,
+        "other_flag": 3,
+        "other_below": 0,
+        "other_defer": 117
+      }
+    },
+    "five_grade_prompt": {
+      "single_threshold": {
+        "target_flag": 158,
+        "target_below": 22,
+        "target_defer": 0,
+        "other_flag": 71,
+        "other_below": 49,
+        "other_defer": 0
+      },
+      "two_thresholds": {
+        "target_flag": 117,
+        "target_below": 22,
+        "target_defer": 41,
+        "other_flag": 9,
+        "other_below": 49,
+        "other_defer": 62
+      },
+      "positive_only": {
+        "target_flag": 117,
+        "target_below": 0,
+        "target_defer": 63,
+        "other_flag": 9,
+        "other_below": 0,
+        "other_defer": 111
+      }
+    },
+    "linear_probe": {
+      "single_threshold": {
+        "target_flag": 149,
+        "target_below": 31,
+        "target_defer": 0,
+        "other_flag": 26,
+        "other_below": 94,
+        "other_defer": 0
+      },
+      "two_thresholds": {
+        "target_flag": 112,
+        "target_below": 31,
+        "target_defer": 37,
+        "other_flag": 3,
+        "other_below": 94,
+        "other_defer": 23
+      },
+      "positive_only": {
+        "target_flag": 112,
+        "target_below": 0,
+        "target_defer": 68,
+        "other_flag": 3,
+        "other_below": 0,
+        "other_defer": 117
+      }
+    }
+  },
+  "selected_two_thresholds_by_grade": {
+    "0": {
+      "target_flag": 0,
+      "target_below": 0,
+      "target_defer": 0,
+      "other_flag": 2,
+      "other_below": 51,
+      "other_defer": 7
+    },
+    "1": {
+      "target_flag": 0,
+      "target_below": 0,
+      "target_defer": 0,
+      "other_flag": 1,
+      "other_below": 43,
+      "other_defer": 16
+    },
+    "2": {
+      "target_flag": 14,
+      "target_below": 24,
+      "target_defer": 22,
+      "other_flag": 0,
+      "other_below": 0,
+      "other_defer": 0
+    },
+    "3": {
+      "target_flag": 42,
+      "target_below": 7,
+      "target_defer": 11,
+      "other_flag": 0,
+      "other_below": 0,
+      "other_defer": 0
+    },
+    "4": {
+      "target_flag": 56,
+      "target_below": 0,
+      "target_defer": 4,
+      "other_flag": 0,
+      "other_below": 0,
+      "other_defer": 0
+    }
+  }
+}

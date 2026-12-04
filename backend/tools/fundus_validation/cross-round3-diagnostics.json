@@ -1,0 +1,54 @@
+{
+  "rahim": {
+    "highest_capture_at_no_more_than_10pct_false_flags": [
+      205,
+      214
+    ],
+    "false_flags_at_that_point": [
+      37,
+      375
+    ]
+  },
+  "deepdrid": {
+    "highest_capture_at_no_more_than_10pct_false_flags": [
+      36,
+      36
+    ],
+    "false_flags_at_that_point": [
+      5,
+      54
+    ]
+  },
+  "common_cut": {
+    "rahim": {
+      "positive": [
+        205,
+        214
+      ],
+      "other": [
+        37,
+        375
+      ]
+    },
+    "deepdrid": {
+      "positive": [
+        12,
+        36
+      ],
+      "other": [
+        0,
+        54
+      ]
+    }
+  },
+  "deepdrid_quality_pairs": {
+    "total": 0,
+    "referable": 0,
+    "flag_change_eligible_to_inadequate": 0,
+    "flag_change_inadequate_to_eligible": 0
+  },
+  "mfiddr_test_eyes": {
+    "total": 12,
+    "different_result_across_views": 1
+  }
+}

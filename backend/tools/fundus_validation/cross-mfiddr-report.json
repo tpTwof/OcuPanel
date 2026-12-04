@@ -1,0 +1,116 @@
+{
+  "cohort": "mfiddr",
+  "threshold": 0.2282363966360309,
+  "frozen_sha256": "2e2df9aa17ab02e7ae4f3c25317c0306ebe88e23218d14af7a90577ce8600437",
+  "manifest_sha256": "25370ada267eb1e34e76ce0dde8ffcd0a844d91f02427c0d0fe0958b7c91c9e4",
+  "primary_by_grade": {
+    "0": {
+      "unresolved": 7
+    },
+    "1": {
+      "unresolved": 3
+    },
+    "2": {},
+    "3": {
+      "flag": 2
+    },
+    "4": {}
+  },
+  "primary": {
+    "patients": 6,
+    "images": 12,
+    "scored": 12,
+    "positive_images": 2,
+    "other_images": 10,
+    "flagged_positive": 2,
+    "flagged_other": 0,
+    "returned_for_review": 10,
+    "positive_flag_ci95_among_scored": [
+      1.0,
+      1.0
+    ],
+    "other_flag_ci95_among_scored": [
+      0.0,
+      0.0
+    ],
+    "ungradable_images": 0
+  },
+  "test_examples_by_view": {
+    "1": {
+      "patients": 6,
+      "images": 12,
+      "scored": 12,
+      "positive_images": 2,
+      "other_images": 10,
+      "flagged_positive": 2,
+      "flagged_other": 0,
+      "returned_for_review": 10,
+      "positive_flag_ci95_among_scored": [
+        1.0,
+        1.0
+      ],
+      "other_flag_ci95_among_scored": [
+        0.0,
+        0.0
+      ],
+      "ungradable_images": 0
+    },
+    "2": {
+      "patients": 6,
+      "images": 12,
+      "scored": 12,
+      "positive_images": 2,
+      "other_images": 10,
+      "flagged_positive": 2,
+      "flagged_other": 0,
+      "returned_for_review": 10,
+      "positive_flag_ci95_among_scored": [
+        1.0,
+        1.0
+      ],
+      "other_flag_ci95_among_scored": [
+        0.0,
+        0.0
+      ],
+      "ungradable_images": 0
+    },
+    "3": {
+      "patients": 6,
+      "images": 12,
+      "scored": 12,
+      "positive_images": 2,
+      "other_images": 10,
+      "flagged_positive": 2,
+      "flagged_other": 0,
+      "returned_for_review": 10,
+      "positive_flag_ci95_among_scored": [
+        1.0,
+        1.0
+      ],
+      "other_flag_ci95_among_scored": [
+        0.0,
+        0.0
+      ],
+      "ungradable_images": 0
+    },
+    "4": {
+      "patients": 6,
+      "images": 12,
+      "scored": 12,
+      "positive_images": 2,
+      "other_images": 10,
+      "flagged_positive": 2,
+      "flagged_other": 1,
+      "returned_for_review": 9,
+      "positive_flag_ci95_among_scored": [
+        1.0,
+        1.0
+      ],
+      "other_flag_ci95_among_scored": [
+        0.0,
+        0.30000000000000004
+      ],
+      "ungradable_images": 0
+    }
+  }
+}

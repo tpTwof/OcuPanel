@@ -1,0 +1,83 @@
+{
+  "cohort": "deepdrid",
+  "threshold": 0.2282363966360309,
+  "frozen_sha256": "2e2df9aa17ab02e7ae4f3c25317c0306ebe88e23218d14af7a90577ce8600437",
+  "manifest_sha256": "fb1858e8f5b91eb0910977c0e4121ecab15ea42fbb7201ebbdb32b02211d5386",
+  "primary_by_grade": {
+    "0": {
+      "unresolved": 43
+    },
+    "1": {
+      "unresolved": 10,
+      "flag": 1
+    },
+    "2": {
+      "flag": 15,
+      "unresolved": 7
+    },
+    "3": {
+      "flag": 10,
+      "unresolved": 1
+    },
+    "4": {
+      "flag": 3
+    }
+  },
+  "primary": {
+    "patients": 66,
+    "images": 90,
+    "scored": 90,
+    "positive_images": 36,
+    "other_images": 54,
+    "flagged_positive": 28,
+    "flagged_other": 1,
+    "returned_for_review": 61,
+    "positive_flag_ci95_among_scored": [
+      0.625,
+      0.926829268292683
+    ],
+    "other_flag_ci95_among_scored": [
+      0.0,
+      0.06521739130434778
+    ],
+    "ungradable_images": 0
+  },
+  "all_labeled_images": {
+    "patients": 100,
+    "images": 400,
+    "scored": 400,
+    "positive_images": 164,
+    "other_images": 236,
+    "flagged_positive": 112,
+    "flagged_other": 1,
+    "returned_for_review": 287,
+    "positive_flag_ci95_among_scored": [
+      0.5842696629213483,
+      0.7638888888888888
+    ],
+    "other_flag_ci95_among_scored": [
+      0.0,
+      0.013513513513513487
+    ],
+    "ungradable_images": 0
+  },
+  "insufficient_reference_quality": {
+    "patients": 76,
+    "images": 220,
+    "scored": 220,
+    "positive_images": 92,
+    "other_images": 128,
+    "flagged_positive": 68,
+    "flagged_other": 0,
+    "returned_for_review": 152,
+    "positive_flag_ci95_among_scored": [
+      0.625,
+      0.84
+    ],
+    "other_flag_ci95_among_scored": [
+      0.0,
+      0.0
+    ],
+    "ungradable_images": 0
+  }
+}

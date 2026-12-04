@@ -1,0 +1,49 @@
+{
+  "cohort": "rahim",
+  "threshold": 0.2282363966360309,
+  "frozen_sha256": "2e2df9aa17ab02e7ae4f3c25317c0306ebe88e23218d14af7a90577ce8600437",
+  "manifest_sha256": "36dbc98a787963363b5d0dab66d96aeb0484bae0a2ddcbedf2d5bf267733d575",
+  "primary_by_grade": {
+    "0": {
+      "unresolved": 225,
+      "flag": 51
+    },
+    "1": {
+      "unresolved": 49,
+      "flag": 50
+    },
+    "2": {
+      "flag": 163,
+      "unresolved": 3
+    },
+    "3": {
+      "flag": 32
+    },
+    "4": {
+      "flag": 16
+    }
+  },
+  "primary": {
+    "patients": 295,
+    "images": 589,
+    "scored": 589,
+    "positive_images": 214,
+    "other_images": 375,
+    "flagged_positive": 211,
+    "flagged_other": 101,
+    "returned_for_review": 277,
+    "positive_flag_ci95_among_scored": [
+      0.9684684684684685,
+      1.0
+    ],
+    "other_flag_ci95_among_scored": [
+      0.2231638418079096,
+      0.31999999999999995
+    ],
+    "ungradable_images": 0
+  },
+  "advanced_eye_disease_exploratory": {
+    "images": 7,
+    "flagged": 7
+  }
+}
