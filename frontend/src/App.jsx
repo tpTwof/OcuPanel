@@ -30,7 +30,7 @@ import {
   uploadChatFiles
 } from './api.js'
 import { chatFilesError } from './uploads.js'
-import { getLanguage, subscribeToPreferences } from './preferences.js'
+import { getLanguage, getSidebarWidth, setSidebarWidth, subscribeToPreferences } from './preferences.js'
 
 // App 只做三件事：管视图、管当前记录、把结果合并进状态。
 // 分级与行动内容全部来自后端，前端不参与判断，也不缓存患者原文。
@@ -80,6 +80,7 @@ function subscribeToWorkspaceWidth(listener) {
 function DoctorWorkspace({ page, authenticatedUser, onLogin, onNavigate, onLeaveTool, children }) {
   const [user, setUser] = useState(authenticatedUser)
   const narrow = useSyncExternalStore(subscribeToWorkspaceWidth, isNarrowDoctorWorkspace)
+  const sidebarWidth = useSyncExternalStore(subscribeToPreferences, getSidebarWidth)
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true)
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
   const sidebarOpen = narrow ? mobileSidebarOpen : desktopSidebarOpen
@@ -514,8 +515,12 @@ function DoctorWorkspace({ page, authenticatedUser, onLogin, onNavigate, onLeave
     return true
   }
 
+  const shellStyle = !narrow && sidebarWidth
+    ? { '--workspace-rail-width': `min(${sidebarWidth}px, 45vw)` }
+    : undefined
+
   return (
-    <div className="app-shell" data-sidebar-open={sidebarOpen} data-section-open={sectionOpen || undefined}>
+    <div className="app-shell" style={shellStyle} data-sidebar-open={sidebarOpen} data-section-open={sectionOpen || undefined}>
       {sectionOpen ? null : <Sidebar
         user={user}
         sessions={sessions}
@@ -525,6 +530,9 @@ function DoctorWorkspace({ page, authenticatedUser, onLogin, onNavigate, onLeave
         busyScopes={busyScopes}
         expanded={sidebarOpen}
         narrow={narrow}
+        sidebarWidth={sidebarWidth}
+        onResizeSidebar={setSidebarWidth}
+        onResetSidebarWidth={() => setSidebarWidth(null)}
         onToggle={toggleSidebar}
         onNavigate={onNavigate}
         onNew={() => {

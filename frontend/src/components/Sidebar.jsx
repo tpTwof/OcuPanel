@@ -3,6 +3,7 @@ import { formatHistoryMonth } from '../patient/formatTime.js'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { groupSessionHistory } from '../patient/sessionHistory.js'
+import { MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH } from '../preferences.js'
 import { HOME_PATH } from '../routes.js'
 import { useScrollIndicator } from '../useScrollIndicator.js'
 import AccountAvatar from './account/AccountAvatar.jsx'
@@ -17,6 +18,9 @@ export default function Sidebar({
   busyScopes,
   expanded,
   narrow,
+  sidebarWidth,
+  onResizeSidebar,
+  onResetSidebarWidth,
   onToggle,
   onNavigate,
   onNew,
@@ -33,12 +37,20 @@ export default function Sidebar({
 }) {
   const [actionSessionId, setActionSessionId] = useState(null)
   const [moreOpen, setMoreOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [resizing, setResizing] = useState(false)
   const [historyDate, setHistoryDate] = useState(() => new Date())
-  const historyGroups = useMemo(() => groupSessionHistory(sessions, historyDate), [sessions, historyDate])
+  const filteredSessions = useMemo(() => {
+    const keyword = searchQuery.trim().toLowerCase()
+    if (!keyword) return sessions
+    return sessions.filter((item) => (item.title || '').toLowerCase().includes(keyword))
+  }, [sessions, searchQuery])
+  const historyGroups = useMemo(() => groupSessionHistory(filteredSessions, historyDate), [filteredSessions, historyDate])
   const footer = useRef(null)
   const moreButton = useRef(null)
   const sidebarToggle = useRef(null)
   const sidebar = useRef(null)
+  const dragState = useRef(null)
   // 会话列表：滚动时显示圆角位置指示条，停下 650ms 后自动隐藏。
   const { area: history, thumb: historyThumb } = useScrollIndicator(650)
 
@@ -88,6 +100,48 @@ export default function Sidebar({
     }
   }, [expanded, narrow, moreOpen, actionSessionId, onToggle])
 
+  const clampSidebarWidth = (width) => {
+    const viewportMax = Math.floor(window.innerWidth * 0.45)
+    const upper = Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, viewportMax))
+    return Math.round(Math.min(upper, Math.max(MIN_SIDEBAR_WIDTH, width)))
+  }
+
+  const startResize = (event) => {
+    if (event.button !== 0 || narrow || !expanded) return
+    const width = sidebar.current?.getBoundingClientRect().width
+    if (!width) return
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    dragState.current = { startX: event.clientX, startWidth: width }
+    setResizing(true)
+    document.body.classList.add('is-resizing-sidebar')
+  }
+
+  const moveResize = (event) => {
+    if (!dragState.current) return
+    const nextWidth = clampSidebarWidth(dragState.current.startWidth + (event.clientX - dragState.current.startX))
+    onResizeSidebar?.(nextWidth)
+  }
+
+  const endResize = () => {
+    if (!dragState.current) return
+    dragState.current = null
+    setResizing(false)
+    document.body.classList.remove('is-resizing-sidebar')
+  }
+
+  const handleResizeKeyDown = (event) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Home') return
+    event.preventDefault()
+    if (event.key === 'Home') {
+      onResetSidebarWidth?.()
+      return
+    }
+    const currentWidth = sidebarWidth || sidebar.current?.getBoundingClientRect().width || 256
+    const delta = event.key === 'ArrowRight' ? 16 : -16
+    onResizeSidebar?.(clampSidebarWidth(currentWidth + delta))
+  }
+
   const navigate = (action) => {
     setMoreOpen(false)
     setActionSessionId(null)
@@ -132,6 +186,28 @@ export default function Sidebar({
       <div className="doctor-history-frame" hidden={!expanded}>
         <div className="doctor-history" id="doctor-history" ref={history}>
           <h2 className="sidebar-title">{t('对话记录')}</h2>
+          {sessions.length ? (
+            <div className="sidebar-search">
+              <input
+                type="search"
+                className="sidebar-search-input"
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                placeholder={t('搜索对话记录…')}
+                aria-label={t('搜索对话记录')}
+              />
+              {searchQuery ? (
+                <button
+                  type="button"
+                  className="sidebar-search-clear"
+                  aria-label={t('清除搜索')}
+                  onClick={() => setSearchQuery('')}
+                >
+                  ×
+                </button>
+              ) : null}
+            </div>
+          ) : null}
           {historyGroups.length ? historyGroups.map((group) => (
             <div className="history-group" key={group.label}>
               <h3 className="history-group-title">{t(formatHistoryMonth(group.label))}</h3>
@@ -150,7 +226,9 @@ export default function Sidebar({
                 })}
               </ul>
             </div>
-          )) : <p className="muted small">{t('开始问询后，记录会出现在这里。')}</p>}
+          )) : <p className="muted small">
+            {searchQuery.trim() ? t('没有找到匹配的对话。') : t('开始问询后，记录会出现在这里。')}
+          </p>}
         </div>
         <span className="doctor-history-thumb" ref={historyThumb} aria-hidden="true" />
       </div>
@@ -173,6 +251,26 @@ export default function Sidebar({
           </button>
         </div>
       </div>
+      {expanded && !narrow ? (
+        <div
+          className={`sidebar-resize-handle${resizing ? ' is-dragging' : ''}`}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t('调整侧边栏宽度')}
+          aria-valuemin={MIN_SIDEBAR_WIDTH}
+          aria-valuemax={MAX_SIDEBAR_WIDTH}
+          aria-valuenow={sidebarWidth || undefined}
+          title={t('拖动调整侧边栏宽度，双击恢复默认')}
+          tabIndex={0}
+          onPointerDown={startResize}
+          onPointerMove={moveResize}
+          onPointerUp={endResize}
+          onPointerCancel={endResize}
+          onLostPointerCapture={endResize}
+          onDoubleClick={() => onResetSidebarWidth?.()}
+          onKeyDown={handleResizeKeyDown}
+        />
+      ) : null}
     </nav>
   )
 }

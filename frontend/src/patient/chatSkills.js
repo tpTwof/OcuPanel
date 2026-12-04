@@ -27,3 +27,34 @@ export function selectChatSkill(value, skill, skills) {
   const current = chatSkillInput(value, skills)
   return `/${skill} ${current.skill ? value.replace(command, '') : value}`
 }
+
+export function clearChatSkill(value, skills) {
+  const current = chatSkillInput(value, skills)
+  return current.skill ? value.replace(command, '') : value
+}
+
+const slashQueryPattern = /^\s*\/([^\s]*)$/
+
+export function parseSlashSkillQuery(value) {
+  const match = slashQueryPattern.exec(value)
+  return match ? { query: match[1] } : null
+}
+
+export function filterChatSkills(skills, query) {
+  const list = Array.isArray(skills) ? skills : BASE_CHAT_SKILLS
+  const needle = (query || '').trim().toLowerCase()
+  if (!needle) return list
+  const scored = []
+  for (const skill of list) {
+    const id = (skill.id || '').toLowerCase()
+    const name = (skill.name || '').toLowerCase()
+    const description = (skill.description || '').toLowerCase()
+    let rank = -1
+    if (id.startsWith(needle) || name.startsWith(needle)) rank = 0
+    else if (id.includes(needle) || name.includes(needle)) rank = 1
+    else if (description.includes(needle)) rank = 2
+    if (rank >= 0) scored.push({ skill, rank })
+  }
+  scored.sort((a, b) => a.rank - b.rank)
+  return scored.map((entry) => entry.skill)
+}

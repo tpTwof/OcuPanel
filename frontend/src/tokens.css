@@ -41,6 +41,40 @@
   }
 }
 
+:root[data-appearance='dark'] {
+  color-scheme: dark;
+  --color-paper: #181a1c;
+  --color-paper-2: #222528;
+  --color-paper-3: #303438;
+  --color-ink: #f2f3f4;
+  --color-ink-2: #d5d8dc;
+  --color-muted: #b2b8bf;
+  --color-rule: #51565d;
+  --color-focus: #9bc6ff;
+  --color-danger: #ffa6a3;
+  --color-danger-paper: #482b2d;
+  --color-selection: #3a4658;
+  --color-scroll-thumb: #6d7580;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-appearance='system'] {
+    color-scheme: dark;
+    --color-paper: #181a1c;
+    --color-paper-2: #222528;
+    --color-paper-3: #303438;
+    --color-ink: #f2f3f4;
+    --color-ink-2: #d5d8dc;
+    --color-muted: #b2b8bf;
+    --color-rule: #51565d;
+    --color-focus: #9bc6ff;
+    --color-danger: #ffa6a3;
+    --color-danger-paper: #482b2d;
+    --color-selection: #3a4658;
+    --color-scroll-thumb: #6d7580;
+  }
+}
+
 @supports (color: light-dark(white, black)) {
   :root[data-appearance='dark'] {
     color-scheme: dark;
