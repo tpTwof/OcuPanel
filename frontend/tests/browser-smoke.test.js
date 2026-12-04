@@ -6,7 +6,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { createSmokeServer, findBrowser, runSmoke } from '../scripts/browser-smoke.mjs'
+import { createSmokeServer, findBrowser, parseArgs, runSmoke } from '../scripts/browser-smoke.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const SMOKE_SCRIPT = path.resolve(__dirname, '..', 'scripts', 'browser-smoke.mjs')
@@ -84,6 +84,14 @@ test('createSmokeServer fails first EyeHealthArchive chunk with 503 and serves 2
     assert.deepEqual(state.chunkAttempts, [503, 200])
     const html = await fetch(`http://127.0.0.1:${port}/`)
     assert.match(html.headers.get('content-security-policy') || '', /connect-src 'self'/)
+    const unknown = await fetch(`http://127.0.0.1:${port}/api/unknown-endpoint`)
+    assert.equal(unknown.status, 404)
+    const badLogin = await fetch(`http://127.0.0.1:${port}/api/account/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'wrong', password: 'wrong' }),
+    })
+    assert.equal(badLogin.status, 401)
   } finally {
     await new Promise((resolve) => server.close(resolve))
     fs.rmSync(distDir, { recursive: true, force: true })
@@ -128,4 +136,11 @@ test('runSmoke keeps browser sandbox, stops child and cleans temp profile on fai
   } finally {
     fs.rmSync(distDir, { recursive: true, force: true })
   }
+})
+
+test('parseArgs rejects Infinity, non-positive timeout, missing value, and unknown flag', () => {
+  assert.throws(() => parseArgs(['--timeout', 'Infinity']), /正有限毫秒数/)
+  assert.throws(() => parseArgs(['--timeout', '0']), /正有限毫秒数/)
+  assert.throws(() => parseArgs(['--browser']), /缺少路径参数/)
+  assert.throws(() => parseArgs(['--bogus']), /未知参数/)
 })

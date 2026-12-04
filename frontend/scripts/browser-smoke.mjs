@@ -103,6 +103,13 @@ export function createSmokeServer(distDir, { failFirstChunkPattern = /^\/assets\
         res.setHeader('Content-Type', 'application/json; charset=utf-8')
         res.setHeader('Cache-Control', 'no-store')
         if (pathname === '/api/account/login' && req.method === 'POST') {
+          let body = {}
+          try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') } catch {}
+          if (body.username !== 'smoke-user' || body.password !== 'secret123') {
+            res.writeHead(401)
+            res.end(JSON.stringify({ detail: '用户名或密码错误' }))
+            return
+          }
           state.loginRequests += 1
           res.writeHead(200)
           res.end(JSON.stringify({
@@ -111,7 +118,7 @@ export function createSmokeServer(distDir, { failFirstChunkPattern = /^\/assets\
           }))
           return
         }
-        if (pathname === '/api/account/me') {
+        if (pathname === '/api/account/me' && req.method === 'GET') {
           const auth = req.headers.authorization || ''
           if (auth === 'Bearer smoke-token-1') {
             res.writeHead(200)
@@ -124,33 +131,35 @@ export function createSmokeServer(distDir, { failFirstChunkPattern = /^\/assets\
           }
           return
         }
-        if (pathname === '/api/patient/sessions') {
+        if (pathname === '/api/patient/sessions' && req.method === 'GET') {
           res.writeHead(200)
           res.end(JSON.stringify({ items: [] }))
           return
         }
-        if (pathname === '/api/patient/fundus-skills') {
+        if (pathname === '/api/patient/fundus-skills' && req.method === 'GET') {
           res.writeHead(200)
           res.end(JSON.stringify({ skills: [], disclosure: '' }))
           return
         }
-        if (pathname === '/api/eye-health-archive/availability') {
+        if (pathname === '/api/eye-records/archive/availability' && req.method === 'GET') {
           res.writeHead(200)
           res.end(JSON.stringify({ enabled: true, consent_version: '1' }))
           return
         }
-        if (pathname === '/api/eye-health-archive/members') {
+        if (pathname === '/api/eye-records/archive/members' && req.method === 'GET') {
           res.writeHead(200)
-          res.end(JSON.stringify({ items: [{ id: 'self', nickname: '本人', enabled: true }] }))
+          res.end(JSON.stringify({
+            items: [{ id: 'self', nickname: '冒烟本人', enabled: true, kind: 'self', record_count: 0 }],
+          }))
           return
         }
-        if (pathname === '/api/care-navigation/cities') {
+        if (pathname === '/api/eye-records/archive/members/self/records' && req.method === 'GET') {
           res.writeHead(200)
-          res.end(JSON.stringify({ items: [] }))
+          res.end(JSON.stringify({ items: [], next_cursor: null }))
           return
         }
-        res.writeHead(200)
-        res.end(JSON.stringify({ items: [] }))
+        res.writeHead(404)
+        res.end(JSON.stringify({ detail: `Unmocked API: ${req.method} ${pathname}` }))
       })
       return
     }
@@ -243,14 +252,18 @@ class CDPClient {
 
   static async connect(wsUrl, timeoutMs) {
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`连接 CDP 超时：${wsUrl}`)), timeoutMs)
       const ws = new WebSocket(wsUrl)
+      const timer = setTimeout(() => {
+        try { ws.close() } catch {}
+        reject(new Error(`连接 CDP 超时：${wsUrl}`))
+      }, timeoutMs)
       ws.addEventListener('open', () => {
         clearTimeout(timer)
         resolve(new CDPClient(ws))
       })
       ws.addEventListener('error', (err) => {
         clearTimeout(timer)
+        try { ws.close() } catch {}
         reject(new Error(`连接 CDP 失败：${err?.message || wsUrl}`))
       })
     })
@@ -340,12 +353,14 @@ export async function runSmoke({
 } = {}) {
   const executable = findBrowser(browserPath)
   const { server, state } = createSmokeServer(distDir)
-  const baseUrl = await listenLoopback(server)
-  const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ocupanel-smoke-'))
+  let baseUrl = ''
+  let profileDir = ''
   let child = null
   let cdp = null
 
   try {
+    baseUrl = await listenLoopback(server)
+    profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ocupanel-smoke-'))
     const args = [
       '--headless=new',
       '--remote-debugging-port=0',
@@ -456,10 +471,11 @@ export async function runSmoke({
     await waitUntil(async () => {
       const info = await evalJs(`({
         hasHeading: Array.from(document.querySelectorAll('h1')).some((el) => /眼健康档案|Eye health archive/i.test(el.textContent?.trim() || '')),
-        hasMembers: !!document.querySelector('.archive-members'),
+        hasMemberOption: Array.from(document.querySelectorAll('.archive-members select option')).some((el) => (el.textContent || '').includes('冒烟本人')),
+        hasMemberAlert: !!document.querySelector('.archive-members [role="alert"]'),
       })`)
-      return info?.hasHeading && info?.hasMembers
-    }, { timeoutMs, label: 'EyeHealthArchive 业务页完成渲染' })
+      return info?.hasHeading && info?.hasMemberOption && !info?.hasMemberAlert
+    }, { timeoutMs, label: 'EyeHealthArchive 业务页及合成成员完成渲染' })
     console.log('  OK   3) 异步 chunk 首次 503 → 点击重试 → 服务端 200 且业务页渲染')
 
     // 4) 旧 /ai-doctor 归一到 /
@@ -556,25 +572,43 @@ export async function runSmoke({
     return { baseUrl, state, profileDir }
   } finally {
     if (cdp) cdp.close()
-    await stopBrowserAndCleanup(child, profileDir, { shutdownMs })
-    await new Promise((resolve) => server.close(() => resolve()))
+    try {
+      await stopBrowserAndCleanup(child, profileDir, { shutdownMs })
+    } finally {
+      if (server.listening) {
+        await new Promise((resolve) => server.close(() => resolve()))
+      }
+    }
   }
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const opts = { browserPath: '', distDir: DEFAULT_DIST, timeoutMs: DEFAULT_TIMEOUT_MS }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
-    if (arg === '--browser' && argv[i + 1]) opts.browserPath = argv[++i]
-    else if (arg === '--dist' && argv[i + 1]) opts.distDir = path.resolve(argv[++i])
-    else if (arg === '--timeout' && argv[i + 1]) opts.timeoutMs = Number(argv[++i])
+    if (arg === '--browser') {
+      if (i + 1 >= argv.length || argv[i + 1].startsWith('--')) throw new Error('--browser 缺少路径参数')
+      opts.browserPath = argv[++i]
+    } else if (arg === '--dist') {
+      if (i + 1 >= argv.length || argv[i + 1].startsWith('--')) throw new Error('--dist 缺少目录参数')
+      opts.distDir = path.resolve(argv[++i])
+    } else if (arg === '--timeout') {
+      if (i + 1 >= argv.length || argv[i + 1].startsWith('--')) throw new Error('--timeout 缺少毫秒数参数')
+      const parsed = Number(argv[++i])
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        throw new Error(`--timeout 必须为正有限毫秒数，收到：${argv[i]}`)
+      }
+      opts.timeoutMs = parsed
+    } else {
+      throw new Error(`未知参数：${arg}`)
+    }
   }
   return opts
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const opts = parseArgs(process.argv.slice(2))
-  runSmoke(opts)
+  Promise.resolve()
+    .then(() => runSmoke(parseArgs(process.argv.slice(2))))
     .then(() => {
       console.log('\n浏览器冒烟全部通过（6/6）')
       process.exit(0)
