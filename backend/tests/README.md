@@ -53,6 +53,7 @@
 .\.venv\Scripts\python.exe tools\check_isolation.py --spawn --cleanup
 npm.cmd --prefix frontend test
 npm.cmd --prefix frontend run build
+npm.cmd --prefix frontend run smoke   # 本地生产构建浏览器冒烟（需 Chrome/Chromium，暂未接入 CI）
 ```
 
 对应的 GitHub Actions 轻量工作流见 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)（PR 与合入默认分支后的手动触发，只读权限、无密钥、无部署；首次依赖安装可联网，测试阶段禁用真实模型与权重下载）。

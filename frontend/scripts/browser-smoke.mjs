@@ -1,0 +1,559 @@
+/**
+ * 生产构建跨平台浏览器冒烟测试（Node 22 原生 WebSocket + Headless Chrome/Chromium CDP）。
+ *
+ * 用法：
+ *   npm --prefix frontend run smoke
+ *   node frontend/scripts/browser-smoke.mjs [--browser <path>] [--dist <dir>] [--timeout <ms>]
+ *
+ * 特性：
+ * - 零新增 npm 依赖，不改动 tools/shot.py。
+ * - 仅绑定 127.0.0.1 随机端口，禁用代理，保持正常浏览器沙箱，使用独立临时 profile。
+ * - 覆盖受保护深链、合成登录表单回跳、旧 /ai-doctor 归一、390x844 首屏输入与焦点、
+ *   工具页前进后退与草稿保留、以及真实异步 chunk 首次 503 → 重试 → 200 与业务页渲染。
+ */
+
+import { spawn, spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import http from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const DEFAULT_DIST = path.resolve(__dirname, '..', 'dist')
+const DEFAULT_TIMEOUT_MS = 30_000
+const DEFAULT_SHUTDOWN_MS = 5_000
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+}
+
+export function findBrowser(overridePath = '', platform = process.platform, env = process.env) {
+  const explicit = overridePath || env.CHROME_PATH || ''
+  if (explicit) {
+    if (fs.existsSync(explicit)) return explicit
+    throw new Error(`指定的浏览器路径不存在：${explicit}`)
+  }
+
+  const candidates = platform === 'win32'
+    ? [
+        path.join(env.PROGRAMFILES || 'C:\\Program Files', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+        path.join(env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+        path.join(env.LOCALAPPDATA || '', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+        path.join(env.PROGRAMFILES || 'C:\\Program Files', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+        path.join(env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      ]
+    : [
+        '/usr/bin/google-chrome',
+        '/usr/bin/google-chrome-stable',
+        '/usr/bin/chromium',
+        '/usr/bin/chromium-browser',
+        '/snap/bin/chromium',
+      ]
+
+  for (const candidate of candidates) {
+    if (candidate && fs.existsSync(candidate)) return candidate
+  }
+
+  if (platform !== 'win32') {
+    for (const cmd of ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser']) {
+      const res = spawnSync('which', [cmd], { encoding: 'utf8' })
+      if (res.status === 0 && res.stdout.trim()) return res.stdout.trim()
+    }
+  }
+
+  throw new Error('未找到可用的 Chrome 或 Chromium，请通过 --browser 或 CHROME_PATH 指定路径。')
+}
+
+export function createSmokeServer(distDir, { failFirstChunkPattern = /^\/assets\/EyeHealthArchive-.*\.js$/ } = {}) {
+  if (!fs.existsSync(path.join(distDir, 'index.html'))) {
+    throw new Error(`未找到生产构建产物：${path.join(distDir, 'index.html')}，请先运行 npm --prefix frontend run build。`)
+  }
+
+  const state = {
+    loginRequests: 0,
+    chunkAttempts: [],
+    allowChunk: false,
+  }
+
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url || '/', 'http://127.0.0.1')
+    const pathname = url.pathname
+
+    if (pathname.startsWith('/api/')) {
+      const chunks = []
+      req.on('data', (chunk) => chunks.push(chunk))
+      req.on('end', () => {
+        res.setHeader('Content-Type', 'application/json; charset=utf-8')
+        res.setHeader('Cache-Control', 'no-store')
+        if (pathname === '/api/account/login' && req.method === 'POST') {
+          state.loginRequests += 1
+          res.writeHead(200)
+          res.end(JSON.stringify({
+            token: 'smoke-token-1',
+            user: { id: 'smoke-u1', username: 'smoke-user', display_name: '冒烟用户' },
+          }))
+          return
+        }
+        if (pathname === '/api/account/me') {
+          const auth = req.headers.authorization || ''
+          if (auth === 'Bearer smoke-token-1') {
+            res.writeHead(200)
+            res.end(JSON.stringify({
+              user: { id: 'smoke-u1', username: 'smoke-user', display_name: '冒烟用户' },
+            }))
+          } else {
+            res.writeHead(401)
+            res.end(JSON.stringify({ detail: '未登录' }))
+          }
+          return
+        }
+        if (pathname === '/api/patient/sessions') {
+          res.writeHead(200)
+          res.end(JSON.stringify({ items: [] }))
+          return
+        }
+        if (pathname === '/api/patient/fundus-skills') {
+          res.writeHead(200)
+          res.end(JSON.stringify({ skills: [], disclosure: '' }))
+          return
+        }
+        if (pathname === '/api/eye-health-archive/availability') {
+          res.writeHead(200)
+          res.end(JSON.stringify({ enabled: true, consent_version: '1' }))
+          return
+        }
+        if (pathname === '/api/eye-health-archive/members') {
+          res.writeHead(200)
+          res.end(JSON.stringify({ items: [{ id: 'self', nickname: '本人', enabled: true }] }))
+          return
+        }
+        if (pathname === '/api/care-navigation/cities') {
+          res.writeHead(200)
+          res.end(JSON.stringify({ items: [] }))
+          return
+        }
+        res.writeHead(200)
+        res.end(JSON.stringify({ items: [] }))
+      })
+      return
+    }
+
+    if (failFirstChunkPattern && failFirstChunkPattern.test(pathname)) {
+      if (!state.allowChunk) {
+        state.chunkAttempts.push(503)
+        res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' })
+        res.end('Simulated first chunk failure')
+        return
+      }
+      state.chunkAttempts.push(200)
+    }
+
+    const safeRel = path.normalize(pathname).replace(/^(\.\.[/\\])+/, '')
+    let filePath = path.join(distDir, safeRel === path.sep ? 'index.html' : safeRel)
+    if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+      filePath = path.join(distDir, 'index.html')
+    }
+    const ext = path.extname(filePath).toLowerCase()
+    const headers = {
+      'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+      'Cache-Control': 'no-store',
+    }
+    if (ext === '.html') {
+      headers['Content-Security-Policy'] = "default-src 'self'; connect-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:"
+    }
+    res.writeHead(200, headers)
+    fs.createReadStream(filePath).pipe(res)
+  })
+
+  return { server, state }
+}
+
+async function listenLoopback(server) {
+  await new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      server.off('error', reject)
+      resolve()
+    })
+  })
+  const addr = server.address()
+  return `http://127.0.0.1:${addr.port}`
+}
+
+async function waitForDevToolsPort(profileDir, child, timeoutMs) {
+  const portFile = path.join(profileDir, 'DevToolsActivePort')
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (fs.existsSync(portFile)) {
+      const lines = fs.readFileSync(portFile, 'utf8').trim().split(/\r?\n/)
+      if (lines.length >= 2 && /^\d+$/.test(lines[0])) {
+        return { port: Number(lines[0]), browserPath: lines[1] }
+      }
+    }
+    if (child.exitCode !== null) {
+      throw new Error(`浏览器提前退出（exitCode=${child.exitCode}）`)
+    }
+    await new Promise((r) => setTimeout(r, 50))
+  }
+  throw new Error(`等待浏览器调试端口超时（>${timeoutMs}ms）`)
+}
+
+class CDPClient {
+  constructor(ws) {
+    this.ws = ws
+    this.nextId = 1
+    this.pending = new Map()
+    ws.addEventListener('message', (event) => {
+      const msg = JSON.parse(String(event.data))
+      if (msg.id && this.pending.has(msg.id)) {
+        const { resolve, reject } = this.pending.get(msg.id)
+        this.pending.delete(msg.id)
+        if (msg.error) reject(new Error(`${msg.error.message || 'CDP error'}`))
+        else resolve(msg.result || {})
+      }
+    })
+    ws.addEventListener('close', () => {
+      for (const { reject } of this.pending.values()) {
+        reject(new Error('CDP WebSocket closed'))
+      }
+      this.pending.clear()
+    })
+  }
+
+  static async connect(wsUrl, timeoutMs) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`连接 CDP 超时：${wsUrl}`)), timeoutMs)
+      const ws = new WebSocket(wsUrl)
+      ws.addEventListener('open', () => {
+        clearTimeout(timer)
+        resolve(new CDPClient(ws))
+      })
+      ws.addEventListener('error', (err) => {
+        clearTimeout(timer)
+        reject(new Error(`连接 CDP 失败：${err?.message || wsUrl}`))
+      })
+    })
+  }
+
+  call(method, params = {}, sessionId = undefined, timeoutMs = 10_000) {
+    const id = this.nextId++
+    const payload = sessionId ? { id, method, params, sessionId } : { id, method, params }
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id)
+        reject(new Error(`CDP 调用超时：${method}`))
+      }, timeoutMs)
+      this.pending.set(id, {
+        resolve: (val) => { clearTimeout(timer); resolve(val) },
+        reject: (err) => { clearTimeout(timer); reject(err) },
+      })
+      this.ws.send(JSON.stringify(payload))
+    })
+  }
+
+  close() {
+    try { this.ws.close() } catch {}
+  }
+}
+
+export async function waitUntil(fn, { timeoutMs = 10_000, intervalMs = 50, label = 'condition' } = {}) {
+  const deadline = Date.now() + timeoutMs
+  let lastError = null
+  while (Date.now() < deadline) {
+    try {
+      const value = await fn()
+      if (value) return value
+    } catch (err) {
+      lastError = err
+    }
+    await new Promise((r) => setTimeout(r, intervalMs))
+  }
+  const suffix = lastError ? `（最后错误：${lastError.message}）` : ''
+  throw new Error(`等待超时：${label}${suffix}`)
+}
+
+export async function stopBrowserAndCleanup(child, profileDir, { shutdownMs = DEFAULT_SHUTDOWN_MS } = {}) {
+  const isAlive = () => child && child.exitCode === null && child.signalCode === null
+  if (isAlive()) {
+    const exited = new Promise((resolve) => child.once('exit', resolve))
+    try { child.kill('SIGTERM') } catch {}
+    const winner = await Promise.race([
+      exited.then(() => 'exited'),
+      new Promise((r) => setTimeout(() => r('timeout'), shutdownMs)),
+    ])
+    if (winner === 'timeout' && isAlive()) {
+      if (process.platform === 'win32' && child.pid) {
+        spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' })
+      } else {
+        try { child.kill('SIGKILL') } catch {}
+      }
+      await exited
+    }
+  }
+
+  if (profileDir && fs.existsSync(profileDir)) {
+    for (let i = 0; i < 10; i++) {
+      try {
+        fs.rmSync(profileDir, { recursive: true, force: true })
+        break
+      } catch {
+        await new Promise((r) => setTimeout(r, 100))
+      }
+    }
+  }
+}
+
+export async function runSmoke({
+  browserPath = '',
+  distDir = DEFAULT_DIST,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  shutdownMs = DEFAULT_SHUTDOWN_MS,
+  spawnBrowser = spawn,
+  runScenario = null,
+} = {}) {
+  const executable = findBrowser(browserPath)
+  const { server, state } = createSmokeServer(distDir)
+  const baseUrl = await listenLoopback(server)
+  const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ocupanel-smoke-'))
+  let child = null
+  let cdp = null
+
+  try {
+    const args = [
+      '--headless=new',
+      '--remote-debugging-port=0',
+      `--user-data-dir=${profileDir}`,
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--no-proxy-server',
+      '--disable-background-networking',
+      'about:blank',
+    ]
+    child = spawnBrowser(executable, args, { stdio: 'ignore' })
+
+    if (runScenario) {
+      await runScenario({ baseUrl, state, child, profileDir })
+      return { baseUrl, state, profileDir }
+    }
+
+    const { port, browserPath: wsPath } = await waitForDevToolsPort(profileDir, child, timeoutMs)
+    cdp = await CDPClient.connect(`ws://127.0.0.1:${port}${wsPath}`, timeoutMs)
+
+    const { targetId } = await cdp.call('Target.createTarget', { url: 'about:blank' })
+    const { sessionId } = await cdp.call('Target.attachToTarget', { targetId, flatten: true })
+    await cdp.call('Page.enable', {}, sessionId)
+    await cdp.call('Runtime.enable', {}, sessionId)
+
+    const evalJs = async (expression) => {
+      const res = await cdp.call('Runtime.evaluate', {
+        expression,
+        awaitPromise: true,
+        returnByValue: true,
+      }, sessionId, timeoutMs)
+      if (res.exceptionDetails) {
+        throw new Error(`页面脚本异常：${res.exceptionDetails.text || 'unknown'}`)
+      }
+      return res.result?.value
+    }
+
+    const navigate = async (targetPath) => {
+      await cdp.call('Page.navigate', { url: `${baseUrl}${targetPath}` }, sessionId, timeoutMs)
+    }
+
+    // 1) 未登录访问受保护深链 → 跳 /login?next=/eye-health-archive
+    await navigate('/eye-health-archive')
+    await waitUntil(async () => {
+      const loc = await evalJs('({ path: location.pathname, search: location.search, hasForm: !!document.querySelector("form") })')
+      return loc?.path === '/login' && loc?.search === '?next=/eye-health-archive' && loc?.hasForm
+    }, { timeoutMs, label: '未登录深链重定向到 /login?next=/eye-health-archive' })
+    console.log('  OK   1) 受保护深链重定向带 next 参数')
+
+    // 2) 实际操作合成登录表单并提交 → 回跳 /eye-health-archive
+    const submitted = await evalJs(`(() => {
+      const form = document.querySelector('form')
+      const userInput = form.querySelector('input:not([type="password"])')
+      const passInput = form.querySelector('input[type="password"]')
+      const submitBtn = form.querySelector('button[type="submit"]')
+      if (!userInput || !passInput || !submitBtn) return false
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+      setter.call(userInput, 'smoke-user')
+      userInput.dispatchEvent(new Event('input', { bubbles: true }))
+      setter.call(passInput, 'secret123')
+      passInput.dispatchEvent(new Event('input', { bubbles: true }))
+      submitBtn.click()
+      return true
+    })()`)
+    if (!submitted) throw new Error('未找到登录表单输入或提交按钮')
+
+    await waitUntil(() => state.loginRequests >= 1, { timeoutMs, label: '服务端收到登录请求' })
+    await waitUntil(async () => (await evalJs('location.pathname')) === '/eye-health-archive', {
+      timeoutMs,
+      label: '登录后回跳到 /eye-health-archive',
+    })
+    console.log('  OK   2) 合成登录表单提交并回跳目标页')
+
+    // 3) 真实异步 chunk 首次 503 → 出现错误提示 → 点击重试 → 服务端收到 200 → 渲染业务内容
+    await waitUntil(() => state.chunkAttempts.includes(503), {
+      timeoutMs,
+      label: '服务端对 EyeHealthArchive chunk 返回首次 503',
+    })
+    await waitUntil(async () => {
+      return await evalJs(`Array.from(document.querySelectorAll('[role="alert"]')).some((el) => /页面加载失败|Could not load/.test(el.textContent || ''))`)
+    }, { timeoutMs, label: `页面显示异步路由加载失败提示（chunkAttempts=${JSON.stringify(state.chunkAttempts)}）` })
+
+    // 开放该异步 chunk，点击重试按钮并验证服务端收到 200 且业务页渲染
+    state.allowChunk = true
+    const clickedRetry = await evalJs(`(() => {
+      const box = Array.from(document.querySelectorAll('[role="alert"]')).find((el) => /页面加载失败|Could not load/.test(el.textContent || ''))
+      const btn = box?.querySelector('button')
+      if (!btn) return false
+      btn.click()
+      return true
+    })()`)
+    if (!clickedRetry) throw new Error('未找到失败提示中的重试按钮')
+
+    // 先等服务端确实收到二次请求并返回 200，再等具体业务页渲染
+    await waitUntil(() => state.chunkAttempts.includes(200), {
+      timeoutMs,
+      label: '点击重试后服务端收到 chunk 二次请求并返回 200',
+    })
+    await waitUntil(async () => {
+      const info = await evalJs(`({
+        hasHeading: Array.from(document.querySelectorAll('h1')).some((el) => /眼健康档案|Eye health archive/i.test(el.textContent?.trim() || '')),
+        hasMembers: !!document.querySelector('.archive-members'),
+      })`)
+      return info?.hasHeading && info?.hasMembers
+    }, { timeoutMs, label: 'EyeHealthArchive 业务页完成渲染' })
+    console.log('  OK   3) 异步 chunk 首次 503 → 点击重试 → 服务端 200 且业务页渲染')
+
+    // 4) 旧 /ai-doctor 归一到 /
+    await navigate('/ai-doctor')
+    await waitUntil(async () => (await evalJs('location.pathname')) === '/', {
+      timeoutMs,
+      label: '旧 /ai-doctor 归一到 /',
+    })
+    console.log('  OK   4) 旧 /ai-doctor 归一到 /')
+
+    // 5) 390x844 首屏输入框可见且可聚焦
+    await cdp.call('Emulation.setDeviceMetricsOverride', {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 1,
+      mobile: true,
+    }, sessionId, timeoutMs)
+    const mobileOk = await waitUntil(async () => {
+      const info = await evalJs(`(() => {
+        const el = document.querySelector('textarea.chat-message-input')
+        if (!el) return null
+        const r = el.getBoundingClientRect()
+        el.focus()
+        return {
+          visible: r.width > 0 && r.height > 0 && r.top >= 0 && r.bottom <= 844,
+          focused: document.activeElement === el,
+        }
+      })()`)
+      return info?.visible && info?.focused
+    }, { timeoutMs, label: '390x844 首屏输入框可见且可聚焦' })
+    if (!mobileOk) throw new Error('390x844 首屏输入框不可见或无法聚焦')
+    console.log('  OK   5) 390×844 首屏输入框可见且可聚焦')
+
+    // 6) 输入草稿 → 切工具页 → 浏览器后退/前进再回聊天 → 草稿保留
+    const draft = '右眼干涩三天，想整理就诊问题'
+    const typed = await evalJs(`(() => {
+      const el = document.querySelector('textarea.chat-message-input')
+      if (!el) return false
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+      setter.call(el, ${JSON.stringify(draft)})
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+      return el.value === ${JSON.stringify(draft)}
+    })()`)
+    if (!typed) throw new Error('无法写入聊天草稿')
+
+    // 通过首页「更多工作区操作」→「就医工具」进入 /eye-health-archive
+    const openedMenu = await evalJs(`(() => {
+      const btn = document.querySelector('button[aria-label="更多工作区操作"]')
+        || Array.from(document.querySelectorAll('button')).find((el) => /更多工作区操作|More workspace/.test(el.getAttribute('aria-label') || el.textContent || ''))
+      if (!btn) return false
+      btn.click()
+      return true
+    })()`)
+    if (!openedMenu) throw new Error('未找到「更多工作区操作」按钮')
+
+    await waitUntil(async () => {
+      return await evalJs(`(() => {
+        const btn = Array.from(document.querySelectorAll('button, a')).find((el) => /就医工具|Care tools/.test(el.textContent || ''))
+        if (!btn) return false
+        btn.click()
+        return true
+      })()`)
+    }, { timeoutMs, label: '点击「就医工具」入口' })
+
+    await waitUntil(async () => (await evalJs('location.pathname')) === '/eye-health-archive', {
+      timeoutMs,
+      label: '切换到 /eye-health-archive 工具页',
+    })
+    await evalJs('history.back()')
+    await waitUntil(async () => {
+      const info = await evalJs(`({
+        path: location.pathname,
+        draft: document.querySelector('textarea.chat-message-input')?.value || '',
+      })`)
+      return info?.path === '/' && info?.draft === draft
+    }, { timeoutMs, label: '浏览器后退回 / 且保留草稿' })
+
+    await evalJs('history.forward()')
+    await waitUntil(async () => (await evalJs('location.pathname')) === '/eye-health-archive', {
+      timeoutMs,
+      label: '浏览器前进回 /eye-health-archive',
+    })
+    await evalJs('history.back()')
+    await waitUntil(async () => {
+      const info = await evalJs(`({
+        path: location.pathname,
+        draft: document.querySelector('textarea.chat-message-input')?.value || '',
+      })`)
+      return info?.path === '/' && info?.draft === draft
+    }, { timeoutMs, label: '再次后退回 / 且草稿仍保留' })
+    console.log('  OK   6) 工具页前进后退并返回聊天后草稿保留')
+
+    try { await cdp.call('Browser.close', {}, undefined, 2000) } catch {}
+    return { baseUrl, state, profileDir }
+  } finally {
+    if (cdp) cdp.close()
+    await stopBrowserAndCleanup(child, profileDir, { shutdownMs })
+    await new Promise((resolve) => server.close(() => resolve()))
+  }
+}
+
+function parseArgs(argv) {
+  const opts = { browserPath: '', distDir: DEFAULT_DIST, timeoutMs: DEFAULT_TIMEOUT_MS }
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]
+    if (arg === '--browser' && argv[i + 1]) opts.browserPath = argv[++i]
+    else if (arg === '--dist' && argv[i + 1]) opts.distDir = path.resolve(argv[++i])
+    else if (arg === '--timeout' && argv[i + 1]) opts.timeoutMs = Number(argv[++i])
+  }
+  return opts
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const opts = parseArgs(process.argv.slice(2))
+  runSmoke(opts)
+    .then(() => {
+      console.log('\n浏览器冒烟全部通过（6/6）')
+      process.exit(0)
+    })
+    .catch((err) => {
+      console.error(`\n浏览器冒烟失败：${err.message}`)
+      process.exit(1)
+    })
+}

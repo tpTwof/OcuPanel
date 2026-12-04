@@ -54,6 +54,7 @@ npm.cmd --prefix frontend run dev
 ```powershell
 npm.cmd --prefix frontend test
 npm.cmd --prefix frontend run build
+npm.cmd --prefix frontend run smoke   # 需本机已安装 Chrome/Chromium，可用 CHROME_PATH 或 --browser 覆盖
 ```
 
 如需同时运行后端离线回归，可在仓库根目录执行（与 [后端回归测试](../backend/tests/README.md) 一致）：
