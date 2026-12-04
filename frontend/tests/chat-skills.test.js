@@ -18,3 +18,12 @@ test('choosing a skill keeps the draft and replaces the existing command', () =>
   assert.equal(selectChatSkill(withOcr, 'ocr'), withOcr)
   assert.equal(selectChatSkill(withOcr, 'fundus'), `/fundus ${draft}`)
 })
+
+for (const skill of ['fundus', 'fundus_vascular', 'fundus_optic_disc', 'fundus_macular', 'fundus_myopia', 'fundus_peripheral']) {
+  test(`/${skill} requires a complete command and preserves multiline drafts`, () => {
+    const draft = '请看这张图\n保留第二行'
+    assert.deepEqual(chatSkillInput(`/${skill}\n${draft}`), { skill, text: draft })
+    assert.deepEqual(chatSkillInput(`/${skill}_extra`), { skill: undefined, text: `/${skill}_extra` })
+    assert.equal(selectChatSkill(`/ocr ${draft}`, skill), `/${skill} ${draft}`)
+  })
+}

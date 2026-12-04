@@ -17,6 +17,7 @@
 | `test_chat_routes.py` | 平台登录、账号隔离、归档和已下线入口 |
 | `test_chat_dialogue.py` | 模拟提供方驱动真实 LangChain Agent，覆盖逐字流式、五段建议、模板缺段落回追问、追问续接、工具调用、历史、PDF、图片和幂等 |
 | `test_chat_eval.py` | 模拟提供方验证配对测评、守卫重试及降级、视觉和工具观测、用量缺失、复核与安全阻断 |
+| `test_fundus_research.py` | 六个眼底技能入口的权限、附件和报告识别，五个专项的视野与任务隔离，进展、评分、阈值、重试、租约与数据集评估 |
 | `test_chat_integration.py` | 通过已登录消息接口验证视觉失败终止、模型失败后同 ID 恢复复用视觉结果及消息去重 |
 | `test_chat_extensions_*.py` | 搜索、标签、引用、更正、分页、账号权限、导出和停止回复 |
 | `test_chat_flow.py` | 提醒、摘要、账号隔离和旧库增量迁移 |

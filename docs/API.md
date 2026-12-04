@@ -96,7 +96,7 @@
 
 回复一律逐段流式返回（`Accept: application/x-ndjson`），不存在一次性 JSON 响应。
 
-事件依次为 `start`、若干 `delta`、一次 `done`。眼底分析可在正文之前收到 `progress_delta`，字段 `text` 是本轮分析进展的增量。失败时以 `error` 结束（HTTP 仍是 200）。`delta` 按顺序拼接就是保存的正文，客户端不需要再用 `done` 覆盖文字。
+事件依次为 `start`、若干 `delta`、一次 `done`。眼底分析可在正文之前收到 `progress_delta`，字段 `text` 是后端依据当前检查状态发出的进展增量。进展不写入历史，重放已完成消息时只重放正文。失败时以 `error` 结束（HTTP 仍是 200）。`delta` 按顺序拼接就是保存的正文，客户端不需要再用 `done` 覆盖文字。
 
 `done.data` 含 `session`、`user_message`、`assistant_message`、`messages`、`attachments`、`reminders`、`disclosure`。
 

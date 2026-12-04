@@ -5,9 +5,9 @@ import json
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from itertools import count
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Event
 from unittest.mock import Mock, patch
 
 from PIL import Image
@@ -27,6 +27,9 @@ from modules.fundus_research.linear_probe import PROBE_THRESHOLD, PROBE_VERSION
 from modules.fundus_research.patient_result import VIEW_CHECK_VERSION, load_patient_release, trial_reply
 from modules.fundus_research.service import TASK, TASK_VERSION, ResearchResult, UnreadablePhoto, check_attachment, score_photos
 from modules.fundus_research.worker import infer_with_deadline
+
+
+FUNDUS_SKILLS = ("fundus", "fundus_vascular", "fundus_optic_disc", "fundus_macular", "fundus_myopia", "fundus_peripheral")
 
 
 class AttachmentResearchTests(ApiTestCase):
@@ -127,36 +130,26 @@ class AttachmentResearchTests(ApiTestCase):
             self.assertFalse(jobs.run_next(infer, 60))
             self.assertEqual(jobs.status(*ref)["status"], "not_eligible")
 
-    def test_chat_streams_narration_then_score_when_threshold_pending(self):
+    def test_chat_streams_verified_progress_then_score_when_threshold_pending(self):
         attachment = self._upload()
-        streamed = Event()
         client = Mock()
         captured = {}
+        client.vision.side_effect = ["fundus", '{"quality":"good","issues":[]}']
 
-        def vision(prompt, _image):
-            if prompt == CLASSIFY_IMAGE:
-                self.assertTrue(streamed.wait(3))
-                return "fundus"
-            return '{"quality":"good","issues":[]}'
-
-        def narrate(fact, *, system, on_text):
-            if "正在确认" in fact:
-                on_text("我先确认")
-                on_text("这张照片的类型。")
-                streamed.set()
-            if "等待开始" in fact:
-                jobs.run_next(lambda *_: ResearchResult(attachment, "completed", score=.42), 60)
+        def process(*args, **kwargs):
+            jobs.run_next(lambda *_: ResearchResult(attachment, "completed", score=.42), 60)
+            return wait_for_research(*args, **kwargs)
 
         def reply(messages, *, on_text, **_kwargs):
             captured.update(json.loads(messages[-1]["content"]))
             self.assertIsNone(on_text)
             return captured["skill_results"][0]["approved_reply"]
 
-        client.vision.side_effect = vision
-        client.stream_progress.side_effect = narrate
         client.stream_reply.side_effect = reply
         with patch("core.config.FUNDUS_RESEARCH_ASSETS", "assets"), patch(
             "modules.chat.service.platform_client", return_value=client,
+        ), patch(
+            "modules.chat.service.wait_for_research", side_effect=process,
         ):
             response = self.client.post(f"/api/patient/sessions/{self.session}/messages", headers=self.headers,
                                         json={"skill": "fundus", "attachment_ids": [attachment],
@@ -167,14 +160,15 @@ class AttachmentResearchTests(ApiTestCase):
         self.assertEqual([event["type"] for event in events], ["start", "progress_delta", "progress_delta",
                                                              "delta", "done"])
         self.assertEqual("".join(event["text"] for event in events if event["type"] == "progress_delta"),
-                         "我先确认这张照片的类型。")
+                         "已收到照片，正在确认它是否为单眼彩色眼底原图。"
+                         "已确认是单眼彩色眼底照，正在检查画质和眼底可见范围。")
         expected = trial_reply("糖网相关影像信号", .42, None)
         self.assertEqual(captured["skill_results"], [{"research_status": "threshold_pending", "approved_reply": expected}])
         saved = events[-1]["data"]["assistant_message"]
         self.assertEqual(saved["text"], events[-2]["text"])
         self.assertEqual(saved["meta"]["fundus_result"]["score"], .42)
         self.assertIsNone(saved["meta"]["fundus_result"]["threshold"])
-        self.assertNotIn("我先确认", json.dumps(saved, ensure_ascii=False))
+        self.assertNotIn("正在确认", json.dumps(saved, ensure_ascii=False))
 
     def _released_chat_client(self, release_path: Path, *, task_version=TASK_VERSION, threshold=.42):
         release = {
@@ -205,6 +199,91 @@ class AttachmentResearchTests(ApiTestCase):
         self.assertEqual(response.status_code, 200)
         return [json.loads(line) for line in response.text.splitlines()]
 
+    def test_report_image_keeps_its_detected_type_in_the_reply(self):
+        client = Mock()
+        client.vision.return_value = "text"
+
+        def reply(messages, *, on_text, **_kwargs):
+            facts, = json.loads(messages[-1]["content"])["skill_results"]
+            text = facts.get("approved_reply", "请上传一张单眼彩色眼底照。")
+            if on_text:
+                on_text(text)
+            return text
+
+        client.stream_reply.side_effect = reply
+        with patch("modules.chat.service.platform_client", return_value=client):
+            for skill in FUNDUS_SKILLS:
+                with self.subTest(skill=skill):
+                    client.vision.reset_mock()
+                    attachment = self._upload()
+                    events = self._fundus_events(attachment, f"report-{skill}", skill=skill)
+                    self.assertEqual(events[-1]["type"], "done")
+                    message = events[-1]["data"]["assistant_message"]
+                    self.assertIn("检查单或报告截图", message["text"])
+                    self.assertIn("请上传一张单眼彩色眼底原图", message["text"])
+                    self.assertEqual("".join(event["text"] for event in events if event["type"] == "delta"),
+                                     message["text"])
+                    self.assertEqual(client.vision.call_count, 1)
+
+    def test_fundus_inputs_are_rejected_before_model_calls(self):
+        first, second = self._upload(), self._upload()
+        other_headers = self.login_headers("other-fundus-account")
+        other_session = self._new_session(other_headers)
+        same_account_session = self._new_session(self.headers)
+        document = self.client.post(
+            f"/api/patient/sessions/{self.session}/attachments", headers=self.headers,
+            files={"files": ("report.txt", b"Synthetic report")},
+        )
+        self.assertEqual(document.status_code, 201)
+        report = document.json()["attachments"][-1]["attachment_id"]
+        cases = (
+            ("anonymous", self.session, {}, [first], 401),
+            ("other_account", other_session, other_headers, [first], 404),
+            ("other_session", same_account_session, self.headers, [first], 404),
+            ("missing", self.session, self.headers, [], 422),
+            ("two_images", self.session, self.headers, [first, second], 422),
+            ("document", self.session, self.headers, [report], 422),
+        )
+        with patch("modules.chat.service.platform_client") as model:
+            for skill in FUNDUS_SKILLS:
+                for name, session, headers, attachments, status in cases:
+                    with self.subTest(skill=skill, case=name):
+                        response = self.client.post(f"/api/patient/sessions/{session}/messages", headers=headers, json={
+                            "skill": skill, "attachment_ids": attachments, "client_message_id": name,
+                        })
+                        self.assertEqual(response.status_code, status, response.text)
+            model.assert_not_called()
+
+    def test_queue_progress_only_reports_verified_facts(self):
+        attachment = self._upload()
+        client = Mock()
+        client.vision.side_effect = ["fundus", '{"quality":"good","issues":[]}']
+
+        def reply(messages, *, on_text, **_kwargs):
+            result, = json.loads(messages[-1]["content"])["skill_results"]
+            text = result.get("approved_reply", "本次眼底分析未完成，请重新上传图片再试一次。")
+            if on_text:
+                on_text(text)
+            return text
+
+        client.stream_reply.side_effect = reply
+        clock = count(start=0, step=25)
+        with patch("core.config.FUNDUS_RESEARCH_ASSETS", "assets"), patch(
+            "modules.chat.service.platform_client", return_value=client,
+        ), patch("modules.chat.service.monotonic", side_effect=lambda: next(clock)), patch(
+            "modules.fundus_research.chat.monotonic", side_effect=lambda: next(clock),
+        ):
+            events = self._fundus_events(attachment, "queue-progress")
+
+        progress = [event["text"] for event in events if event["type"] == "progress_delta"]
+        self.assertIn("照片可用于后续检查，糖网相关影像信号检查正在等待开始。", progress)
+        self.assertNotIn("已留存", "".join(progress))
+        self.assertEqual(events[-1]["type"], "done")
+        message = events[-1]["data"]["assistant_message"]["text"]
+        self.assertIn("可以重试", message)
+        self.assertNotIn("重新上传", message)
+        self.assertNotIn("等待开始", message)
+
     def test_specialized_skills_queue_only_selected_task_and_require_its_views(self):
         client = Mock(model="fixture-vision")
         client.stream_reply.side_effect = lambda messages, **kwargs: (
@@ -222,7 +301,7 @@ class AttachmentResearchTests(ApiTestCase):
             "core.config.FUNDUS_RESEARCH_LINEAR_PROBE", True,
         ), patch("modules.chat.service.platform_client", return_value=client):
             for skill, task, version, views in cases:
-                for view_status in ("adequate", "missing"):
+                for view_status in ("adequate", "missing", "uncertain", "unexpected_output"):
                     with self.subTest(skill=skill, view=view_status):
                         attachment = self._upload()
                         ref = (self.owner, self.session, attachment)
@@ -246,7 +325,9 @@ class AttachmentResearchTests(ApiTestCase):
                             self.assertIn("影像评分 0.3300", message)
                             self.assertEqual(jobs.status(*ref, task=task)["status"], "completed")
                         else:
-                            self.assertIn(f"照片未清楚显示{views}", message)
+                            expected = (f"照片未清楚显示{views}" if view_status == "missing"
+                                        else f"无法确认{views}是否清晰可见")
+                            self.assertIn(expected, message)
                             self.assertEqual(jobs.status(*ref, task=task)["status"], "not_submitted")
                         for _, other_task, _, _ in cases:
                             if other_task != task:
@@ -275,7 +356,8 @@ class AttachmentResearchTests(ApiTestCase):
                 with patch("modules.chat.service.wait_for_research", side_effect=process):
                     events = self._fundus_events(attachment, signal)
                     vision_calls = client.vision.call_count
-                    self.assertEqual(self._fundus_events(attachment, signal), events)
+                    replay = self._fundus_events(attachment, signal)
+                    self.assertEqual(replay, [event for event in events if event["type"] != "progress_delta"])
                     self.assertEqual(client.vision.call_count, vision_calls)
 
                 expected = trial_reply("糖网相关影像信号", score, .42)
@@ -482,7 +564,8 @@ class AttachmentResearchTests(ApiTestCase):
                 client.stream_reply.side_effect = reply
                 with patch("modules.chat.service.wait_for_research", side_effect=process):
                     events = self._fundus_events(attachment, scenario)
-                self.assertEqual([event["type"] for event in events], ["start", "error"])
+                    self.assertEqual([event["type"] for event in events if event["type"] != "progress_delta"],
+                                     ["start", "error"])
 
     def test_job_deduplication_lease_recovery_timeout_and_retry(self):
         attachment = self._upload()

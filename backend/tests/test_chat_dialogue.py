@@ -332,7 +332,8 @@ class DialogueTests(ApiTestCase):
 
         def callback(messages):
             turn = json.loads(messages[-1].content)
-            return AIMessage(content=json.dumps(turn["skill_results"][0]))
+            result, = turn["skill_results"]
+            return AIMessage(content=result.get("approved_reply") or json.dumps(result))
 
         model = self.model(callback)
         for quality, label, eligible in (
@@ -360,13 +361,15 @@ class DialogueTests(ApiTestCase):
             with self.subTest(label=label):
                 with patch.object(llm.LLMClient, "vision", return_value=label) as vision:
                     text, _ = self.reply(f"other-{label}", skill="fundus", attachment_ids=[jpeg_id])
-                self.assertEqual(json.loads(text), {
-                    "image_type": image_type,
-                    "image_type_label": "暂无法确认是否为单眼彩色眼底照" if image_type == "uncertain"
-                    else "确认不是单眼彩色眼底照",
-                    "eligible_for_fundus_review": None if image_type == "uncertain" else False,
-                    **({"input_kind": "report_image"} if label == "text" else {}),
-                })
+                if label == "text":
+                    self.assertIn("检查单或报告截图", text)
+                else:
+                    self.assertEqual(json.loads(text), {
+                        "image_type": image_type,
+                        "image_type_label": "暂无法确认是否为单眼彩色眼底照" if image_type == "uncertain"
+                        else "确认不是单眼彩色眼底照",
+                        "eligible_for_fundus_review": None if image_type == "uncertain" else False,
+                    })
                 vision.assert_called_once()
                 self.assertEqual(vision.call_args.args[0], CLASSIFY_IMAGE)
                 self.assertTrue(vision.call_args.args[1].startswith("data:image/jpeg;base64,"))

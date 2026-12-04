@@ -21,7 +21,6 @@ from starlette.concurrency import run_in_threadpool
 from core import config, db
 from core.exceptions import ApplicationError
 from modules.chat import agent, repository, transcript
-from modules.chat.fundus_progress import FundusProgress
 from modules.chat.llm import LLMUnavailable, platform_client, redact
 from modules.chat.models import AI_DISCLOSURE as AI_DISCLOSURE, PLATFORM_LIMITS as PLATFORM_LIMITS
 from modules.chat.schemas import MessageRequest, SessionRequest
@@ -299,42 +298,44 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
             original_question=payload.text,
             referenced_question=reference["text"] if reference and reference["role"] == "user" else "",
         )
-        narration = FundusProgress(client, on_progress) if is_fundus and on_progress else None
+        progress = on_progress if is_fundus else None
         patient_result = None
         additional_results = []
         approved_reply = None
-        try:
-            progress = narration.report if narration else None
-            skill_results = _skill_results(payload, selected, tools, run_id, progress) if payload.skill else None
-            if is_fundus:
-                findings, = skill_results
-                checks = _fundus_checks(findings)
-                if checks:
-                    deadline = monotonic() + 70
-                    replies = []
-                    for task, check in checks.items():
-                        result = _finish_fundus(check, payload, tools, run_id, progress, deadline=deadline)
-                        record = _fundus_release_record(result)
-                        if task == RETINOPATHY_TASK:
-                            patient_result = record
-                        elif record:
-                            additional_results.append({"task": task, **record})
-                        replies.append(_fundus_item_text(label_for(task), result))
-                if checks and (len(checks) > 1 or payload.skill != "fundus"):
-                    if payload.skill != "fundus":
-                        replies.insert(0, FUNDUS_SKILLS[payload.skill][0])
-                    approved_reply = "\n\n".join(replies)
+        skill_results = _skill_results(payload, selected, tools, run_id, progress) if payload.skill else None
+        if is_fundus:
+            findings, = skill_results
+            checks = _fundus_checks(findings)
+            if checks:
+                deadline = monotonic() + 70
+                replies = []
+                for task, check in checks.items():
+                    result = _finish_fundus(check, payload, tools, run_id, progress, deadline=deadline)
+                    record = _fundus_release_record(result)
+                    if task == RETINOPATHY_TASK:
+                        patient_result = record
+                    elif record:
+                        additional_results.append({"task": task, **record})
+                    replies.append(_fundus_item_text(label_for(task), result))
+            if checks and (len(checks) > 1 or payload.skill != "fundus"):
+                if payload.skill != "fundus":
+                    replies.insert(0, FUNDUS_SKILLS[payload.skill][0])
+                approved_reply = "\n\n".join(replies)
+                skill_results = [{"approved_reply": approved_reply}]
+            elif checks:
+                if result["research_status"] == "retry":
+                    approved_reply = replies[0]
                     skill_results = [{"approved_reply": approved_reply}]
-                elif checks:
+                else:
                     approved_reply = result.get("approved_reply")
                     skill_results = [result]
-                elif findings.get("eligible_for_fundus_review"):
-                    skill_results = [{"research_status": "unavailable"}]
-                else:
-                    skill_results = [{key: value for key, value in findings.items() if key != "name"}]
-        finally:
-            if narration:
-                narration.close()
+            elif findings.get("input_kind") == "report_image":
+                approved_reply = "这张图看起来是检查单或报告截图。请上传一张单眼彩色眼底原图进行分析。"
+                skill_results = [{"approved_reply": approved_reply}]
+            elif findings.get("eligible_for_fundus_review"):
+                skill_results = [{"research_status": "unavailable"}]
+            else:
+                skill_results = [{key: value for key, value in findings.items() if key != "name"}]
         text = client.stream_reply(
             agent.build_messages(messages, payload, documents, reference,
                                  skill_results=skill_results,

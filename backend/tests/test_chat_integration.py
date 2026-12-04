@@ -47,7 +47,7 @@ class VisualRecoveryIntegrationTests(ApiTestCase):
             client, "_build_client", return_value=model,
         ), patch.object(client, "vision", return_value="other") as vision:
             first = self.send(headers, path, text=original_text, skill="fundus", attachment_ids=[attachment_id])
-            self.assertEqual([event["type"] for event in first], ["start", "error"])
+            self.assertEqual([event["type"] for event in first], ["start", "progress_delta", "error"])
             self.assertEqual(repository.list_messages(session_id), [])
             self.assertEqual(vision.call_count, 1)
             run = repository.get_run(session_id, "visual-1")
@@ -71,7 +71,7 @@ class VisualRecoveryIntegrationTests(ApiTestCase):
             client, "vision", side_effect=llm.LLMUnavailable("simulated visual failure"),
         ), patch.object(client, "stream_reply") as reply:
             events = self.send(headers, path, text="确认类型", skill="fundus", attachment_ids=[attachment_id])
-        self.assertEqual([event["type"] for event in events], ["start", "error"])
+        self.assertEqual([event["type"] for event in events], ["start", "progress_delta", "error"])
         self.assertEqual(events[-1]["status"], 503)
         reply.assert_not_called()
         self.assertEqual(repository.list_messages(session_id), [])
