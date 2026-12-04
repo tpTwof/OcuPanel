@@ -9,9 +9,13 @@
 
 ## 账号隔离检查
 
-本地后端运行且使用临时或测试库时执行（无需配置或调用真实模型），退出码 0 表示全部通过：
+支持两种运行方式，退出码 0 表示全部通过（无需配置或调用真实模型）：
 
 ```powershell
+# 1) 一键临时服务（推荐）：自动使用临时 SQLite + 离线服务夹具 + 127.0.0.1 系统随机端口，结束后自动停服并清理临时目录
+.\.venv\Scripts\python.exe tools\check_isolation.py --spawn --cleanup
+
+# 2) 针对已启动的本地后端（需自行确保使用临时或测试库）
 .\.venv\Scripts\python.exe tools\check_isolation.py --base http://127.0.0.1:8000
 .\.venv\Scripts\python.exe tools\check_isolation.py --cleanup   # 顺带删除本次创建的记录
 ```

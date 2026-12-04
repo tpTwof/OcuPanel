@@ -1,0 +1,3 @@
+# 后端离线测试专用依赖（运行环境不需要，CI 或干净环境跑测试时安装）。
+# 用于 backend/tests/test_files.py 合成 PDF 夹具。
+fpdf2==2.8.9

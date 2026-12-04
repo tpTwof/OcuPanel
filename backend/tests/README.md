@@ -46,19 +46,22 @@
 
 ## 离线质量门（前后端统一命令）
 
-在依赖已安装的环境中，仓库根目录执行以下三条离线命令（不调用真实模型、不读写仓库 `ocupanel.db`），退出码均为 0：
+在依赖已安装的环境中（干净环境跑后端测试需同时安装 `backend/requirements.txt` 与 `backend/requirements-test.txt`），仓库根目录执行以下离线命令（不调用真实模型、不读写仓库 `ocupanel.db`），退出码均为 0：
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s backend/tests
+.\.venv\Scripts\python.exe tools\check_isolation.py --spawn --cleanup
 npm.cmd --prefix frontend test
 npm.cmd --prefix frontend run build
 ```
+
+对应的 GitHub Actions 轻量工作流见 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)（PR 与合入默认分支后的手动触发，只读权限、无密钥、无部署；首次依赖安装可联网，测试阶段禁用真实模型与权重下载）。
 
 ## 在线自检
 
 离线回归之外，还有两件事需要在运行中的服务上验证：
 
-- `.\.venv\Scripts\python.exe tools\check_isolation.py --base http://127.0.0.1:8000 --cleanup`：真实 HTTP 的登录门槛、跨账号读写 404 与旧接口 410 检查（前提：本地后端已启动且使用临时或测试库；脚本会新建 `iso-a-*`/`iso-b-*` 测试账号，`--cleanup` 只清理问询记录）；
+- `.\.venv\Scripts\python.exe tools\check_isolation.py --base http://127.0.0.1:8000 --cleanup`：针对已启动本地后端的真实 HTTP 登录门槛、跨账号读写 404 与旧接口 410 检查（日常离线复验优先用上面的 `--spawn --cleanup`）；
 - 人工/浏览器走查：未登录访问业务路径重定向至 `/login?next=...`、登录后回跳、工具页切换返回 `/` 保留聊天状态、模型不可用时结束本轮并在消息框外显示错误、窄屏首屏保留主输入框与 AI 生成标识。
 
 这些回归检查的是**软件契约**与固定输入下的状态，不代表真实病例或模型的临床验证。临床解释质量与建议适用性仍需专业复核。
