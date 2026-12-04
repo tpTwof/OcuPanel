@@ -90,10 +90,10 @@ def main() -> int:
     status, _ = request(args.base, "GET", f"/api/patient/sessions/{session_a}", token=token_b)
     check(status == 404, "B 读 A 的记录返回 404（不区分'不存在'与'不是你的'）")
     status, _ = request(
-        args.base, "POST", f"/api/patient/sessions/{session_a}/answers",
-        token=token_b, body={"answers": {"pain": "no"}},
+        args.base, "PATCH", f"/api/patient/sessions/{session_a}",
+        token=token_b, body={"title": "越权修改"},
     )
-    check(status == 404, "B 不能替 A 补充回答")
+    check(status == 404, "B 不能修改 A 的记录")
     status, _ = request(args.base, "DELETE", f"/api/patient/sessions/{session_a}", token=token_b)
     check(status == 404, "B 不能删除 A 的记录")
 
@@ -119,6 +119,7 @@ def main() -> int:
     print("5) 已下线的旧接口不再可用")
     for method, path in (
         ("GET", "/api/chat/conversations"),
+        ("POST", f"/api/patient/sessions/{session_a}/answers"),
         ("POST", "/api/report-jobs"),
         ("GET", "/api/screening/cases"),
         ("PUT", "/api/account/llm"),
