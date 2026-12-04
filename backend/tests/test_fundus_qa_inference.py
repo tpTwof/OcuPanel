@@ -9,13 +9,13 @@ from time import perf_counter
 from unittest import skipUnless
 from unittest.mock import Mock, patch
 
+from test_chat_routes import ApiTestCase
 from modules.chat.image_review import ASSESS_QUALITY, CLASSIFY_IMAGE
 from modules.fundus_research import jobs, worker
 from modules.fundus_research.catalog import PROMPT_TASKS
 from modules.fundus_research.chat import wait_for_research
 from modules.fundus_research.flair import FlairScorer
 from modules.fundus_research.linear_probe import build_scorer
-from test_chat_routes import ApiTestCase
 
 
 CASES = {

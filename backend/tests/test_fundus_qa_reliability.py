@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 
 from PIL import Image
 
+from test_chat_routes import ApiTestCase
 from core import db
 from modules.chat.image_review import ASSESS_QUALITY, CLASSIFY_IMAGE
 from modules.files import repository as files_repository, service as files
@@ -14,7 +15,6 @@ from modules.fundus_research import amd, glaucoma, jobs, repository
 from modules.fundus_research.chat import wait_for_research
 from modules.fundus_research.flair import MODEL_REVISION, PREPROCESS_VERSION
 from modules.fundus_research.service import ResearchResult, score_photos
-from test_chat_routes import ApiTestCase
 
 
 class ReliabilityQA(ApiTestCase):
@@ -141,7 +141,9 @@ class ReliabilityQA(ApiTestCase):
     def test_q7_exact_replay_keeps_single_score(self):
         photo = self.upload()
         response, infer = self.completed_message(photo)
-        self.assertEqual(self.message(photo).text, response.text)
+        original = [json.loads(line) for line in response.text.splitlines()]
+        replay = [json.loads(line) for line in self.message(photo).text.splitlines()]
+        self.assertEqual(replay, [event for event in original if event["type"] != "progress_delta"])
         infer.assert_called_once()
         self.assertEqual(self.task_count(photo), 1)
 

@@ -19,6 +19,7 @@
 | `test_chat_eval.py` | 模拟提供方验证配对测评、守卫重试及降级、视觉和工具观测、用量缺失、复核与安全阻断 |
 | `test_fundus_research.py` | 六个眼底技能入口的权限、附件和报告识别，五个专项的视野与任务隔离，进展、评分、阈值、重试、租约与数据集评估 |
 | `test_fundus_improvements.py` | 网页原始评分和本地查询一致、阈值待定结果、`GET /api/patient/fundus-skills` 动态菜单、worker 心跳存活与版本校验、第一层 `vision_model` 绑定、全病种评估与三态拒识、多任务联合误报、第一层门控评测、冻结报告对账、并发吞吐及可选真实 FLAIR 黄金分数（`FUNDUS_GOLDEN_ASSETS`） |
+| `test_fundus_qa_*.py` | 专项入口与视野组合、权限与任务可靠性、消息重放，以及设置 `FUNDUS_QA_ASSETS` 和 `FUNDUS_QA_IMAGES` 时的真实 FLAIR 一致性验证 |
 | `test_chat_integration.py` | 通过已登录消息接口验证视觉失败终止、模型失败后同 ID 恢复复用视觉结果及消息去重 |
 | `test_chat_extensions_*.py` | 搜索、标签、引用、更正、分页、账号权限、导出和停止回复 |
 | `test_chat_flow.py` | 提醒、摘要、账号隔离和旧库增量迁移 |

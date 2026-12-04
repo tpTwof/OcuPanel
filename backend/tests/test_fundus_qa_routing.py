@@ -7,12 +7,12 @@ from unittest.mock import Mock, patch
 
 from PIL import Image
 
+from test_chat_routes import ApiTestCase
 from core import db
 from modules.chat.image_review import CLASSIFY_IMAGE, ASSESS_QUALITY
 from modules.fundus_research.service import ResearchResult
 from modules.fundus_research.chat import wait_for_research
 from modules.fundus_research import jobs
-from test_chat_routes import ApiTestCase
 
 
 TASKS = {
