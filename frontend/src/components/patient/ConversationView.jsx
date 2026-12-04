@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { fetchFundusSkills, newMessageId } from '../../api.js'
 import { attachmentKind, attachmentsOfMessage } from '../../patient/attachments.js'
-import { CHAT_SKILLS, chatSkillInput, mergeFundusSkills, selectChatSkill } from '../../patient/chatSkills.js'
+import { chatSkillInput, mergeFundusSkills, selectChatSkill } from '../../patient/chatSkills.js'
 import { SAVED_NOTICE_MS, saveNotice } from '../../patient/chatNotice.js'
 import { useScrollIndicator } from '../../useScrollIndicator.js'
 import AnalysisProgress from '../chat/AnalysisProgress.jsx'
@@ -36,8 +36,11 @@ export default function ConversationView({
   const [reminderOpen, setReminderOpen] = useState(false)
   const [savedSection, setSavedSection] = useState(null)
   const [started, setStarted] = useState(false)
-  const [availableSkills, setAvailableSkills] = useState(() => mergeFundusSkills([{ id: 'fundus' }]))
-  const [fundusNotice, setFundusNotice] = useState('')
+  const [fundusCatalog, setFundusCatalog] = useState(null)
+  const [fundusCatalogRequest, setFundusCatalogRequest] = useState(0)
+  const fundusNotice = fundusCatalog?.online_vision_disclosure?.trim() || ''
+  const availableSkills = mergeFundusSkills(fundusNotice ? fundusCatalog.skills : null)
+  const recognizedSkills = useRef(availableSkills)
   const sending = useRef(false)
   const analysisExpanded = useRef(null)
   const input = useRef(null)
@@ -61,12 +64,18 @@ export default function ConversationView({
   useEffect(() => {
     let active = true
     fetchFundusSkills().then((body) => {
-      if (!active || !body) return
-      setAvailableSkills(mergeFundusSkills(body.skills))
-      if (body.online_vision_disclosure) setFundusNotice(body.online_vision_disclosure)
-    }).catch(() => {})
+      if (!active) return
+      if (body?.online_vision_disclosure?.trim()) {
+        const known = new Map(recognizedSkills.current.map((skill) => [skill.id, skill]))
+        for (const skill of mergeFundusSkills(body.skills)) known.set(skill.id, skill)
+        recognizedSkills.current = [...known.values()]
+      }
+      setFundusCatalog(body)
+    }).catch(() => {
+      if (active) setFundusCatalog(null)
+    })
     return () => { active = false }
-  }, [])
+  }, [fundusCatalogRequest])
 
   useEffect(() => {
     if (!savedSection) return undefined
@@ -107,10 +116,14 @@ export default function ConversationView({
   }
 
   const submit = async () => {
-    const { skill, text: message } = chatSkillInput(text)
+    const { skill, text: message } = chatSkillInput(text, recognizedSkills.current)
     const wantAdvice = skill === 'suggest'
-    const selectedSkill = CHAT_SKILLS.find((item) => item.id === skill)
+    const selectedSkill = availableSkills.find((item) => item.id === skill)
     if (!skill && !message && !draft.length) return
+    if (skill && !selectedSkill) {
+      setSkillError('眼底分析暂不可用，请重新打开技能菜单。')
+      return
+    }
     const attachments = draft
     const images = attachments.filter((item) => attachmentKind(item.file_name) === 'image')
     if (selectedSkill?.fundus && (images.length !== 1 || attachments.length !== 1)) {
@@ -184,8 +197,8 @@ export default function ConversationView({
     setSavedSection('reminders')
   }
 
-  const activeCommand = chatSkillInput(text).skill
-  const activeFundusSkill = CHAT_SKILLS.find((item) => item.id === activeCommand && item.fundus)
+  const activeCommand = chatSkillInput(text, recognizedSkills.current).skill
+  const activeFundusSkill = availableSkills.some((skill) => skill.id === activeCommand && skill.fundus)
 
   const composer = () => (
     <form className="chat-composer" onSubmit={(event) => { event.preventDefault(); void submit() }}
@@ -204,8 +217,12 @@ export default function ConversationView({
             }
           }} />
         <div className="chat-input-toolbar">
-          <AttachmentPicker busy={busy} skills={availableSkills} onUpload={uploadFiles} onSkill={(skill) => {
-            setText((previous) => selectChatSkill(previous, skill))
+          <AttachmentPicker busy={busy} skills={availableSkills} onUpload={uploadFiles}
+            onOpen={() => {
+              setFundusCatalog(null)
+              setFundusCatalogRequest((previous) => previous + 1)
+            }} onSkill={(skill) => {
+            setText((previous) => selectChatSkill(previous, skill, recognizedSkills.current))
             setSkillError('')
             input.current?.focus()
           }} />

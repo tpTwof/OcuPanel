@@ -14,7 +14,7 @@ from . import amd, glaucoma, pathologic_myopia, retinitis_pigmentosa
 from .catalog import PROMPT_TASKS, label_for
 from .flair import MODEL_REVISION, PREPROCESS_VERSION
 from .linear_probe import PROBE_THRESHOLD, PROBE_VERSION
-from .service import TASK, TASK_VERSION
+from .service import TASK, TASK_VERSION, TrialSignal, trial_signal
 
 VIEW_CHECK_VERSION = "fundus-required-views-v1"
 NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -23,9 +23,7 @@ View = Literal["macula", "optic_disc", "peripheral_retina"]
 PatientSignal = Literal[
     "signal_detected",
     "signal_not_detected",
-    "trial_review_suggested",
-    "trial_inconclusive",
-    "threshold_pending",
+    TrialSignal,
 ]
 
 ALL_TASKS = Literal[
@@ -134,13 +132,9 @@ def score_threshold(task_version: str, release: PatientRelease | None) -> float 
 def classify_signal(score: float, threshold: float | None, task_version: str,
                     release: PatientRelease | None = None) -> PatientSignal:
     """Unified status vocabulary shared by web chat, message meta, and CLI status."""
-    if threshold is None:
-        return "threshold_pending"
-    if task_version == PROBE_VERSION:
-        return "trial_review_suggested" if score >= threshold else "trial_inconclusive"
-    if release is not None:
+    if release is not None and threshold is not None and task_version != PROBE_VERSION:
         return "signal_detected" if score >= threshold else "signal_not_detected"
-    return "trial_review_suggested" if score >= threshold else "trial_inconclusive"
+    return trial_signal(score, threshold)
 
 
 def _score_method(task_version: str) -> str:

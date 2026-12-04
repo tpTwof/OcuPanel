@@ -88,6 +88,7 @@ export default {
   "没有账号？注册": "New here? Register",
   "已有账号？登录": "Already have an account? Sign in",
   "眼底分析需要一张 JPEG 或 PNG 图片。": "Fundus analysis requires one JPEG or PNG image.",
+  "眼底分析暂不可用，请重新打开技能菜单。": "Fundus analysis is currently unavailable. Reopen the skills menu to try again.",
   "OCR 识别需要 JPEG、PNG 图片或 PDF 附件。": "OCR requires a JPEG or PNG image or a PDF attachment.",
   "OCR 识别": "OCR",
   "眼底分析": "Fundus analysis",

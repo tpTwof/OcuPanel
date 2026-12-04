@@ -21,8 +21,8 @@ CONSENT_NOTICE = (
 
 def skill_enabled_for_patient(skill: FundusSkill) -> bool:
     """Determine whether a fundus skill is enabled in the current environment."""
-    if config.FUNDUS_ENABLED_SKILLS:
-        return skill in config.FUNDUS_ENABLED_SKILLS
+    if config.FUNDUS_ENABLED_SKILLS and skill not in config.FUNDUS_ENABLED_SKILLS:
+        return False
     if skill == "fundus":
         return True
     if not config.FUNDUS_RESEARCH_ASSETS:

@@ -36,15 +36,13 @@ def _resolve_task_version(task: str, scorer_mode: str) -> str:
 
 
 def _build_batch_scorer(assets: Path, task: str, scorer_mode: str):
+    flair = FlairScorer(assets)
     if task == TASK:
-        flair = FlairScorer(assets)
         return build_scorer(flair) if scorer_mode == "linear_probe" else flair
-    spec = PROMPT_TASKS[task]
-    flair = FlairScorer(assets, extra_prompts=spec.prompts)
+    text_features = flair.encode_prompt_pair(PROMPT_TASKS[task].prompts)
 
     def score_prompt(images):
-        logits = flair.logits(flair.image_features(images))
-        return (logits[:, -1] - logits[:, -2]).tolist()
+        return flair.score_features(flair.image_features(images), text_features)
 
     return score_prompt
 

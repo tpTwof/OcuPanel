@@ -45,7 +45,7 @@ FUNDUS_ENABLED_SKILLS = tuple(
     item.strip() for item in (os.getenv("FUNDUS_ENABLED_SKILLS") or "").split(",") if item.strip()
 )
 # Worker 心跳有效期（秒）；<= 0 时跳过在线存活前置拦截（用于离线单元测试）。
-FUNDUS_WORKER_STALE_SECONDS = float(os.getenv("FUNDUS_WORKER_STALE_SECONDS", "0"))
+FUNDUS_WORKER_STALE_SECONDS = float(os.getenv("FUNDUS_WORKER_STALE_SECONDS", "30"))
 # Optional deployment profile for an independently validated threshold.
 FUNDUS_PATIENT_RELEASE = (os.getenv("FUNDUS_PATIENT_RELEASE") or "").strip()
 FUNDUS_GLAUCOMA_PATIENT_RELEASE = (os.getenv("FUNDUS_GLAUCOMA_PATIENT_RELEASE") or "").strip()

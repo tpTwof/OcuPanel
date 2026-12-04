@@ -110,11 +110,16 @@ class FlairScorer:
             pixels = self.torch.stack([self._pixels(image) for image in images])
             return self._project(self.vision(pixels), self.projection)
 
-    def logits(self, image_features):
+    def logits(self, image_features, text_features=None):
+        if text_features is None:
+            text_features = self.text_features
         with self.torch.inference_mode():
-            return (self.text_features @ image_features.T).T * self.scale
+            return (text_features @ image_features.T).T * self.scale
 
-    def __call__(self, images: Sequence[bytes]) -> list[float]:
-        logits = self.logits(self.image_features(images))
+    def score_features(self, image_features, text_features=None) -> list[float]:
+        logits = self.logits(image_features, text_features)
         with self.torch.inference_mode():
             return (logits[:, 1] - logits[:, 0]).tolist()
+
+    def __call__(self, images: Sequence[bytes]) -> list[float]:
+        return self.score_features(self.image_features(images))

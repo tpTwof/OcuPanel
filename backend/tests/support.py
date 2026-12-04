@@ -40,6 +40,7 @@ def offline_services() -> Iterator[None]:
         stack.enter_context(patch.object(config, "RAG_ENABLED", False))
         stack.enter_context(patch.object(config, "PLATFORM_LLM_API_KEY", None))
         stack.enter_context(patch.object(config, "FUNDUS_RESEARCH_ASSETS", ""))
+        stack.enter_context(patch.object(config, "FUNDUS_WORKER_STALE_SECONDS", 0.0))
         stack.enter_context(patch.object(config, "FUNDUS_PATIENT_RELEASE", ""))
         stack.enter_context(patch.object(config, "FUNDUS_RESEARCH_GLAUCOMA", False))
         stack.enter_context(patch.object(config, "FUNDUS_GLAUCOMA_PATIENT_RELEASE", ""))

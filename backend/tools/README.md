@@ -92,6 +92,7 @@ $projectPython = '.\.venv\Scripts\python.exe'
 在 `backend/` 目录运行：
 
 - `python -m tools.fundus_research`：管理持久化任务（`worker`、`submit`、`status`）、离线推理（`attachment`、`dataset`，支持 `--task` 与 `--scorer {prompt,linear_probe}`）以及校准与评估（`calibrate`、`evaluate`、`multi-evaluate`）。详细参数见[眼底研究推理](../modules/fundus_research/README.md)。
-- `python -m tools.fundus_gate_eval`：针对第一层图像类型、画质与解剖视野检查的独立标注清单评测工具，输出类型混淆矩阵、按负样本细分类别的非眼底误放行率、画质三分类混淆、视野准确率并校验预设放行门槛。
+- `python -m tools.fundus_gate_eval` 评测第一层的图像类型、画质与解剖视野检查。先用 `run --manifest` 在授权样本上生成预测，再用 `evaluate --manifest --predictions` 核验非眼底误放行率 ≤1% 和可用图误拒率 ≤10%，并输出混淆矩阵及视野指标。
+- 从仓库根目录运行 `python -m backend.tools.chat_eval fundus-replies --repeats 1 --output tmp/fundus-replies.json`。使用合成评分事实测试在线 Agent 逐字输出核准正文，记录逐字一致、改写和模型错误三种结果。
 - `python -m tools.fundus_validation.round3_cross_source verify`：校验仓库固化的第 2、3 轮线性分类器参数（`threshold-round2-conservative-frozen.json`）与跨队列报告哈希一致性；同目录下的 `round2_thresholds` 与 `round3_cross_source` 用于在公开数据工作目录一键复算全部数字。
 - `python -m tools.fundus_load_bench`：压测多会话并发提交眼底任务时的常驻 worker 吞吐、P50/P95 延迟与 70 秒预算内完成率。

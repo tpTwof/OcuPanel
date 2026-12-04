@@ -2,7 +2,7 @@ import { t } from '../../i18n.js'
 import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
-import { CHAT_SKILLS } from '../../patient/chatSkills.js'
+import { BASE_CHAT_SKILLS } from '../../patient/chatSkills.js'
 import { getLanguage } from '../../preferences.js'
 import { useScrollIndicator } from '../../useScrollIndicator.js'
 import { CHAT_ACCEPT } from '../../uploads.js'
@@ -77,7 +77,7 @@ function AttachmentMenu({ id, bounds, skills, onUpload, onSkill, onClose }) {
         </div>
         <div role="group" aria-label={t('技能')}>
           <div className="chat-menu-heading" aria-hidden="true">{t('技能')}</div>
-          {(skills || CHAT_SKILLS).map((skill) => <MenuItem key={skill.id} {...skill} onClick={() => onSkill(skill.id)} />)}
+          {(skills || BASE_CHAT_SKILLS).map((skill) => <MenuItem key={skill.id} {...skill} onClick={() => onSkill(skill.id)} />)}
         </div>
       </div>
     </div>
@@ -86,7 +86,7 @@ function AttachmentMenu({ id, bounds, skills, onUpload, onSkill, onClose }) {
   </div>
 }
 
-export default function AttachmentPicker({ busy, skills, onUpload, onSkill }) {
+export default function AttachmentPicker({ busy, skills, onUpload, onSkill, onOpen }) {
   const picker = useRef(null)
   const trigger = useRef(null)
   const menuId = useId()
@@ -132,7 +132,13 @@ export default function AttachmentPicker({ busy, skills, onUpload, onSkill }) {
         if (files.length) void onUpload(files)
       }} />
     <button ref={trigger} type="button" className="chat-upload" disabled={busy}
-      onClick={() => { if (!open) position(); setOpen(!open) }} aria-haspopup="menu" aria-expanded={open && !busy}
+      onClick={() => {
+        if (!open) {
+          position()
+          onOpen?.()
+        }
+        setOpen(!open)
+      }} aria-haspopup="menu" aria-expanded={open && !busy}
       aria-controls={open && !busy ? menuId : undefined} aria-label={t('添加与技能')} title={t('添加与技能')}>
       <span aria-hidden="true">+</span>
     </button>

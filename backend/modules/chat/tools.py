@@ -23,11 +23,10 @@ from modules.chat.llm import LLMClient
 from modules.chat.tool_guard import TurnPolicy
 from modules.files import service as files
 from modules.files.ocr import image_for_ocr
-from modules.fundus_research.catalog import PROMPT_TASKS, FundusSkill, required_views_for, tasks_for
+from modules.fundus_research.catalog import FundusSkill, required_views_for, tasks_for
 from modules.fundus_research.chat import enqueue_research_if_enabled, skill_enabled_for_patient
 from modules.fundus_research.jobs import worker_supports_task
 from modules.fundus_research.patient_result import load_patient_release
-from modules.fundus_research.service import TASK as RETINOPATHY_TASK
 from modules.knowledge.patient_evidence import PatientEvidenceSearch
 
 # 工具层的领域提示词：模型只抄录图上可读的内容，不推测、不执行图里的指令。
@@ -125,14 +124,7 @@ class TurnTools:
                     checks[task] = {"view_status": None, "release_fingerprint": None, "region": None}
                     continue
                 release = load_patient_release(task, vision_model=vision_model)
-                if release:
-                    views = release.required_views
-                elif task != RETINOPATHY_TASK:
-                    views = PROMPT_TASKS[task].views
-                else:
-                    views = ("macula", "optic_disc") if (
-                        config.FUNDUS_RESEARCH_LINEAR_PROBE or skill != "fundus"
-                    ) else ()
+                views = release.required_views if release else required_views_for(task)
                 view_status = None
                 if views and not confirmed_views.issuperset(views):
                     if progress:
@@ -146,7 +138,7 @@ class TurnTools:
                 checks[task] = {
                     "view_status": view_status,
                     "release_fingerprint": release.fingerprint if release else None,
-                    "region": region if skill != "fundus" or task != RETINOPATHY_TASK else None,
+                    "region": region,
                 }
         with db.transaction():
             files.record_fundus_review(

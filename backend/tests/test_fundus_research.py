@@ -66,7 +66,7 @@ class AttachmentResearchTests(ApiTestCase):
 
     def test_clear_and_usable_pass_the_same_unmodified_original(self):
         for quality, score, signal in (
-            ("good", 0.42, "meets_threshold"), ("usable", 0.18, "below_threshold"),
+            ("good", 0.42, "trial_review_suggested"), ("usable", 0.18, "trial_inconclusive"),
         ):
             with self.subTest(quality=quality):
                 attachment = self._upload()
@@ -137,7 +137,7 @@ class AttachmentResearchTests(ApiTestCase):
         attachment = self._upload()
         client = Mock()
         captured = {}
-        client.vision.side_effect = ["fundus", '{"quality":"good","issues":[]}']
+        client.vision.side_effect = ["fundus", '{"quality":"good","issues":[]}', "adequate"]
 
         def process(*args, **kwargs):
             jobs.run_next(lambda *_: ResearchResult(attachment, "completed", score=.42), 60)
@@ -160,12 +160,14 @@ class AttachmentResearchTests(ApiTestCase):
 
         self.assertEqual(response.status_code, 200)
         events = [json.loads(line) for line in response.text.splitlines()]
-        self.assertEqual([event["type"] for event in events], ["start", "progress_delta", "progress_delta",
-                                                             "delta", "done"])
+        self.assertEqual([event["type"] for event in events], [
+            "start", "progress_delta", "progress_delta", "progress_delta", "delta", "done",
+        ])
         progress = "".join(event["text"] for event in events if event["type"] == "progress_delta")
         self.assertEqual(progress,
                          "已收到照片，正在确认它是否为单眼彩色眼底原图。"
-                         "已确认是单眼彩色眼底照，正在检查画质和眼底可见范围。")
+                         "已确认是单眼彩色眼底照，正在检查画质和眼底可见范围。"
+                         "照片已通过一般画质检查，正在确认本次检查所需区域是否可见。")
         expected = trial_reply("糖网相关影像信号", .42, None, task_version=TASK_VERSION)
         self.assertEqual(captured["skill_results"], [{"research_status": "threshold_pending", "approved_reply": expected}])
         saved = events[-1]["data"]["assistant_message"]
@@ -272,7 +274,7 @@ class AttachmentResearchTests(ApiTestCase):
     def test_queue_progress_only_reports_verified_facts(self):
         attachment = self._upload()
         client = Mock()
-        client.vision.side_effect = ["fundus", '{"quality":"good","issues":[]}']
+        client.vision.side_effect = ["fundus", '{"quality":"good","issues":[]}', "adequate"]
 
         def reply(messages, *, on_text, **_kwargs):
             result, = json.loads(messages[-1]["content"])["skill_results"]
@@ -398,7 +400,7 @@ class AttachmentResearchTests(ApiTestCase):
 
         client.stream_reply.side_effect = reply
         events = self._fundus_events(attachment, "missing-view")
-        self.assertEqual(events[-2]["text"], "照片未清楚显示本次检查需要的眼底区域")
+        self.assertEqual(events[-2]["text"], "照片未清楚显示黄斑、视盘")
         self.assertEqual(jobs.status(self.owner, self.session, attachment)["status"], "not_submitted")
 
     def test_linear_probe_uses_its_own_queue_and_default_threshold_without_matching_profile(self):
@@ -538,7 +540,7 @@ class AttachmentResearchTests(ApiTestCase):
                         self.assertEqual([row["task"] for row in message["meta"]["fundus_results"]],
                                          [TASK, glaucoma.TASK])
                     elif scenario == "disc_only":
-                        self.assertIn("照片未清楚显示本次检查需要的眼底区域", message["text"])
+                        self.assertIn("照片未清楚显示黄斑、视盘", message["text"])
                         self.assertIn("原始影像评分：`0.1`", message["text"])
                         self.assertEqual(jobs.status(*ref)["status"], "not_submitted")
                     elif scenario == "glaucoma_failed":
@@ -702,7 +704,7 @@ class ResearchOutputTests(unittest.TestCase):
         scores = [.29, .30, .42, float("nan"), float("inf")]
         result = score_photos(samples, Mock(return_value=scores), .30)
         self.assertEqual([row.signal for row in result],
-                         ["below_threshold", "meets_threshold", "meets_threshold", None, None])
+                         ["trial_inconclusive", "trial_review_suggested", "trial_review_suggested", None, None])
         self.assertEqual([row.status for row in result],
                          ["completed", "completed", "completed", "failed", "failed"])
         for error, reason in (

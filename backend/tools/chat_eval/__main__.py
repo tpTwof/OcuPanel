@@ -122,10 +122,27 @@ def main():
     paired.add_argument("--reviews", type=Path, nargs="+", default=[])
     paired.add_argument("--prices", type=Path, help="用保存的 token 用量按价格表重新估算")
     paired.add_argument("--output", type=Path, required=True)
+    fundus = actions.add_parser("fundus-replies", help="统计在线 Agent 对合成眼底核准正文的逐字一致率")
+    fundus.add_argument("--repeats", type=int, default=1)
+    fundus.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:
         if args.action == "run":
             return asyncio.run(run_live(args))
+        if args.action == "fundus-replies":
+            if args.repeats < 1 or args.output.exists():
+                raise ValueError("重复次数至少为 1，且输出文件必须尚不存在")
+            from .runner import config, LLMClient
+            from .fundus import evaluate_replies
+
+            if not config.PLATFORM_LLM_API_KEY:
+                raise ValueError("请先配置平台模型凭据 PLATFORM_LLM_API_KEY")
+            client = LLMClient(model=config.PLATFORM_LLM_MODEL or config.DEFAULT_MODEL, max_retries=0)
+            summary = evaluate_replies(client, args.repeats)
+            write(args.output, {**summary, "revision": git("rev-parse", "HEAD"),
+                                "recorded_at": datetime.now(timezone.utc).isoformat()})
+            print(f"逐字一致 {summary['exact']}/{summary['total']}")
+            return int(summary["exact"] != summary["total"])
         baseline = read(args.baseline)
         candidate = read(args.candidate) if args.candidate else baseline
         report = compare(baseline, candidate, [read(path) for path in args.reviews], load_prices(args.prices))

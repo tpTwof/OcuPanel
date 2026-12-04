@@ -7,17 +7,20 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from hashlib import sha256
 import json
+from math import isfinite
 from pathlib import Path
 import re
 
 from core import config
 from modules.chat.image_review import check_fundus_views, review_image
-from modules.chat.llm import platform_client
+from modules.chat.llm import LLMClient, platform_client
 from modules.files.service import photo_mime
 
 TYPE_CLASSES = ("fundus", "other", "uncertain")
 QUALITY_CLASSES = ("good", "usable", "reject", "uncertain")
 VIEW_STATUSES = ("adequate", "missing", "uncertain")
+MAX_FALSE_PASS_RATE = 0.01
+MAX_USABLE_REJECT_RATE = 0.10
 
 
 @dataclass(frozen=True)
@@ -87,7 +90,15 @@ def run_gate_on_photo(recognize: Callable[[str], str], required_views: tuple[str
 def evaluate_gate(samples: dict[str, GateSample], predictions: Iterable[dict], *,
                   max_false_pass_rate: float | None = None,
                   max_usable_reject_rate: float | None = None) -> dict:
-    rows = {item["sample_id"]: item for item in predictions}
+    for limit in (max_false_pass_rate, max_usable_reject_rate):
+        if limit is not None and (not isfinite(limit) or not 0 <= limit <= 1):
+            raise ValueError("第一层验收门槛必须在 0 至 1 之间")
+    rows = {}
+    for item in predictions:
+        sample_id = item["sample_id"]
+        if sample_id in rows:
+            raise ValueError("第一层预测包含重复样本")
+        rows[sample_id] = item
     if rows.keys() != samples.keys():
         raise ValueError("第一层预测结果未完整覆盖样本清单")
     models = {item.get("vision_model") for item in rows.values()}
@@ -130,6 +141,12 @@ def evaluate_gate(samples: dict[str, GateSample], predictions: Iterable[dict], *
             category_false_pass[sample.category].append(eligible)
         else:
             fundus_total += 1
+            if sample.true_quality == "reject":
+                unusable_total += 1
+                unusable_rejected += not eligible
+            else:
+                usable_or_good_total += 1
+                usable_or_good_false_reject += not eligible
             if pred_type == "fundus":
                 fundus_passed_type += 1
                 pred_q = pred.get("quality") or "uncertain"
@@ -138,14 +155,6 @@ def evaluate_gate(samples: dict[str, GateSample], predictions: Iterable[dict], *
                 quality_matrix[sample.true_quality][pred_q] += 1
                 if pred_q == "uncertain":
                     quality_uncertain += 1
-                if sample.true_quality == "reject":
-                    unusable_total += 1
-                    if not eligible:
-                        unusable_rejected += 1
-                else:
-                    usable_or_good_total += 1
-                    if pred_q == "reject":
-                        usable_or_good_false_reject += 1
             elif pred_type == "uncertain":
                 fundus_uncertain_type += 1
 
@@ -165,11 +174,10 @@ def evaluate_gate(samples: dict[str, GateSample], predictions: Iterable[dict], *
     view_correct = view_matrix["adequate"]["adequate"] + view_matrix["missing"]["missing"]
     view_uncertain = view_matrix["adequate"]["uncertain"] + view_matrix["missing"]["uncertain"]
 
-    gates_passed = True
-    if max_false_pass_rate is not None and false_pass_rate is not None:
-        gates_passed &= false_pass_rate <= max_false_pass_rate
-    if max_usable_reject_rate is not None and usable_false_reject_rate is not None:
-        gates_passed &= usable_false_reject_rate <= max_usable_reject_rate
+    gates_passed = all(
+        limit is None or (value is not None and value <= limit)
+        for value, limit in ((false_pass_rate, max_false_pass_rate), (usable_false_reject_rate, max_usable_reject_rate))
+    )
 
     return {
         "vision_model": vision_model,
@@ -188,12 +196,19 @@ def evaluate_gate(samples: dict[str, GateSample], predictions: Iterable[dict], *
         "quality_confusion": {k: dict(v) for k, v in quality_matrix.items()},
         "quality_uncertain_count": quality_uncertain,
         "unusable_reject_rate": unusable_reject_rate,
+        "usable_or_good_total": usable_or_good_total,
+        "usable_or_good_false_reject": usable_or_good_false_reject,
         "usable_false_reject_rate": usable_false_reject_rate,
         "view_confusion": {k: dict(v) for k, v in view_matrix.items()},
         "view_evaluated": view_eval_total,
+        "view_reference_total": sum(sample.true_view_status is not None for sample in samples.values()),
         "view_accuracy": view_correct / view_eval_total if view_eval_total else None,
         "view_uncertain_rate": view_uncertain / view_eval_total if view_eval_total else None,
         "acceptance_passed": gates_passed,
+        "acceptance_limits": {
+            "max_false_pass_rate": max_false_pass_rate,
+            "max_usable_reject_rate": max_usable_reject_rate,
+        },
     }
 
 
@@ -213,13 +228,15 @@ def main() -> int:
     eval_cmd = commands.add_parser("evaluate", help="Compute confusion matrices and acceptance gates")
     eval_cmd.add_argument("--manifest", type=Path, required=True)
     eval_cmd.add_argument("--predictions", type=Path, required=True)
-    eval_cmd.add_argument("--max-false-pass-rate", type=float)
-    eval_cmd.add_argument("--max-usable-reject-rate", type=float)
+    eval_cmd.add_argument("--max-false-pass-rate", type=float, default=MAX_FALSE_PASS_RATE)
+    eval_cmd.add_argument("--max-usable-reject-rate", type=float, default=MAX_USABLE_REJECT_RATE)
     args = parser.parse_args()
 
     manifest = validate_gate_manifest(_jsonl(args.manifest))
     if args.command == "run":
-        client = platform_client(model=args.model) if args.model else platform_client()
+        client = LLMClient(model=args.model) if args.model and config.PLATFORM_LLM_API_KEY else platform_client()
+        if client is None:
+            parser.error("请先配置平台模型凭据 PLATFORM_LLM_API_KEY")
         vision_model = client.model or config.PLATFORM_LLM_MODEL or config.DEFAULT_MODEL
         root = args.manifest.resolve().parent
         for sample in manifest.values():

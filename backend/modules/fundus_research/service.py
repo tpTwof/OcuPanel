@@ -1,13 +1,21 @@
-"""Second-layer research results. Nothing here is linked into the patient Agent."""
+"""Score eye images and describe the resulting signal consistently."""
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from math import isfinite
+from typing import Literal
 
 from modules.files.service import fundus_research_photo
 
 TASK = "moderate_or_higher_dr"
 TASK_VERSION = "flair-dr-logit-margin-v1"
+TrialSignal = Literal["trial_review_suggested", "trial_inconclusive", "threshold_pending"]
+
+
+def trial_signal(score: float, threshold: float | None) -> TrialSignal:
+    if threshold is None:
+        return "threshold_pending"
+    return "trial_review_suggested" if score >= threshold else "trial_inconclusive"
 
 
 class UnreadablePhoto(ValueError):
@@ -57,10 +65,7 @@ def score_photos(
         if not isinstance(score, (int, float)) or isinstance(score, bool) or not isfinite(score):
             results.append(ResearchResult(sample_id, "failed", "non_finite_score"))
             continue
-        signal = None
-        if threshold is not None:
-            signal = "meets_threshold" if score >= threshold else "below_threshold"
-        results.append(ResearchResult(sample_id, "completed", score=float(score), signal=signal))
+        results.append(ResearchResult(sample_id, "completed", score=float(score), signal=trial_signal(score, threshold)))
     return results
 
 

@@ -2,21 +2,26 @@
 
 from collections.abc import Sequence
 from dataclasses import replace
+import logging
 from math import isfinite
 from multiprocessing import get_context
 from pathlib import Path
+from sqlite3 import OperationalError
+from threading import Event, Thread
 from time import monotonic, sleep
 import uuid
 
-from core import db
+from core import config, db
 
 from . import repository
 from .catalog import PROMPT_TASKS
 from .flair import MODEL_REVISION, PREPROCESS_VERSION, FlairScorer
 from .jobs import run_next_batch
-from .linear_probe import PROBE_VERSION, build_scorer
+from .linear_probe import PROBE_VERSION, build_feature_scorer, build_scorer
 from .patient_result import active_task_version
 from .service import TASK, TASK_VERSION, ResearchResult, UnreadablePhoto, score_photos
+
+logger = logging.getLogger(__name__)
 
 
 class MultiTaskScorer:
@@ -24,19 +29,12 @@ class MultiTaskScorer:
 
     def __init__(self, assets: Path) -> None:
         from torch import set_num_threads
-        from pathlib import Path as _Path
-        import json
-
         set_num_threads(4)
         self.flair = FlairScorer(assets)
         self._task_text_features: dict[str, tuple[str, object]] = {}
         for task_id, spec in PROMPT_TASKS.items():
             self._task_text_features[spec.version] = (task_id, self.flair.encode_prompt_pair(spec.prompts))
-        profile = json.loads(
-            _Path(__file__).with_name("flair_linear_probe_weights.json").read_text(encoding="utf-8")
-        )
-        self._probe_beta = self.flair.torch.tensor(profile["beta"], dtype=self.flair.torch.float64)
-        self._probe_intercept = float(profile["intercept"])
+        self._score_probe = build_feature_scorer(self.flair)
 
     def score_attachment(self, attachment_id: str, photo: bytes,
                          task_versions: Sequence[str]) -> dict[str, ResearchResult]:
@@ -45,7 +43,6 @@ class MultiTaskScorer:
             return {}
         try:
             features = self.flair.image_features([photo])
-            base_logits = self.flair.logits(features)
         except UnreadablePhoto:
             return {
                 version: ResearchResult(
@@ -74,13 +71,12 @@ class MultiTaskScorer:
             for version in versions:
                 task_id = self._task_id(version)
                 if version == PROBE_VERSION:
-                    raw = float((features.double() @ self._probe_beta + self._probe_intercept)[0].item())
+                    raw = self._score_probe(features)[0]
                 elif version == TASK_VERSION:
-                    raw = float((base_logits[0, 1] - base_logits[0, 0]).item())
+                    raw = self.flair.score_features(features)[0]
                 elif version in self._task_text_features:
                     _, pair_features = self._task_text_features[version]
-                    pair_logits = (pair_features @ features.T).T * self.flair.scale
-                    raw = float((pair_logits[0, 1] - pair_logits[0, 0]).item())
+                    raw = self.flair.score_features(features, pair_features)[0]
                 else:
                     results[version] = ResearchResult(
                         attachment_id, "failed", "inference_failed", task=task_id, task_version=version,
@@ -112,11 +108,9 @@ def _infer_single(send, assets: Path, attachment_id: str, photo: bytes, task_ver
         from torch import set_num_threads
 
         set_num_threads(4)
-        if task:
-            flair = FlairScorer(assets, extra_prompts=task.prompts)
-            negative, positive = flair.logits(flair.image_features(images))[:, -2:].unbind(dim=1)
-            return (positive - negative).tolist()
         flair = FlairScorer(assets)
+        if task:
+            return flair.score_features(flair.image_features(images), flair.encode_prompt_pair(task.prompts))
         scorer = build_scorer(flair) if task_version == PROBE_VERSION else flair
         return scorer(images)
 
@@ -283,9 +277,24 @@ def work(assets: Path, timeout: float, *, once: bool, worker_id: str | None = No
     ident = worker_id or f"worker-{uuid.uuid4().hex[:12]}"
     versions = supported_versions()
     runner = PersistentInferenceProcess(assets, startup_timeout=max(timeout, 30.0))
+    stop_heartbeat = Event()
+    interval = min(5.0, config.FUNDUS_WORKER_STALE_SECONDS / 3) if config.FUNDUS_WORKER_STALE_SECONDS > 0 else 5.0
+
+    def record_heartbeat() -> None:
+        repository.record_heartbeat(ident, MODEL_REVISION, PREPROCESS_VERSION, versions, db.now())
+
+    def refresh_heartbeat() -> None:
+        while not stop_heartbeat.wait(interval):
+            try:
+                record_heartbeat()
+            except OperationalError:
+                logger.warning("fundus_worker_heartbeat_write_failed")
+
+    record_heartbeat()
+    heartbeat = Thread(target=refresh_heartbeat, name=f"{ident}-heartbeat", daemon=True)
+    heartbeat.start()
     try:
         while True:
-            repository.record_heartbeat(ident, MODEL_REVISION, PREPROCESS_VERSION, versions, db.now())
             count = run_next_batch(
                 lambda attachment_id, photo, req_versions: runner.infer_batch(
                     attachment_id, photo, req_versions, timeout,
@@ -298,5 +307,7 @@ def work(assets: Path, timeout: float, *, once: bool, worker_id: str | None = No
             if count == 0:
                 sleep(1)
     finally:
+        stop_heartbeat.set()
+        heartbeat.join()
         runner.close()
         repository.remove_heartbeat(ident)

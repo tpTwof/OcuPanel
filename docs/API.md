@@ -2,7 +2,7 @@
 
 示例使用 Git Bash 和本地服务 http://127.0.0.1:8000。调用时将 TOKEN 和示例 ID 替换为实际值。业务请求使用 Authorization: Bearer <token>。成功响应中的较大对象仅展示部分字段。当前业务错误使用 HTTP 状态码和 detail 字段，422 的 detail 为校验错误数组。运行服务后可访问 /docs 查看已注册接口。
 
-**全站鉴权总则**：账号是可选能力，不是门槛——任何页面都不设登录门槛，不登录也能问诊、看急症指引、填写并本机保存就诊准备单、用成长册的虚构样例；登录只用于跨设备查看与长期保存。**401 与 404 分工**：401 是「我不知道你是谁」，只用于缺凭据或凭据失效的动作级判断，提示用户去登录；404 是「这个东西对你不存在」，用于对象级归属校验，把「不是你的」与「根本没有」合并成同一句文案，避免用状态码差异枚举他人资料。患者对话与急症走可选登录（`optional_user`），**登录失效也不会中断急症路径**。登录页是全站唯一的前端路由 `/login`（不是后端接口），成功后按 `?next=` 回到来源页，`next` 只接受站内白名单路径。完整矩阵见[账号与登录接口](业务拓展/账号与登录接口.md)。
+平台业务 API 要求登录。缺少或失效的凭据返回 401。已登录账号访问其他账号的记录、跨会话附件或不存在的对象时统一返回 404。登录页位于 `/login`，登录成功后按 `?next=` 回到来源页，回跳仅接受允许的站内路径。[账号与登录接口](业务拓展/账号与登录接口.md)
 
 [账号与登录接口](业务拓展/账号与登录接口.md)约定五个账号端点、全站鉴权矩阵、`next` 回跳规则与未登录可用性的验收条款，是全站账号口径的唯一来源。[就诊准备单接口](业务拓展/就诊准备单接口.md)说明本机保存、旧版迁移及 `/api/visit-prep/sheets` 账号接口。[儿童视力规划接口](业务拓展/儿童视力规划接口.md)约定随访计划的创建、激活、完成与提醒接口（后端已实现，默认关闭），机器可读契约见 [OpenAPI](业务拓展/儿童视力规划.openapi.yaml)。
 
@@ -58,7 +58,7 @@
 | --- | --- |
 | `GET /api/patient/sessions` | 查询当前账号问询历史 |
 | `GET /api/patient/sessions/{id}` | 恢复会话、消息和附件 |
-| `GET /api/patient/fundus-skills` | 查询当前环境开放的眼底分析技能清单与在线视觉核验告知 |
+| `GET /api/patient/fundus-skills` | 查询当前环境开放的眼底分析技能清单与在线视觉核验告知。专项技能按后台模型配置与兼容 worker 心跳开放。 |
 | `POST /api/patient/sessions/{id}/reminders` | 保存提醒，接收 `due_text`、`note`、`source_kind`、`source_text` |
 | `POST /api/patient/sessions/{id}/summary?advice_message_id=...` | 把该建议的全文存为摘要，同一消息重复请求复用快照。兼容 GET |
 | `GET /api/patient/personal` | 读取当前账号保存的提醒和摘要 |
@@ -121,7 +121,7 @@ OCR 与眼底分析会按附件（OCR 按页）记录处理步骤；同一会话
 
 `GET /api/files/attachments/{id}/content` 原样返回附件字节，媒体类型按扩展名给出（`image/png`、`application/pdf` 等），鉴权与删除接口一致：非所属账号 404。前端用它渲染图片缩略图，文档仍只显示文件名。删除未发送的附件用 `DELETE /api/files/attachments/{id}`。
 
-发送 `skill=ocr` 时可关联 JPEG、PNG 或 PDF。图片固定第 1 页，PDF 默认第 1 页，正文可指定「第 2 页」或 `page 2`。眼底分析技能须关联一张 JPEG 或 PNG。兼容入口为 `fundus`，专项入口为 `fundus_vascular`、`fundus_optic_disc`、`fundus_macular`、`fundus_myopia` 和 `fundus_peripheral`。放行后只登记所选技能范围内符合视野要求的任务。成功评分的项目在同一条最终回复中展示原始分数、评分说明和阈值状态。Agent 逐字输出核准文案，保留数字、标点、换行与 Markdown 标记。技能校验账号和会话归属，Agent 经 NDJSON 返回结果。[技能工具字段](眼底分析/接口文档.md#聊天附件与-agent-工具) · [专项范围及患者结果字段](眼底分析/第二层模型检查.md#接口与结果)
+发送 `skill=ocr` 时可关联 JPEG、PNG 或 PDF。图片固定第 1 页，PDF 默认第 1 页，正文可指定「第 2 页」或 `page 2`。眼底分析技能须关联一张 JPEG 或 PNG。兼容入口为 `fundus`，专项入口为 `fundus_vascular`、`fundus_optic_disc`、`fundus_macular`、`fundus_myopia` 和 `fundus_peripheral`。放行后只登记所选技能范围内符合视野要求的任务。通用入口与眼底血管专项中的糖网任务共用黄斑和视盘视野要求。成功评分的项目在同一条最终回复中展示原始分数、评分说明和阈值状态。Agent 逐字输出核准文案，保留数字、标点、换行与 Markdown 标记。技能校验账号和会话归属，Agent 经 NDJSON 返回结果。[技能工具字段](眼底分析/接口文档.md#聊天附件与-agent-工具) · [专项范围及患者结果字段](眼底分析/第二层模型检查.md#接口与结果)
 
 ## 5. 聊天列表操作（已实现）
 

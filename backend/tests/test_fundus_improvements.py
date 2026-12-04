@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 from time import monotonic
 import unittest
 from unittest.mock import Mock, patch
@@ -170,6 +171,28 @@ class FundusGovernanceAndSkillsTests(ApiTestCase):
         self.assertEqual(events[-1]["type"], "done")
         self.assertIn("unavailable", events[-1]["data"]["assistant_message"]["text"])
         self.assertEqual(jobs.status(self.owner, self.session, attachment)["status"], "not_submitted")
+
+    def test_worker_refreshes_heartbeat_during_inference(self):
+        refreshed = Event()
+        record = job_repository.record_heartbeat
+        updates = []
+
+        def record_and_notify(*args):
+            record(*args)
+            updates.append(args[-1])
+            if len(updates) > 1:
+                refreshed.set()
+
+        def run_batch(*_args):
+            self.assertTrue(refreshed.wait(2))
+            self.assertTrue(jobs.worker_supports_task(TASK, now=updates[-1]))
+            return 1
+
+        with patch("core.config.FUNDUS_WORKER_STALE_SECONDS", 0.12), patch.object(
+            job_repository, "record_heartbeat", side_effect=record_and_notify,
+        ), patch.object(worker, "run_next_batch", side_effect=run_batch):
+            worker.work(Path("unused"), 60, once=True, worker_id="busy-worker")
+            self.assertFalse(jobs.worker_supports_task(TASK))
 
     def test_vision_model_binding_blocks_reuse_under_changed_first_layer_model(self):
         attachment = self._upload()
@@ -335,6 +358,17 @@ class GeneralizedEvaluationAndToolsTests(unittest.TestCase):
         self.assertEqual(report["usable_false_reject_rate"], 0.0)
         self.assertEqual(report["view_accuracy"], 1.0)
         self.assertFalse(report["acceptance_passed"])
+
+        usable_blocked = {**preds[0], "image_type": "uncertain", "eligible_for_fundus_review": None,
+                          "quality": None, "view_status": None}
+        report = evaluate_gate(manifest, [usable_blocked, *preds[1:]], max_usable_reject_rate=0.10)
+        self.assertEqual(report["usable_false_reject_rate"], 1.0)
+        self.assertEqual(report["view_reference_total"], 1)
+        self.assertEqual(report["view_evaluated"], 0)
+        self.assertFalse(report["acceptance_passed"])
+
+        positive_only = evaluate_gate({"f1": manifest["f1"]}, [preds[0]], max_false_pass_rate=0.01)
+        self.assertFalse(positive_only["acceptance_passed"])
 
     def test_committed_validation_artifacts_match_production_linear_probe(self):
         verified = verify_committed_artifacts()
