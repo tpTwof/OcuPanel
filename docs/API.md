@@ -58,6 +58,7 @@
 | --- | --- |
 | `GET /api/patient/sessions` | 查询当前账号问询历史 |
 | `GET /api/patient/sessions/{id}` | 恢复会话、消息和附件 |
+| `GET /api/patient/fundus-skills` | 查询当前环境对患者开放的眼底分析技能清单、可见性模式与在线视觉核验告知 |
 | `POST /api/patient/sessions/{id}/reminders` | 保存提醒，接收 `due_text`、`note`、`source_kind`、`source_text` |
 | `POST /api/patient/sessions/{id}/summary?advice_message_id=...` | 把该建议的全文存为摘要，同一消息重复请求复用快照。兼容 GET |
 | `GET /api/patient/personal` | 读取当前账号保存的提醒和摘要 |
@@ -90,7 +91,7 @@
 | `text` | 患者这一轮说的话。最长 16,000 字（`CHAT_INPUT_MAX_CHARS`）。单发 `/suggest` 时按「给我一份建议」保存 |
 | `want_advice` | 前端发送 `/suggest` 时为 `true`，可省略正文。回复建议追问时直接发送即可 |
 | `resume` | 可选。仅用原 `client_message_id` 加 `resume=true` 可继续建议、OCR 或眼底任务。模型失败后服务端从任务快照恢复原输入及附件，复用已完成步骤。若该消息已成功保存，则回放原回复。 |
-| `skill` | 可选，`ocr` 或 `fundus`，需带本轮附件。与 `want_advice=true` 互斥 |
+| `skill` | 可选，`ocr`、`fundus` 或已启用的专项眼底技能（`fundus_vascular`、`fundus_optic_disc`、`fundus_macular`、`fundus_myopia`、`fundus_peripheral`），需带本轮附件。与 `want_advice=true` 互斥 |
 | `quote_message_id`、`corrects_message_id` | 可选会话内引用，两者至多一项 |
 | `attachment_ids` | 可选，本轮关联的本会话附件 ID。普通对话的附件用于展示 |
 

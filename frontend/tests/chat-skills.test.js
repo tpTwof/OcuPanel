@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { chatSkillInput, selectChatSkill } from '../src/patient/chatSkills.js'
+import { CHAT_SKILLS, chatSkillInput, mergeFundusSkills, selectChatSkill } from '../src/patient/chatSkills.js'
 
 test('only a standalone leading command activates a chat skill', () => {
   assert.deepEqual(chatSkillInput('/suggest'), { skill: 'suggest', text: '' })
@@ -27,3 +27,15 @@ for (const skill of ['fundus', 'fundus_vascular', 'fundus_optic_disc', 'fundus_m
     assert.equal(selectChatSkill(`/ocr ${draft}`, skill), `/${skill} ${draft}`)
   })
 }
+
+test('mergeFundusSkills filters fundus entries by server availability and keeps base skills', () => {
+  const minimal = mergeFundusSkills([{ id: 'fundus', name: '眼底分析', description: '仅第一层' }])
+  assert.deepEqual(minimal.map((s) => s.id), ['suggest', 'ocr', 'fundus'])
+  assert.equal(minimal[2].description, '仅第一层')
+
+  const none = mergeFundusSkills([])
+  assert.deepEqual(none.map((s) => s.id), ['suggest', 'ocr'])
+
+  const fallback = mergeFundusSkills(null)
+  assert.deepEqual(fallback.map((s) => s.id), CHAT_SKILLS.map((s) => s.id))
+})

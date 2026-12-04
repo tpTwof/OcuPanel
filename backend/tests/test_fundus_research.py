@@ -55,9 +55,12 @@ class AttachmentResearchTests(ApiTestCase):
         return response.json()["attachments"][-1]["attachment_id"]
 
     def _inspect(self, attachment_id, quality):
+        from modules.chat.image_review import ASSESS_QUALITY
+
         client = Mock()
         client.vision.side_effect = lambda prompt, _: (
-            "fundus" if prompt == CLASSIFY_IMAGE else f'{{"quality":"{quality}","issues":[]}}'
+            "fundus" if prompt == CLASSIFY_IMAGE else
+            f'{{"quality":"{quality}","issues":[]}}' if prompt == ASSESS_QUALITY else "adequate"
         )
         return TurnTools(self.owner, self.session, client).inspect_image(attachment_id)
 
@@ -147,6 +150,8 @@ class AttachmentResearchTests(ApiTestCase):
 
         client.stream_reply.side_effect = reply
         with patch("core.config.FUNDUS_RESEARCH_ASSETS", "assets"), patch(
+            "core.config.FUNDUS_PATIENT_VISIBILITY", "patient_trial",
+        ), patch(
             "modules.chat.service.platform_client", return_value=client,
         ), patch(
             "modules.chat.service.wait_for_research", side_effect=process,
@@ -162,7 +167,7 @@ class AttachmentResearchTests(ApiTestCase):
         self.assertEqual("".join(event["text"] for event in events if event["type"] == "progress_delta"),
                          "已收到照片，正在确认它是否为单眼彩色眼底原图。"
                          "已确认是单眼彩色眼底照，正在检查画质和眼底可见范围。")
-        expected = trial_reply("糖网相关影像信号", .42, None)
+        expected = trial_reply("糖网相关影像信号", .42, None, expose_uncalibrated_score=True)
         self.assertEqual(captured["skill_results"], [{"research_status": "threshold_pending", "approved_reply": expected}])
         saved = events[-1]["data"]["assistant_message"]
         self.assertEqual(saved["text"], events[-2]["text"])
@@ -299,6 +304,8 @@ class AttachmentResearchTests(ApiTestCase):
 
         with patch("core.config.FUNDUS_RESEARCH_ASSETS", "assets"), patch(
             "core.config.FUNDUS_RESEARCH_LINEAR_PROBE", True,
+        ), patch(
+            "core.config.FUNDUS_PATIENT_VISIBILITY", "patient_trial",
         ), patch("modules.chat.service.platform_client", return_value=client):
             for skill, task, version, views in cases:
                 for view_status in ("adequate", "missing", "uncertain", "unexpected_output"):
@@ -402,7 +409,7 @@ class AttachmentResearchTests(ApiTestCase):
 
         client.stream_reply.side_effect = reply
         with patch("core.config.FUNDUS_RESEARCH_LINEAR_PROBE", True):
-            for score, signal in ((PROBE_THRESHOLD, "meets_threshold"), (0.0, "unresolved")):
+            for score, signal in ((PROBE_THRESHOLD, "trial_review_suggested"), (0.0, "trial_inconclusive")):
                 with self.subTest(signal=signal):
                     attachment = self._upload()
                     client.vision.side_effect = ["fundus", '{"quality":"good","issues":[]}', "adequate"]
@@ -484,6 +491,8 @@ class AttachmentResearchTests(ApiTestCase):
         client.stream_reply.side_effect = reply
         with patch("core.config.FUNDUS_RESEARCH_LINEAR_PROBE", True), patch(
             "core.config.FUNDUS_RESEARCH_GLAUCOMA", True,
+        ), patch(
+            "core.config.FUNDUS_PATIENT_VISIBILITY", "patient_trial",
         ), patch("core.config.FUNDUS_GLAUCOMA_PATIENT_RELEASE", str(glaucoma_path)):
             for scenario, regions in (("both", ["adequate"]), ("disc_only", ["missing", "adequate"]),
                                       ("neither", ["missing", "missing"]), ("glaucoma_failed", ["adequate"]),

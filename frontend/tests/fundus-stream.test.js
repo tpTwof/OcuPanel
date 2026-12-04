@@ -10,7 +10,7 @@ const bundle = await build({
   format: 'esm',
   define: { 'import.meta.env.VITE_API_BASE_URL': 'undefined' },
 })
-const { sendMessage, setToken } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`)
+const { fetchFundusSkills, sendMessage, setToken } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`)
 
 const payload = { skill: 'fundus_macular', attachment_ids: ['photo'], client_message_id: 'synthetic' }
 const queue = { type: 'progress_delta', text: '黄斑分析正在排队。' }
@@ -60,4 +60,23 @@ test('fundus stream treats EOF after progress as an interrupted reply', async (c
   const events = []
   await assert.rejects(sendMessage('test-session', payload, (event) => events.push(event)))
   assert.deepEqual(events, [queue])
+})
+
+test('fetchFundusSkills queries no-store authenticated skill catalog and disclosure', async (context) => {
+  const responseBody = {
+    skills: [{ id: 'fundus', name: '眼底分析', description: '检查一张单眼彩色眼底原图的类型、画质与适用影像信号', fundus: true }],
+    visibility: 'research_only',
+    online_vision_disclosure: '照片类型、画质与解剖区域可见性由平台在线视觉模型辅助核验；放行后的专项影像分析在服务端模型执行。附件按账号留存期（365 天）保管，可随时删除。',
+  }
+  const fetchMock = context.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify(responseBody), {
+    headers: { 'Content-Type': 'application/json' },
+  }))
+  setToken('skill-token')
+  context.after(() => setToken(''))
+  const data = await fetchFundusSkills()
+  assert.deepEqual(data, responseBody)
+  const [url, init] = fetchMock.mock.calls[0].arguments
+  assert.equal(url, '/api/patient/fundus-skills')
+  assert.equal(init.cache, 'no-store')
+  assert.equal(init.headers.Authorization, 'Bearer skill-token')
 })

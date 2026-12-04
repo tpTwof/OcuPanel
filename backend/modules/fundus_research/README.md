@@ -24,15 +24,16 @@
 ```
 
 - `submit` 手动登记或复用任务。首次手动提交时可加 `--missing-required-field`，直接记录不可判读。任务级视野的自动判断仍需验证。启用网页自动登记的环境，研究人员可用下节的单图命令独立记录这类样本。
-- `status` 输出当前放行及当前模型配置对应的任务，包含原图摘要、任务与权重版本、预处理版本、状态、尝试次数以及成功时的原始分数。命令限具备本地研发数据库访问权的运行人员使用。
-- `worker` 默认持续取任务，`--once` 最多取一个。worker 应与登记任务的网页使用同一代码版本。每个任务在独立进程中加载并运行 FLAIR，`--timeout` 默认 60 秒并包含模型加载。逾时终止推理并记录失败。worker 异常退出后，其他 worker 可以在该任务租约到期后接手。仅当任务已失败时，`submit --retry` 才重新排队。
-- 任务与放行记录关联。新的第一层检查取代放行后，或原附件、会话被删除或清理后，对应任务也会被清理。已有 `file_fundus_research_results` 保留为历史研发记录，新任务记录在 `fundus_research_jobs`。
+- `status` 输出当前放行及当前模型配置对应的任务，包含原图摘要、任务与权重版本、预处理版本、状态、尝试次数以及成功时的原始分数。`signal` 与聊天元数据统一使用一套规范枚举：`signal_detected`、`signal_not_detected`、`trial_review_suggested`、`trial_inconclusive`、`threshold_pending`。命令限具备本地研发数据库访问权的运行人员使用。
+- `worker` 默认常驻进程运行，只加载一次 FLAIR 权重并在 `fundus_worker_heartbeats` 定期刷新版本心跳；同一附件登记多项任务时按批领取并共享一次 `image_features` 前向计算，与独立单任务保持逐位一致。单次超时会终止卡住的推理子进程并自动重建。设置 `FUNDUS_WORKER_STALE_SECONDS=30` 后，聊天登记前会核对在线兼容 worker 心跳，缺席或版本不匹配时立即返回 `unavailable`，避免患者空等 70 秒。
+- `FUNDUS_PATIENT_VISIBILITY` 控制未标定阈值项目的患者端行为：默认 `research_only`（登记任务但对患者隐藏原始 logit 分数）、`hidden`（未标定专项技能不进入患者菜单）、`patient_trial`（开发联调展示原始分）。另可用 `FUNDUS_ENABLED_SKILLS` 指定技能白名单。
+- 任务与放行记录及第一层 `vision_model` 关联。平台切换视觉模型、新的第一层检查取代放行后，或原附件、会话被删除或清理后，旧放行或对应任务不再被新模型误用。已有 `file_fundus_research_results` 保留为历史研发记录，新任务记录在 `fundus_research_jobs`。
 
 ### 第三轮冻结分类器
 
-在后端、worker 和本地查询终端同时设置 `FUNDUS_RESEARCH_LINEAR_PROBE=1`，在后台任务中使用冻结的 FLAIR 线性分类器 `flair-dr-linear-probe-v1`。默认值为 `0`，后台运行原始提示词打分。任务按分类器版本持久化和领取，研发人员可用相同配置查询对应版本的记录。独立的 `attachment` 与 `dataset` 命令仍使用原始提示词评分。
+在后端、worker 和本地查询终端同时设置 `FUNDUS_RESEARCH_LINEAR_PROBE=1`，在后台任务中使用冻结的 FLAIR 线性分类器 `flair-dr-linear-probe-v1`。默认值为 `0`，后台运行原始提示词打分。独立的 `attachment` 与 `dataset` 命令可通过 `--scorer linear_probe` 离线复现与线上完全一致的线性分类器评分。
 
-线性分类器在同一 FLAIR 图像特征上应用仓库内固化并校验的参数。冻结阈值为 `0.2282363966360309`。达到阈值时，`status` 的 `signal` 为 `meets_threshold`，阈值以下为 `unresolved`，无法判读或失败时为空。聊天按同一阈值显示评分及比较结果。[跨来源实测](../../../docs/眼底分析/第二层模型检查.md#第三轮实测与发布状态)
+线性分类器在同一 FLAIR 图像特征上应用仓库内固化并校验的参数。冻结阈值为 `0.2282363966360309`。达到阈值时，`status` 与聊天的 `signal` 统一为 `trial_review_suggested`，阈值以下为 `trial_inconclusive`，无法判读或失败时为空。第 2、3 轮阈值脚本与冻结报告已归档在 `backend/tools/fundus_validation/`，可运行 `python -m tools.fundus_validation.round3_cross_source verify` 校验权重与报告一致性。[跨来源实测](../../../docs/眼底分析/第二层模型检查.md#第三轮实测与发布状态)
 
 ### 独立单图与数据集验证
 
@@ -44,7 +45,7 @@
 ..\.venv\Scripts\python.exe -m tools.fundus_research attachment --assets "$assetsPath" --database "$researchDb" --user "$userId" --session "$sessionId" --attachment "$attachmentId"
 ```
 
-独立标注集使用 `dataset`，输入是本地 JSONL 清单，由研究人员事先确认照片为单眼彩色眼底照并标注画质。每行至少包含 `sample_id`、`patient_id`、`split`、`path`、`image_sha256`、`grade`、`quality`。照片必须在清单目录下，逐张验证 SHA-256。分组为 `development`、`validation` 或 `test`，参考分级为 0–4，画质为 `good` 或 `usable`。可附 `missing_required_field`、`device`、`site` 和已人工识别的 `duplicate_group`，跨组近重复的标识必须一致。输出逐行记录状态、分数和图像摘要。
+独立标注集使用 `dataset`，输入是本地 JSONL 清单，由研究人员事先确认照片为单眼彩色眼底照并标注画质。支持全部 5 个专病任务（`--task moderate_or_higher_dr | glaucoma_optic_disc | amd_macular_findings | pathologic_myopia_fundus | retinitis_pigmentosa_fundus`）及 `--scorer {prompt,linear_probe}`。每行至少包含 `sample_id`、`patient_id`、`split`、`path`、`image_sha256`、`quality`，以及参考分级 `grade`（糖网 0–4）或二元参考标签 `label`（0/1 或布尔值）。可附 `task`、`eye`（`OD`/`OS` 等）、`missing_required_field`、`device`、`site` 和 `duplicate_group`。`evaluate` 额外报告患者级 AUROC 95% 区间，传入 `--low-threshold` 时输出双阈值三态拒识统计；`multi-evaluate` 用于计算同图多项目联合评估时「至少出现一项误提示」的比例。
 
 ```powershell
 ..\.venv\Scripts\python.exe -m tools.fundus_research dataset --assets "$assetsPath" --manifest "$manifestPath" --split validation --batch-size 4 > flair-validation.jsonl
