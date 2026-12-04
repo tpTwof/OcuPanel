@@ -486,7 +486,7 @@ export async function runSmoke({
     })
     console.log('  OK   4) 旧 /ai-doctor 归一到 /')
 
-    // 5) 390x844 首屏输入框可见且可聚焦
+    // 5) 390x844 首屏输入框可见（横纵边界均在视口内）且可聚焦
     await cdp.call('Emulation.setDeviceMetricsOverride', {
       width: 390,
       height: 844,
@@ -500,16 +500,27 @@ export async function runSmoke({
         const r = el.getBoundingClientRect()
         el.focus()
         return {
-          visible: r.width > 0 && r.height > 0 && r.top >= 0 && r.bottom <= 844,
+          viewportOk: window.innerWidth === 390 && window.innerHeight === 844,
+          inBounds: r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= 390 && r.top >= 0 && r.bottom <= 844,
           focused: document.activeElement === el,
         }
       })()`)
-      return info?.visible && info?.focused
-    }, { timeoutMs, label: '390x844 首屏输入框可见且可聚焦' })
+      return info?.viewportOk && info?.inBounds && info?.focused
+    }, { timeoutMs, label: '390x844 视口下首屏输入框横纵边界可见且可聚焦' })
     if (!mobileOk) throw new Error('390x844 首屏输入框不可见或无法聚焦')
     console.log('  OK   5) 390×844 首屏输入框可见且可聚焦')
 
-    // 6) 输入草稿 → 切工具页 → 浏览器后退/前进再回聊天 → 草稿保留
+    // 6) 恢复稳定桌面视口，输入草稿 → 点击可见菜单与「就医工具」→ 浏览器后退/前进并验证合成成员与草稿保留
+    await cdp.call('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 800,
+      deviceScaleFactor: 1,
+      mobile: false,
+    }, sessionId, timeoutMs)
+    await waitUntil(async () => {
+      return await evalJs('window.innerWidth === 1280 && window.innerHeight === 800')
+    }, { timeoutMs, label: '切换到 1280x800 桌面视口' })
+
     const draft = '右眼干涩三天，想整理就诊问题'
     const typed = await evalJs(`(() => {
       const el = document.querySelector('textarea.chat-message-input')
@@ -521,29 +532,45 @@ export async function runSmoke({
     })()`)
     if (!typed) throw new Error('无法写入聊天草稿')
 
-    // 通过首页「更多工作区操作」→「就医工具」进入 /eye-health-archive
-    const openedMenu = await evalJs(`(() => {
-      const btn = document.querySelector('button[aria-label="更多工作区操作"]')
-        || Array.from(document.querySelectorAll('button')).find((el) => /更多工作区操作|More workspace/.test(el.getAttribute('aria-label') || el.textContent || ''))
-      if (!btn) return false
-      btn.click()
-      return true
-    })()`)
-    if (!openedMenu) throw new Error('未找到「更多工作区操作」按钮')
+    const clickVisibleButton = async (predicateJs, label) => {
+      await waitUntil(async () => {
+        return await evalJs(`(() => {
+          const isVisible = (el) => {
+            if (!el || el.disabled) return false
+            const style = getComputedStyle(el)
+            if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false
+            const r = el.getBoundingClientRect()
+            return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < window.innerWidth && r.top < window.innerHeight
+          }
+          const el = (${predicateJs})
+          if (!isVisible(el)) return false
+          el.click()
+          return true
+        })()`)
+      }, { timeoutMs, label })
+    }
 
-    await waitUntil(async () => {
-      return await evalJs(`(() => {
-        const btn = Array.from(document.querySelectorAll('button, a')).find((el) => /就医工具|Care tools/.test(el.textContent || ''))
-        if (!btn) return false
-        btn.click()
-        return true
-      })()`)
-    }, { timeoutMs, label: '点击「就医工具」入口' })
+    await clickVisibleButton(
+      `document.querySelector('button[aria-label="更多工作区操作"]') || Array.from(document.querySelectorAll('button')).find((el) => /更多工作区操作|More workspace/.test(el.getAttribute('aria-label') || el.textContent || ''))`,
+      '点击可见的「更多工作区操作」按钮',
+    )
+    await clickVisibleButton(
+      `Array.from(document.querySelectorAll('button, a')).find((el) => /就医工具|Care tools/.test(el.textContent || ''))`,
+      '点击可见的「就医工具」入口',
+    )
 
-    await waitUntil(async () => (await evalJs('location.pathname')) === '/eye-health-archive', {
-      timeoutMs,
-      label: '切换到 /eye-health-archive 工具页',
-    })
+    const waitArchiveRendered = async (label) => {
+      await waitUntil(async () => {
+        const info = await evalJs(`({
+          path: location.pathname,
+          hasMemberOption: Array.from(document.querySelectorAll('.archive-members select option')).some((el) => (el.textContent || '').includes('冒烟本人')),
+          hasMemberAlert: !!document.querySelector('.archive-members [role="alert"]'),
+        })`)
+        return info?.path === '/eye-health-archive' && info?.hasMemberOption && !info?.hasMemberAlert
+      }, { timeoutMs, label })
+    }
+
+    await waitArchiveRendered('切换到 /eye-health-archive 且合成成员完成渲染')
     await evalJs('history.back()')
     await waitUntil(async () => {
       const info = await evalJs(`({
@@ -554,10 +581,7 @@ export async function runSmoke({
     }, { timeoutMs, label: '浏览器后退回 / 且保留草稿' })
 
     await evalJs('history.forward()')
-    await waitUntil(async () => (await evalJs('location.pathname')) === '/eye-health-archive', {
-      timeoutMs,
-      label: '浏览器前进回 /eye-health-archive',
-    })
+    await waitArchiveRendered('浏览器前进回 /eye-health-archive 且合成成员完成渲染')
     await evalJs('history.back()')
     await waitUntil(async () => {
       const info = await evalJs(`({
