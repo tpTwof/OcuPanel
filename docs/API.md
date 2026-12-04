@@ -97,7 +97,7 @@
 
 回复一律逐段流式返回（`Accept: application/x-ndjson`），不存在一次性 JSON 响应。
 
-事件依次为 `start`、若干 `delta`、一次 `done`。眼底分析可在正文之前收到 `progress_delta`，字段 `text` 是后端依据当前检查状态发出的进展增量。成功完成时，将进展按顺序拼接为 `assistant_message.meta.analysis_progress` 并随回复保存。历史详情、消息列表和会话导出均包含此字段。重放已完成消息时，进展随 `done` 返回。旧消息若缺少该字段，则没有可恢复的进展。失败时以 `error` 结束（HTTP 仍是 200）。`delta` 按顺序拼接就是保存的正文，客户端不需要再用 `done` 覆盖文字。
+事件依次为 `start`、若干 `delta`、一次 `done`。眼底分析可在正文之前收到 `progress_delta`，字段 `text` 是后端依据当前检查状态发出的进展增量。成功完成时，将进展按顺序拼接为 `assistant_message.meta.analysis_progress` 并随回复保存。历史详情、消息列表和会话导出均包含此字段。重放已完成消息时，进展随 `done` 返回。旧消息若缺少该字段，则没有可恢复的进展。失败时以 `error` 结束且不发 `done`（HTTP 仍是 200）；未预期异常同样以通用 500 `error` 结束，日志按模块约定脱敏且不暴露原文或内部细节。`delta` 按顺序拼接就是保存的正文，客户端不需要再用 `done` 覆盖文字。
 
 `done.data` 含 `session`、`user_message`、`assistant_message`、`messages`、`attachments`、`reminders`、`disclosure`。
 
@@ -113,7 +113,7 @@
 
 ## 4. 文件与聊天附件
 
-`POST /api/patient/sessions/{id}/attachments` 接收 multipart 的重复 `files` 字段。支持 PDF、DOCX、TXT、Markdown、CSV、JPEG 和 PNG。单个最多 10 MiB，每次最多 10 个、合计最多 25 MiB。上传和普通发送只保存与展示附件。建议轮可从本轮关联的文档提取可读文字。旧粘贴资料入口返回 410。
+`POST /api/patient/sessions/{id}/attachments` 接收 multipart 的重复 `files` 字段。支持 PDF、DOCX、TXT、Markdown、CSV、JPEG 和 PNG。单个最多 10 MiB，JPEG/PNG 最多 2400 万像素（超限返回 413 且整批不落库），每次最多 10 个、合计最多 25 MiB。上传和普通发送只保存与展示附件。建议轮可从本轮关联的文档提取可读文字。旧粘贴资料入口返回 410。
 
 上传成功后返回本会话的全部附件，每项含 `attachment_id`、`file_name`、`size_bytes`。发送消息时把这一轮要带的附件放进 `attachment_ids`，它会写进该条消息的 `meta.attachment_ids`，前端据此在消息气泡外显示图片或文件名。
 

@@ -21,7 +21,7 @@
 
 眼底分析入口包括兼容技能 `/fundus` 与各专项技能，前端通过 `GET /api/patient/fundus-skills` 读取当前开放入口与处理告知。第一层确认照片类型与画质，并绑定 `vision_model`；拦截时由 Agent 说明原因。配置 `FUNDUS_RESEARCH_ASSETS` 后，服务在校验 worker 心跳兼容（启用 `FUNDUS_WORKER_STALE_SECONDS` 时）后只登记所选技能内满足视野要求的任务，等待 worker，再在一条回复中展示结果。每个成功评分的项目显示原始分数、复核状态及评分说明。Agent 逐字输出核准的 Markdown 文案。处理期间，服务按已确认的检查阶段发送 `progress_delta`。检查单或报告截图会收到明确的换图说明。兼容入口的后台评分未完成时，Agent 按核准文案告知可以重试。聊天历史在保存最终回复时，将本轮已确认的检查进展同步写入助手消息的 `meta.analysis_progress`。历史与导出都读取这份记录。[聊天技能菜单](../../../docs/聊天输入框与技能菜单.md) · [专项技能和第二层结果接口](../../../docs/眼底分析/第二层模型检查.md#接口与结果)
 
-模型调用在写事务外完成，保存前复核生成状态。同一会话与 `client_message_id` 的成功重试复用已保存结果，并回放一次正文。NDJSON 使用 `start`、`delta`、`done`，失败时以 `error` 结束。
+模型调用在写事务外完成，保存前复核生成状态。同一会话与 `client_message_id` 的成功重试复用已保存结果，并回放一次正文。NDJSON 使用 `start`、`delta`、`done`，失败时以 `error` 结束且不发 `done`；未预期异常返回通用 500 `error` 事件，日志仅记录脱敏错误类型，不吞取消信号。
 
 `delta` 按顺序拼接就是保存的正文，`done` 不再覆盖文字。建议与追问的区分只看五段段名是否按顺序出现（`agent.is_advice`），不比对内容。
 

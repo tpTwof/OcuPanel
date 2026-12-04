@@ -9,7 +9,7 @@
 
 ## 账号隔离检查
 
-服务运行时执行，退出码 0 表示全部通过：
+本地后端运行且使用临时或测试库时执行（无需配置或调用真实模型），退出码 0 表示全部通过：
 
 ```powershell
 .\.venv\Scripts\python.exe tools\check_isolation.py --base http://127.0.0.1:8000

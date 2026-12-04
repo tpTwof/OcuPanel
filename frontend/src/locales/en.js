@@ -1201,4 +1201,6 @@ export default {
   "关闭预览": "Close preview",
   "正在加载页面…": "Loading page…",
   "页面加载失败，请重试。": "Could not load the page. Please try again.",
+  "回复生成失败，请稍后重试。": "Could not generate a reply. Please try again later.",
+  "图片超过 2400 万像素": "Image exceeds 24 megapixels.",
 }
