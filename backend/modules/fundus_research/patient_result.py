@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 from core import config
 
 from . import amd, glaucoma, pathologic_myopia, retinitis_pigmentosa
-from .catalog import PROMPT_TASKS, label_for, required_views_for
+from .catalog import PROMPT_TASKS, label_for
 from .flair import MODEL_REVISION, PREPROCESS_VERSION
 from .linear_probe import PROBE_THRESHOLD, PROBE_VERSION
 from .service import TASK, TASK_VERSION
@@ -27,12 +27,6 @@ PatientSignal = Literal[
     "trial_inconclusive",
     "threshold_pending",
 ]
-
-SIGNAL_ALIASES: dict[str, PatientSignal] = {
-    "meets_threshold": "trial_review_suggested",
-    "unresolved": "trial_inconclusive",
-    "below_threshold": "signal_not_detected",
-}
 
 ALL_TASKS = Literal[
     TASK,
@@ -84,7 +78,7 @@ class PatientRelease(BaseModel):
                 raise ValueError(f"{spec.label}须使用对应模型版本并检查必要视野")
             return self
         if self.task_version not in {TASK_VERSION, PROBE_VERSION}:
-            raise ValueError("患者发布任务和版本不匹配")
+            raise ValueError("发布任务和版本不匹配")
         if self.task_version == PROBE_VERSION and (
             self.threshold != PROBE_THRESHOLD or set(self.required_views) != {"macula", "optic_disc"}
         ):
@@ -139,7 +133,7 @@ def score_threshold(task_version: str, release: PatientRelease | None) -> float 
 
 def classify_signal(score: float, threshold: float | None, task_version: str,
                     release: PatientRelease | None = None) -> PatientSignal:
-    """Canonical unified status vocabulary across CLI status, chat replies, and metadata."""
+    """Unified status vocabulary shared by web chat, message meta, and CLI status."""
     if threshold is None:
         return "threshold_pending"
     if task_version == PROBE_VERSION:
@@ -149,35 +143,26 @@ def classify_signal(score: float, threshold: float | None, task_version: str,
     return "trial_review_suggested" if score >= threshold else "trial_inconclusive"
 
 
-def patient_score_visible(threshold: float | None) -> bool:
-    """Whether raw model scores may be shown to patients."""
-    if threshold is not None:
-        return True
-    return config.FUNDUS_PATIENT_VISIBILITY == "patient_trial"
+def _score_method(task_version: str) -> str:
+    if task_version == PROBE_VERSION:
+        return "冻结的线性分类器对 FLAIR 图像特征进行加权求和并加上截距。分数越高，分类器对目标影像特征的响应越强。"
+    return "FLAIR 计算照片与目标描述、对照描述的匹配分数，再用目标分减去对照分。正值表示更贴近目标描述，负值表示更贴近对照描述。"
 
 
 def trial_reply(label: str, score: float, threshold: float | None, *,
-                expose_uncalibrated_score: bool | None = None) -> str:
-    show_raw = patient_score_visible(threshold) if expose_uncalibrated_score is None else expose_uncalibrated_score
-    if threshold is None and not show_raw:
-        return (
-            f"AI 试用结果 · {label}。照片已完成研发模型的影像特征计算；"
-            "该项目的临床复核阈值尚在独立验证中，当前不向患者展示未标定的原始分数，"
-            "也不能据此判断或排除相关病变。"
-        )
-    displayed_score = f"{score:.4f}"
+                task_version: str) -> str:
     if threshold is None:
-        comparison = "复核阈值待定，本次只展示模型评分。"
+        comparison = "复核阈值待定，本次仅提供评分。"
     else:
-        displayed_threshold = f"{threshold:.4f}"
-        if float(displayed_score) == float(displayed_threshold) and score != threshold:
-            displayed_score, displayed_threshold = repr(score), repr(threshold)
         outcome = ("达到复核阈值，提示值得眼科医生复核。" if score >= threshold
                    else "未达到复核阈值，本次仍无法据此排除相关病变。")
-        comparison = f"复核阈值 {displayed_threshold}。{outcome}"
+        comparison = f"复核阈值 `{threshold!r}`。{outcome}"
     return (
-        f"AI 试用结果 · {label}。影像评分 {displayed_score}，{comparison}"
-        "分数越高，表示照片越符合该项目的目标影像特征。分数没有患病概率的含义。"
+        f"**AI 试用结果 · {label}**\n\n"
+        f"- 原始影像评分：`{score!r}`\n"
+        f"- 复核状态：{comparison}\n"
+        f"- 分数说明：{_score_method(task_version)}"
+        "评分仅用于同一项目内的影像分析，无法据此判断患病概率或病变严重程度。"
     )
 
 
@@ -185,22 +170,17 @@ def interpret(job, release: PatientRelease | None) -> dict | None:
     score = job["score"]
     if score is None or not isfinite(score):
         return None
-    threshold = score_threshold(job["task_version"], release)
-    signal = classify_signal(score, threshold, job["task_version"], release)
-    visible = patient_score_visible(threshold)
+    task_version = job["task_version"]
+    threshold = score_threshold(task_version, release)
+    signal = classify_signal(score, threshold, task_version, release)
     label = label_for(job["task"])
     result = {
         "research_status": signal,
-        "approved_reply": trial_reply(label, score, threshold, expose_uncalibrated_score=visible),
-        "score": score if visible else None,
+        "task_version": task_version,
+        "approved_reply": trial_reply(label, score, threshold, task_version=task_version),
+        "score": score,
         "threshold": threshold,
     }
     if release:
         result.update(release_id=release.release_id, release_fingerprint=release.fingerprint)
     return result
-
-
-def task_has_active_threshold(task: str) -> bool:
-    if load_patient_release(task) is not None:
-        return True
-    return task == TASK and config.FUNDUS_RESEARCH_LINEAR_PROBE

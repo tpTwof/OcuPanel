@@ -58,7 +58,7 @@
 | --- | --- |
 | `GET /api/patient/sessions` | 查询当前账号问询历史 |
 | `GET /api/patient/sessions/{id}` | 恢复会话、消息和附件 |
-| `GET /api/patient/fundus-skills` | 查询当前环境对患者开放的眼底分析技能清单、可见性模式与在线视觉核验告知 |
+| `GET /api/patient/fundus-skills` | 查询当前环境开放的眼底分析技能清单与在线视觉核验告知 |
 | `POST /api/patient/sessions/{id}/reminders` | 保存提醒，接收 `due_text`、`note`、`source_kind`、`source_text` |
 | `POST /api/patient/sessions/{id}/summary?advice_message_id=...` | 把该建议的全文存为摘要，同一消息重复请求复用快照。兼容 GET |
 | `GET /api/patient/personal` | 读取当前账号保存的提醒和摘要 |
@@ -97,7 +97,7 @@
 
 回复一律逐段流式返回（`Accept: application/x-ndjson`），不存在一次性 JSON 响应。
 
-事件依次为 `start`、若干 `delta`、一次 `done`。眼底分析可在正文之前收到 `progress_delta`，字段 `text` 是后端依据当前检查状态发出的进展增量。进展不写入历史，重放已完成消息时只重放正文。失败时以 `error` 结束（HTTP 仍是 200）。`delta` 按顺序拼接就是保存的正文，客户端不需要再用 `done` 覆盖文字。
+事件依次为 `start`、若干 `delta`、一次 `done`。眼底分析可在正文之前收到 `progress_delta`，字段 `text` 是后端依据当前检查状态发出的进展增量。成功完成时，将进展按顺序拼接为 `assistant_message.meta.analysis_progress` 并随回复保存。历史详情、消息列表和会话导出均包含此字段。重放已完成消息时，进展随 `done` 返回。旧消息若缺少该字段，则没有可恢复的进展。失败时以 `error` 结束（HTTP 仍是 200）。`delta` 按顺序拼接就是保存的正文，客户端不需要再用 `done` 覆盖文字。
 
 `done.data` 含 `session`、`user_message`、`assistant_message`、`messages`、`attachments`、`reminders`、`disclosure`。
 
@@ -105,7 +105,7 @@
 - `assistant_message.kind` 为 `conversation` 且 `meta.advice_pending` 为 `true` 时，这条是追问；一轮只问一个问题，下一条消息自动按建议流程处理。
 - `assistant_message.meta.degraded` 为 `true` 时，本轮有只读资料暂时没取到，回答基于已有信息；前端可提示「部分资料暂未获取」，摘要与导出保留该标记。
 
-同一 `client_message_id` 的重复请求会回放已保存的正文；内容不同时在流内返回 `error`（`status` 409）。正在生成中的同一 ID 同样以 `error` 返回 409；如果那一轮超过 `CHAT_TURN_STALE_SECONDS`（默认 90 秒）没有推进，重发会接管重跑而不是继续报冲突。
+同一 `client_message_id` 的重复请求会回放已保存的正文，并在 `done` 返回原消息和元数据。内容不同时在流内返回 `error`（`status` 409）。正在生成中的同一 ID 同样以 `error` 返回 409；如果那一轮超过 `CHAT_TURN_STALE_SECONDS`（默认 90 秒）没有推进，重发会接管重跑而不是继续报冲突。
 
 ### 3.3 恢复窗口消息
 
@@ -121,7 +121,7 @@ OCR 与眼底分析会按附件（OCR 按页）记录处理步骤；同一会话
 
 `GET /api/files/attachments/{id}/content` 原样返回附件字节，媒体类型按扩展名给出（`image/png`、`application/pdf` 等），鉴权与删除接口一致：非所属账号 404。前端用它渲染图片缩略图，文档仍只显示文件名。删除未发送的附件用 `DELETE /api/files/attachments/{id}`。
 
-发送 `skill=ocr` 时可关联 JPEG、PNG 或 PDF。图片固定第 1 页，PDF 默认第 1 页，正文可指定「第 2 页」或 `page 2`。眼底分析技能须关联一张 JPEG 或 PNG。兼容入口为 `fundus`，专项入口为 `fundus_vascular`、`fundus_optic_disc`、`fundus_macular`、`fundus_myopia` 和 `fundus_peripheral`。放行后只登记所选技能范围内符合视野要求的任务。评分、阈值和状态在同一条最终回复中展示。技能校验账号和会话归属，Agent 经 NDJSON 返回结果。[技能工具字段](眼底分析/接口文档.md#聊天附件与-agent-工具) · [专项范围及患者结果字段](眼底分析/第二层模型检查.md#接口与结果)
+发送 `skill=ocr` 时可关联 JPEG、PNG 或 PDF。图片固定第 1 页，PDF 默认第 1 页，正文可指定「第 2 页」或 `page 2`。眼底分析技能须关联一张 JPEG 或 PNG。兼容入口为 `fundus`，专项入口为 `fundus_vascular`、`fundus_optic_disc`、`fundus_macular`、`fundus_myopia` 和 `fundus_peripheral`。放行后只登记所选技能范围内符合视野要求的任务。成功评分的项目在同一条最终回复中展示原始分数、评分说明和阈值状态。Agent 逐字输出核准文案，保留数字、标点、换行与 Markdown 标记。技能校验账号和会话归属，Agent 经 NDJSON 返回结果。[技能工具字段](眼底分析/接口文档.md#聊天附件与-agent-工具) · [专项范围及患者结果字段](眼底分析/第二层模型检查.md#接口与结果)
 
 ## 5. 聊天列表操作（已实现）
 
@@ -660,7 +660,7 @@ curl -X POST http://127.0.0.1:8000/api/patient/sessions/s1/messages/turn1/cancel
 
 #### 7.6.2 导出单次问询
 
-`GET /api/patient/sessions/{session_id}/export` 返回 200 和 `application/json`，支持普通及归档问询。无请求字段。服务端读取同一时点的已保存数据，使用 `Cache-Control: no-store`。对象不可见返回 404。
+`GET /api/patient/sessions/{session_id}/export` 返回 200 和 `application/json`，支持普通及归档问询。无请求字段。服务端读取同一时点的已保存数据，使用 `Cache-Control: no-store`。对象不可见返回 404。已保存的眼底分析进展位于 `session.messages[*].meta.analysis_progress`。
 
 | 响应字段 | 类型 | 说明 |
 | --- | --- | --- |

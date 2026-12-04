@@ -150,8 +150,6 @@ class AttachmentResearchTests(ApiTestCase):
 
         client.stream_reply.side_effect = reply
         with patch("core.config.FUNDUS_RESEARCH_ASSETS", "assets"), patch(
-            "core.config.FUNDUS_PATIENT_VISIBILITY", "patient_trial",
-        ), patch(
             "modules.chat.service.platform_client", return_value=client,
         ), patch(
             "modules.chat.service.wait_for_research", side_effect=process,
@@ -164,16 +162,28 @@ class AttachmentResearchTests(ApiTestCase):
         events = [json.loads(line) for line in response.text.splitlines()]
         self.assertEqual([event["type"] for event in events], ["start", "progress_delta", "progress_delta",
                                                              "delta", "done"])
-        self.assertEqual("".join(event["text"] for event in events if event["type"] == "progress_delta"),
+        progress = "".join(event["text"] for event in events if event["type"] == "progress_delta")
+        self.assertEqual(progress,
                          "已收到照片，正在确认它是否为单眼彩色眼底原图。"
                          "已确认是单眼彩色眼底照，正在检查画质和眼底可见范围。")
-        expected = trial_reply("糖网相关影像信号", .42, None, expose_uncalibrated_score=True)
+        expected = trial_reply("糖网相关影像信号", .42, None, task_version=TASK_VERSION)
         self.assertEqual(captured["skill_results"], [{"research_status": "threshold_pending", "approved_reply": expected}])
         saved = events[-1]["data"]["assistant_message"]
         self.assertEqual(saved["text"], events[-2]["text"])
         self.assertEqual(saved["meta"]["fundus_result"]["score"], .42)
         self.assertIsNone(saved["meta"]["fundus_result"]["threshold"])
-        self.assertNotIn("正在确认", json.dumps(saved, ensure_ascii=False))
+        self.assertEqual(saved["meta"]["analysis_progress"], progress)
+        self.assertNotIn("正在确认", saved["text"])
+
+        session_url = f"/api/patient/sessions/{self.session}"
+        history = self.client.get(session_url, headers=self.headers)
+        self.assertEqual(history.status_code, 200)
+        self.assertEqual(history.json()["messages"][-1], saved)
+        self.assertEqual(history.json()["transcript"][-1]["meta"]["analysis_progress"], progress)
+
+        exported = self.client.get(f"{session_url}/export", headers=self.headers)
+        self.assertEqual(exported.status_code, 200)
+        self.assertEqual(exported.json()["session"]["messages"][-1], saved)
 
     def _released_chat_client(self, release_path: Path, *, task_version=TASK_VERSION, threshold=.42):
         release = {
@@ -304,8 +314,6 @@ class AttachmentResearchTests(ApiTestCase):
 
         with patch("core.config.FUNDUS_RESEARCH_ASSETS", "assets"), patch(
             "core.config.FUNDUS_RESEARCH_LINEAR_PROBE", True,
-        ), patch(
-            "core.config.FUNDUS_PATIENT_VISIBILITY", "patient_trial",
         ), patch("modules.chat.service.platform_client", return_value=client):
             for skill, task, version, views in cases:
                 for view_status in ("adequate", "missing", "uncertain", "unexpected_output"):
@@ -329,7 +337,7 @@ class AttachmentResearchTests(ApiTestCase):
                             self.assertIn("普通中央眼底照输出 missing", client.vision.call_args.args[0])
                         message = events[-1]["data"]["assistant_message"]["text"]
                         if view_status == "adequate":
-                            self.assertIn("影像评分 0.3300", message)
+                            self.assertIn("原始影像评分：`0.33`", message)
                             self.assertEqual(jobs.status(*ref, task=task)["status"], "completed")
                         else:
                             expected = (f"照片未清楚显示{views}" if view_status == "missing"
@@ -367,7 +375,7 @@ class AttachmentResearchTests(ApiTestCase):
                     self.assertEqual(replay, [event for event in events if event["type"] != "progress_delta"])
                     self.assertEqual(client.vision.call_count, vision_calls)
 
-                expected = trial_reply("糖网相关影像信号", score, .42)
+                expected = trial_reply("糖网相关影像信号", score, .42, task_version=TASK_VERSION)
                 self.assertEqual(events[-2], {"type": "delta", "text": expected})
                 message = events[-1]["data"]["assistant_message"]
                 self.assertEqual(message["text"], expected)
@@ -427,7 +435,9 @@ class AttachmentResearchTests(ApiTestCase):
                         events = self._fundus_events(attachment, signal)
                     self.assertEqual(events[-1]["type"], "done")
                     message = events[-1]["data"]["assistant_message"]
-                    self.assertEqual(message["text"], trial_reply("糖网相关影像信号", score, PROBE_THRESHOLD))
+                    expected = trial_reply("糖网相关影像信号", score, PROBE_THRESHOLD, task_version=PROBE_VERSION)
+                    self.assertEqual(message["text"], expected)
+                    self.assertIn("加权求和并加上截距", message["text"])
                     shown = message["meta"]["fundus_result"]
                     self.assertNotIn("release_id", shown)
                     result = jobs.status(*ref)
@@ -462,7 +472,8 @@ class AttachmentResearchTests(ApiTestCase):
 
                     with patch("modules.chat.service.wait_for_research", side_effect=process):
                         events = self._fundus_events(attachment, signal)
-                    self.assertEqual(events[-2]["text"], trial_reply("糖网相关影像信号", score, PROBE_THRESHOLD))
+                    expected = trial_reply("糖网相关影像信号", score, PROBE_THRESHOLD, task_version=PROBE_VERSION)
+                    self.assertEqual(events[-2]["text"], expected)
                     result = events[-1]["data"]["assistant_message"]["meta"]["fundus_result"]
                     self.assertEqual(result["signal"], signal)
                     self.assertEqual(result["score"], score)
@@ -491,8 +502,6 @@ class AttachmentResearchTests(ApiTestCase):
         client.stream_reply.side_effect = reply
         with patch("core.config.FUNDUS_RESEARCH_LINEAR_PROBE", True), patch(
             "core.config.FUNDUS_RESEARCH_GLAUCOMA", True,
-        ), patch(
-            "core.config.FUNDUS_PATIENT_VISIBILITY", "patient_trial",
         ), patch("core.config.FUNDUS_GLAUCOMA_PATIENT_RELEASE", str(glaucoma_path)):
             for scenario, regions in (("both", ["adequate"]), ("disc_only", ["missing", "adequate"]),
                                       ("neither", ["missing", "missing"]), ("glaucoma_failed", ["adequate"]),
@@ -522,22 +531,24 @@ class AttachmentResearchTests(ApiTestCase):
                     self.assertEqual(events[-1]["type"], "done")
                     message = events[-1]["data"]["assistant_message"]
                     if scenario == "both":
-                        self.assertIn("影像评分 0.4200", message["text"])
-                        self.assertIn("影像评分 0.1000，复核阈值 0.3000", message["text"])
+                        self.assertIn("原始影像评分：`0.42`", message["text"])
+                        self.assertIn("原始影像评分：`0.1`", message["text"])
+                        self.assertIn("复核阈值 `0.3`", message["text"])
                         self.assertIn("未达到复核阈值", message["text"])
                         self.assertEqual([row["task"] for row in message["meta"]["fundus_results"]],
                                          [TASK, glaucoma.TASK])
                     elif scenario == "disc_only":
                         self.assertIn("照片未清楚显示本次检查需要的眼底区域", message["text"])
-                        self.assertIn("影像评分 0.1000", message["text"])
+                        self.assertIn("原始影像评分：`0.1`", message["text"])
                         self.assertEqual(jobs.status(*ref)["status"], "not_submitted")
                     elif scenario == "glaucoma_failed":
-                        self.assertIn("影像评分 0.4200", message["text"])
+                        self.assertIn("原始影像评分：`0.42`", message["text"])
                         self.assertIn("青光眼相关视盘影像信号。本次未能完成评分", message["text"])
                         self.assertEqual(jobs.status(*ref, task=glaucoma.TASK)["status"], "failed")
                         self.assertNotIn("fundus_results", message["meta"])
                     elif scenario == "unreleased":
-                        self.assertIn("青光眼相关视盘影像信号。影像评分 0.1000，复核阈值待定", message["text"])
+                        self.assertIn("**AI 试用结果 · 青光眼相关视盘影像信号**", message["text"])
+                        self.assertIn("原始影像评分：`0.1`\n- 复核状态：复核阈值待定", message["text"])
                         self.assertEqual(message["text"].count("影像评分"), 2)
                         shown = message["meta"]["fundus_results"][-1]
                         with patch("core.config.FUNDUS_GLAUCOMA_PATIENT_RELEASE", ""):
@@ -566,9 +577,9 @@ class AttachmentResearchTests(ApiTestCase):
                 def reply(messages, *, on_text, **_kwargs):
                     self.assertIsNone(on_text)
                     if scenario == "rewritten":
-                        return trial_reply("糖网相关影像信号", .30, .42)
+                        return trial_reply("糖网相关影像信号", .30, .42, task_version=TASK_VERSION)
                     path.write_text("{}", encoding="utf-8")
-                    return trial_reply("糖网相关影像信号", .50, .42)
+                    return trial_reply("糖网相关影像信号", .50, .42, task_version=TASK_VERSION)
 
                 client.stream_reply.side_effect = reply
                 with patch("modules.chat.service.wait_for_research", side_effect=process):

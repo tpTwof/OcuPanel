@@ -53,7 +53,7 @@ class FundusGovernanceAndSkillsTests(ApiTestCase):
         self.assertEqual(res.status_code, 201)
         return res.json()["attachments"][-1]["attachment_id"]
 
-    def test_fundus_skills_endpoint_requires_auth_and_reflects_visibility_and_heartbeat(self):
+    def test_fundus_skills_endpoint_requires_auth_and_reflects_allowlist_and_heartbeat(self):
         unauth = self.client.get("/api/patient/fundus-skills")
         self.assertEqual(unauth.status_code, 401)
 
@@ -67,14 +67,13 @@ class FundusGovernanceAndSkillsTests(ApiTestCase):
         self.assertFalse(body["skills"][0]["second_layer_ready"])
         self.assertIn("在线视觉模型", body["online_vision_disclosure"])
 
-        # With assets + hidden visibility + linear probe, only calibrated skills appear.
-        with patch("core.config.FUNDUS_RESEARCH_ASSETS", "assets"), patch(
-            "core.config.FUNDUS_PATIENT_VISIBILITY", "hidden",
-        ), patch("core.config.FUNDUS_RESEARCH_LINEAR_PROBE", True):
-            hidden_body = self.client.get("/api/patient/fundus-skills", headers=self.headers).json()
-        self.assertEqual([s["id"] for s in hidden_body["skills"]], ["fundus", "fundus_vascular"])
+        with patch("core.config.FUNDUS_RESEARCH_ASSETS", "assets"):
+            enabled_body = self.client.get("/api/patient/fundus-skills", headers=self.headers).json()
+        self.assertEqual([s["id"] for s in enabled_body["skills"]], [
+            "fundus", "fundus_vascular", "fundus_optic_disc", "fundus_macular", "fundus_myopia", "fundus_peripheral",
+        ])
 
-        # Explicit allowlist overrides visibility.
+        # The environment can select which skills to expose.
         with patch("core.config.FUNDUS_RESEARCH_ASSETS", "assets"), patch(
             "core.config.FUNDUS_ENABLED_SKILLS", ("fundus", "fundus_macular"),
         ):
@@ -96,7 +95,7 @@ class FundusGovernanceAndSkillsTests(ApiTestCase):
             self.assertEqual([s["id"] for s in with_worker["skills"]],
                              ["fundus", "fundus_vascular", "fundus_macular"])
 
-    def test_default_research_only_visibility_redacts_uncalibrated_raw_scores_from_patients(self):
+    def test_web_chat_displays_and_persists_raw_score_without_threshold(self):
         attachment = self._upload()
         client = Mock(model="vision-v1")
         client.vision.side_effect = ["fundus", '{"quality":"good","issues":[]}', "adequate"]
@@ -115,28 +114,31 @@ class FundusGovernanceAndSkillsTests(ApiTestCase):
             return wait_for_research(*args, **kwargs)
 
         with patch("core.config.FUNDUS_RESEARCH_ASSETS", "assets"), patch(
-            "core.config.FUNDUS_PATIENT_VISIBILITY", "research_only",
-        ), patch("modules.chat.service.platform_client", return_value=client), patch(
+            "modules.chat.service.platform_client", return_value=client,
+        ), patch(
             "modules.chat.service.wait_for_research", side_effect=process,
         ):
             res = self.client.post(
                 f"/api/patient/sessions/{self.session}/messages",
                 headers=self.headers,
-                json={"skill": "fundus_macular", "attachment_ids": [attachment], "client_message_id": "redact-amd"},
+                json={"skill": "fundus_macular", "attachment_ids": [attachment], "client_message_id": "score-amd"},
             )
             local_status = jobs.status(self.owner, self.session, attachment, task=amd.TASK)
 
         events = [json.loads(line) for line in res.text.splitlines()]
         self.assertEqual(events[-1]["type"], "done")
         msg = events[-1]["data"]["assistant_message"]
-        self.assertIn("当前不向患者展示未标定的原始分数", msg["text"])
-        self.assertNotIn("-0.3636", msg["text"])
-        self.assertNotIn("影像评分", msg["text"])
+        self.assertIn("**AI 试用结果 ·", msg["text"])
+        self.assertIn("原始影像评分：`-0.363629`", msg["text"])
+        self.assertIn("复核阈值待定", msg["text"])
+        self.assertIn("目标分减去对照分", msg["text"])
+        self.assertIn("患病概率或病变严重程度", msg["text"])
         record = msg["meta"]["fundus_results"][0]
         self.assertEqual(record["signal"], "threshold_pending")
-        self.assertIsNone(record["score"])
-        # Local researcher CLI status still retains full numerical precision.
-        self.assertAlmostEqual(local_status["score"], -0.363629)
+        self.assertIsNone(record["threshold"])
+        self.assertEqual(record["task_version"], amd.VERSION)
+        self.assertEqual(record["score"], -0.363629)
+        self.assertEqual(local_status["score"], record["score"])
         self.assertEqual(local_status["signal"], "threshold_pending")
 
     def test_missing_or_mismatched_worker_heartbeat_returns_unavailable_immediately(self):

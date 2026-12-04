@@ -108,7 +108,7 @@ export default {
   "周边视网膜分析": "Peripheral retinal analysis",
   "上传能看清周边视网膜的彩色眼底照": "Upload a color fundus photo that clearly shows the retinal periphery",
   "上传能看清中周边视网膜的彩色眼底照进行分析": "Upload a color fundus photo clearly showing the mid-peripheral retina",
-  "照片类型、画质与解剖区域可见性由平台在线视觉模型辅助核验；放行后的专项影像分析在服务端模型执行。附件按账号留存期（365 天）保管，可随时删除。": "Photo type, image quality, and anatomical view visibility are checked by the platform's online vision model; approved photos undergo task analysis on the server model. Attachments are kept per your account retention period (365 days) and can be deleted anytime.",
+  "照片类型、画质与解剖区域可见性由平台在线视觉模型辅助核验；放行后的专项影像分析由服务端 FLAIR 模型执行，并展示原始评分。附件按账号留存期（365 天）保管，可随时删除。": "The platform's online vision model checks photo type, image quality, and which eye structures are visible. The server's FLAIR model analyzes approved photos and displays the raw score. Attachments are retained for 365 days and can be deleted at any time.",
   "发送消息": "Send a message",
   "消息": "Message",
   "输入消息…": "Type a message…",

@@ -53,18 +53,18 @@ class MeasuredClient(LLMClient):
 
 class MeasuredTools(TurnTools):
     # Skills run before the Agent and do not emit LangChain tool callbacks.
-    def inspect_image(self, attachment_id):
-        return self._measure("inspect_image", super().inspect_image, attachment_id)
+    def inspect_image(self, attachment_id, **options):
+        return self._measure("inspect_image", super().inspect_image, attachment_id, **options)
 
     def ocr(self, attachment_id, page=1):
         return self._measure("ocr", super().ocr, attachment_id, page)
 
-    def _measure(self, name, execute, *args):
+    def _measure(self, name, execute, *args, **options):
         trace = self.client.trace
         call_id = uuid4()
         trace.on_tool_start({}, "", run_id=call_id, name=name)
         try:
-            result = execute(*args)
+            result = execute(*args, **options)
         except Exception as error:
             trace.on_tool_error(error, run_id=call_id)
             raise

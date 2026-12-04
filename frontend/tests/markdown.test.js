@@ -115,6 +115,23 @@ test('标签只当文字，不会被当成 HTML 渲染', async () => {
   assert.ok(html.includes('&lt;script&gt;'), html)
 })
 
+test('眼底回复逐项渲染原始评分、阈值状态及说明', async () => {
+  const Markdown = (await loadComponent()).default
+  const html = renderToStaticMarkup(createElement(Markdown, {
+    text: [
+      '**AI 试用结果 · 年龄相关黄斑变性影像信号**',
+      '',
+      '- 原始影像评分：`-0.363629`',
+      '- 复核状态：复核阈值待定，本次仅提供评分。',
+      '- 分数说明：FLAIR 用目标分减去对照分。',
+    ].join('\n'),
+  }))
+  assert.ok(html.includes('<strong>AI 试用结果 · 年龄相关黄斑变性影像信号</strong>'), html)
+  assert.ok(html.includes('<code>-0.363629</code>'), html)
+  assert.match(html, /<li>复核状态：复核阈值待定/)
+  assert.match(html, /<li>分数说明：FLAIR/)
+})
+
 test('空文本不渲染任何块', async () => {
   const Markdown = (await loadComponent()).default
   assert.equal(renderToStaticMarkup(createElement(Markdown, { text: '' })), '<div class="markdown"></div>')

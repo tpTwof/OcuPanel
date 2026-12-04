@@ -102,23 +102,28 @@ test('没有附件的消息照旧只显示正文', async () => {
   ], [])
   assert.ok(html.includes('眼睛有点干'), html.slice(0, 400))
   assert.equal(html.includes('message-attachments'), false)
+  assert.equal(html.includes('chat-analysis-toggle'), false)
 })
 
-test('眼底阈值待定回复保留 AI 生成标识且不泄露未标定原始分数', async () => {
+test('眼底阈值待定回复同时显示原始评分和 AI 生成标识', async () => {
   const view = await loadView()
-  const text = '黄斑分析\n\nAI 试用结果 · 年龄相关黄斑变性影像信号。照片已完成研发模型的影像特征计算；该项目的临床复核阈值尚在独立验证中，当前不向患者展示未标定的原始分数，也不能据此判断或排除相关病变。'
+  const text = '黄斑分析\n\n**AI 试用结果 · 年龄相关黄斑变性影像信号**\n\n- 原始影像评分：`-0.363629`\n- 复核状态：复核阈值待定，本次仅提供评分。'
   const html = render(view.default, [
     { id: 'user-1', role: 'user', text: '/fundus_macular', meta: { attachment_ids: ['img-1'] } },
     {
       id: 'assistant-1', role: 'assistant', kind: 'conversation', text,
       meta: {
         attachment_skill: 'fundus_macular',
-        fundus_results: [{ task: 'amd_macular_findings', signal: 'threshold_pending', score: null, threshold: null }],
+        analysis_progress: '已收到照片，正在确认它是否为单眼彩色眼底原图。',
+        fundus_results: [{ task: 'amd_macular_findings', signal: 'threshold_pending', score: -0.363629, threshold: null }],
       },
     },
   ], [ATTACHMENTS[0]])
   assert.ok(html.includes('AI 试用结果'))
   assert.ok(html.includes('回复由 AI 生成，仅供健康信息与就医准备。'))
-  assert.ok(html.includes('当前不向患者展示未标定的原始分数'))
-  assert.equal(html.includes('影像评分'), false)
+  assert.ok(html.includes('复核阈值待定'))
+  assert.ok(html.includes('<code>-0.363629</code>'))
+  assert.match(html, /aria-expanded="false"[^>]*><span>分析过程<\/span>/)
+  assert.ok(html.includes('已收到照片，正在确认它是否为单眼彩色眼底原图。'))
+  assert.ok(html.indexOf('chat-analysis-toggle') < html.lastIndexOf('chat-bubble'))
 })

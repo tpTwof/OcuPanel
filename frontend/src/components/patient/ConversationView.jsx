@@ -25,7 +25,7 @@ export default function ConversationView({
   const [text, setText] = useState('')
   const [skillError, setSkillError] = useState('')
   const [pending, setPending] = useState(null)
-  const [analysisByMessage, setAnalysisByMessage] = useState({})
+  const [expandedAnalysis, setExpandedAnalysis] = useState({})
   // 已点过"继续"的未完成轮：不重复提示，等下一轮结果覆盖。
   const [resumed, setResumed] = useState(null)
   // 选好但还没发送的附件：先留在输入框里，可以逐个移除。
@@ -80,7 +80,6 @@ export default function ConversationView({
     setStarted(true)
     setPending({ label, text: '', analysis: '', expanded: true })
     analysisExpanded.current = null
-    let analysis = ''
     // 附件先离开输入框，进入待发气泡；失败再放回去，别让用户以为已经发出去了。
     if (attachments.length) {
       setDraft((previous) => previous.filter((item) => !attachments.includes(item)))
@@ -90,14 +89,10 @@ export default function ConversationView({
       const ok = await onMessage({ ...payload, client_message_id: payload.client_message_id || newMessageId() }, (event) => {
         if (event.type === 'delta') setPending((reply) => ({ ...reply, text: reply.text + event.text }))
         if (event.type === 'progress_delta') {
-          analysis += event.text
-          setPending((reply) => ({ ...reply, analysis }))
+          setPending((reply) => ({ ...reply, analysis: reply.analysis + event.text }))
         }
-        if (event.type === 'done' && analysis.trim()) {
-          setAnalysisByMessage((current) => ({
-            ...current,
-            [event.data.assistant_message.id]: { text: analysis.trim(), expanded: analysisExpanded.current ?? false },
-          }))
+        if (event.type === 'done' && analysisExpanded.current) {
+          setExpandedAnalysis((current) => ({ ...current, [event.data.assistant_message.id]: true }))
         }
       })
       // 这一轮没发出去（比如输入被拒绝），退回欢迎页，别把用户留在空对话里。
@@ -256,15 +251,14 @@ export default function ConversationView({
                 // 建议由后端按模板段名判定，前端只看 kind。
                 const advice = assistant && message.kind === 'advice'
                 const attached = attachmentsOfMessage(message, files)
-                const analysis = assistant ? analysisByMessage[message.id] : null
+                const analysis = assistant ? message.meta?.analysis_progress : null
                 return <li className={`message message-${message.role}`} key={message.id}>
                   <span className="visually-hidden">{assistant ? t('AI 眼科助手') : t('患者')}</span>
                   <AttachmentItems items={attached} className="message-attachments" />
-                  {analysis ? <AnalysisProgress {...analysis} complete onToggle={(expanded) => {
-                    setAnalysisByMessage((current) => ({
-                      ...current, [message.id]: { ...current[message.id], expanded },
-                    }))
-                  }} /> : null}
+                  {analysis ? <AnalysisProgress text={analysis} complete expanded={Boolean(expandedAnalysis[message.id])}
+                    onToggle={(expanded) => {
+                      setExpandedAnalysis((current) => ({ ...current, [message.id]: expanded }))
+                    }} /> : null}
                   <div className="chat-bubble">
                     {message.text ? <Markdown className="message-text" text={message.text} /> : null}
                     {message.status === 'failed' ? <p className="error">{t('本条消息处理失败。')}</p> : null}

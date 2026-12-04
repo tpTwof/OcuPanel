@@ -298,7 +298,14 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
             original_question=payload.text,
             referenced_question=reference["text"] if reference and reference["role"] == "user" else "",
         )
-        progress = on_progress if is_fundus else None
+        progress_chunks: list[str] = []
+
+        def report_progress(text: str) -> None:
+            progress_chunks.append(text)
+            if on_progress:
+                on_progress(text)
+
+        progress = report_progress if is_fundus else None
         patient_result = None
         additional_results = []
         approved_reply = None
@@ -365,7 +372,8 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
                     )
                 saved = _save_reply(session, payload, digest, text, attachments, advice,
                                     degraded=policy.degraded, run_id=run_id, patient_result=patient_result,
-                                    additional_results=additional_results)
+                                    additional_results=additional_results,
+                                    analysis_progress="".join(progress_chunks))
         if not cancelled:
             if approved_reply and on_text:
                 on_text(text)
@@ -397,7 +405,7 @@ def _fundus_release_record(result: dict) -> dict | None:
         "threshold": result.pop("threshold"),
         "job_id": result.pop("research_job_id"),
     }
-    for key in ("release_id", "release_fingerprint"):
+    for key in ("task_version", "release_id", "release_fingerprint"):
         if key in result:
             record[key] = result.pop(key)
     return record
@@ -512,7 +520,7 @@ def _fail_run(session_id: str, client_message_id: str, run_id: str | None) -> No
 def _save_reply(session: dict, payload: MessageRequest, digest: str, text: str,
                 attachments: list[dict], advice: bool, *, degraded: bool = False,
                 run_id: str | None = None, patient_result: dict | None = None,
-                additional_results: list[dict] | None = None) -> dict[str, Any]:
+                additional_results: list[dict] | None = None, analysis_progress: str = "") -> dict[str, Any]:
     session_id = session["session_id"]
     delivered = advice and agent.is_advice(text)
     repository.remove_failed_attempt(session_id, payload.client_message_id)
@@ -534,6 +542,8 @@ def _save_reply(session: dict, payload: MessageRequest, digest: str, text: str,
         meta["degraded"] = True
     if payload.skill:
         meta["attachment_skill"] = payload.skill
+    if analysis_progress:
+        meta["analysis_progress"] = analysis_progress
     if patient_result:
         meta["fundus_result"] = patient_result
     if additional_results:
@@ -559,8 +569,10 @@ def _save_reply(session: dict, payload: MessageRequest, digest: str, text: str,
             repository.finish_run(session_id, payload.client_message_id, "done")
     if session.get("conversation_id"):
         for message in (submitted, assistant):
+            progress = message["meta"].get("analysis_progress")
             conversations.append_message(session["user_id"], session["conversation_id"],
-                                         message["role"], message["text"])
+                                         message["role"], message["text"],
+                                         meta={"analysis_progress": progress} if progress else None)
     result = {
         "session": repository.get_session(session_id), "session_id": session_id,
         "user_message": submitted, "assistant_message": assistant,

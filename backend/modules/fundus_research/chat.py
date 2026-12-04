@@ -10,34 +10,30 @@ from modules.files.service import approved_fundus_photo, fundus_research_photo
 from . import repository
 from .catalog import FUNDUS_SKILLS, SKILL_DESCRIPTIONS, FundusSkill, label_for, tasks_for
 from .jobs import submit_in_transaction, worker_supports_task
-from .patient_result import interpret, matching_release, task_has_active_threshold
+from .patient_result import interpret, matching_release
 from .service import TASK
 
 CONSENT_NOTICE = (
     "照片类型、画质与解剖区域可见性由平台在线视觉模型辅助核验；"
-    "放行后的专项影像分析在服务端模型执行。附件按账号留存期（365 天）保管，可随时删除。"
+    "放行后的专项影像分析由服务端 FLAIR 模型执行，并展示原始评分。附件按账号留存期（365 天）保管，可随时删除。"
 )
 
 
 def skill_enabled_for_patient(skill: FundusSkill) -> bool:
-    """Determine whether a fundus skill should be exposed to patients."""
+    """Determine whether a fundus skill is enabled in the current environment."""
     if config.FUNDUS_ENABLED_SKILLS:
         return skill in config.FUNDUS_ENABLED_SKILLS
     if skill == "fundus":
         return True
     if not config.FUNDUS_RESEARCH_ASSETS:
         return False
-    tasks = tasks_for(skill)
-    if config.FUNDUS_PATIENT_VISIBILITY == "hidden":
-        if not any(task_has_active_threshold(task) for task in tasks):
-            return False
-    return all(worker_supports_task(task) for task in tasks)
+    return all(worker_supports_task(task) for task in tasks_for(skill))
 
 
 def list_patient_skills() -> dict:
-    """Return available fundus skills and processing disclosure for authenticated chat UI."""
+    """Return enabled fundus skills and processing disclosure for the unified web UI."""
     skills = []
-    for skill_id, (name, tasks) in FUNDUS_SKILLS.items():
+    for skill_id, (name, _) in FUNDUS_SKILLS.items():
         if not skill_enabled_for_patient(skill_id):
             continue
         skills.append({
@@ -52,7 +48,6 @@ def list_patient_skills() -> dict:
         })
     return {
         "skills": skills,
-        "visibility": config.FUNDUS_PATIENT_VISIBILITY,
         "online_vision_disclosure": CONSENT_NOTICE,
     }
 

@@ -26,7 +26,7 @@
 - `submit` 手动登记或复用任务。首次手动提交时可加 `--missing-required-field`，直接记录不可判读。任务级视野的自动判断仍需验证。启用网页自动登记的环境，研究人员可用下节的单图命令独立记录这类样本。
 - `status` 输出当前放行及当前模型配置对应的任务，包含原图摘要、任务与权重版本、预处理版本、状态、尝试次数以及成功时的原始分数。`signal` 与聊天元数据统一使用一套规范枚举：`signal_detected`、`signal_not_detected`、`trial_review_suggested`、`trial_inconclusive`、`threshold_pending`。命令限具备本地研发数据库访问权的运行人员使用。
 - `worker` 默认常驻进程运行，只加载一次 FLAIR 权重并在 `fundus_worker_heartbeats` 定期刷新版本心跳；同一附件登记多项任务时按批领取并共享一次 `image_features` 前向计算，与独立单任务保持逐位一致。单次超时会终止卡住的推理子进程并自动重建。设置 `FUNDUS_WORKER_STALE_SECONDS=30` 后，聊天登记前会核对在线兼容 worker 心跳，缺席或版本不匹配时立即返回 `unavailable`，避免患者空等 70 秒。
-- `FUNDUS_PATIENT_VISIBILITY` 控制未标定阈值项目的患者端行为：默认 `research_only`（登记任务但对患者隐藏原始 logit 分数）、`hidden`（未标定专项技能不进入患者菜单）、`patient_trial`（开发联调展示原始分）。另可用 `FUNDUS_ENABLED_SKILLS` 指定技能白名单。
+- 网页对成功评分的项目显示原始分数、阈值状态及评分说明，采用与本地 `status` 相同的实际分数。已移除 `FUNDUS_PATIENT_VISIBILITY`。`FUNDUS_ENABLED_SKILLS` 可按需指定技能白名单。
 - 任务与放行记录及第一层 `vision_model` 关联。平台切换视觉模型、新的第一层检查取代放行后，或原附件、会话被删除或清理后，旧放行或对应任务不再被新模型误用。已有 `file_fundus_research_results` 保留为历史研发记录，新任务记录在 `fundus_research_jobs`。
 
 ### 第三轮冻结分类器
