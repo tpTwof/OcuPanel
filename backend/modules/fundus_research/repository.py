@@ -1,6 +1,8 @@
-"""Durable local research jobs and their current execution attempt."""
+"""Durable local research jobs, worker heartbeats, and execution attempts."""
 
+import json
 import sqlite3
+from collections.abc import Sequence
 
 from core import db
 
@@ -33,7 +35,54 @@ def init_schema(conn: sqlite3.Connection) -> None:
         BEGIN
             DELETE FROM fundus_research_jobs WHERE attachment_id = OLD.attachment_id;
         END;
+
+        CREATE TABLE IF NOT EXISTS fundus_worker_heartbeats (
+            worker_id TEXT PRIMARY KEY,
+            model_revision TEXT NOT NULL,
+            preprocess_version TEXT NOT NULL,
+            task_versions TEXT NOT NULL,
+            updated_at REAL NOT NULL
+        );
     """)
+
+
+def record_heartbeat(worker_id: str, model_revision: str, preprocess_version: str,
+                     task_versions: Sequence[str], now: float) -> None:
+    with db.connect() as conn:
+        conn.execute(
+            """INSERT INTO fundus_worker_heartbeats
+               (worker_id, model_revision, preprocess_version, task_versions, updated_at)
+               VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(worker_id) DO UPDATE SET
+                   model_revision=excluded.model_revision,
+                   preprocess_version=excluded.preprocess_version,
+                   task_versions=excluded.task_versions,
+                   updated_at=excluded.updated_at""",
+            (worker_id, model_revision, preprocess_version, json.dumps(list(task_versions)), now),
+        )
+
+
+def remove_heartbeat(worker_id: str) -> None:
+    with db.connect() as conn:
+        conn.execute("DELETE FROM fundus_worker_heartbeats WHERE worker_id = ?", (worker_id,))
+
+
+def active_worker_versions(since: float, model_revision: str, preprocess_version: str) -> set[str]:
+    with db.connect() as conn:
+        rows = conn.execute(
+            """SELECT task_versions FROM fundus_worker_heartbeats
+               WHERE updated_at >= ? AND model_revision = ? AND preprocess_version = ?""",
+            (since, model_revision, preprocess_version),
+        ).fetchall()
+    versions: set[str] = set()
+    for row in rows:
+        try:
+            items = json.loads(row["task_versions"])
+        except (TypeError, ValueError):
+            continue
+        if isinstance(items, list):
+            versions.update(str(item) for item in items)
+    return versions
 
 
 def find(attachment_id: str, reviewed_at: float, task_version: str,
@@ -102,6 +151,47 @@ def claim(now: float, lease_until: float, task_version: str, model_revision: str
             (job["attachment_id"],),
         ).fetchone()
         return {**dict(job), **dict(attachment)}
+
+
+def claim_attachment_batch(now: float, lease_until: float, task_versions: Sequence[str],
+                           model_revision: str, preprocess_version: str) -> list[dict]:
+    """Claim all ready tasks for the oldest queued attachment so image features are computed once."""
+    if not task_versions:
+        return []
+    placeholders = ",".join("?" for _ in task_versions)
+    params = (*task_versions, model_revision, preprocess_version, now)
+    with db.transaction() as conn:
+        anchor = conn.execute(
+            f"""SELECT attachment_id, reviewed_at FROM fundus_research_jobs
+                WHERE task_version IN ({placeholders})
+                  AND model_revision = ? AND preprocess_version = ?
+                  AND (status = 'queued' OR (status = 'running' AND lease_until <= ?))
+                ORDER BY created_at, id LIMIT 1""",
+            params,
+        ).fetchone()
+        if anchor is None:
+            return []
+        jobs = conn.execute(
+            f"""UPDATE fundus_research_jobs SET status = 'running', attempt = attempt + 1,
+                   lease_until = ?, updated_at = ?
+                WHERE attachment_id = ? AND reviewed_at = ?
+                  AND task_version IN ({placeholders})
+                  AND model_revision = ? AND preprocess_version = ?
+                  AND (status = 'queued' OR (status = 'running' AND lease_until <= ?))
+                RETURNING *""",
+            (lease_until, now, anchor["attachment_id"], anchor["reviewed_at"],
+             *task_versions, model_revision, preprocess_version, now),
+        ).fetchall()
+        if not jobs:
+            return []
+        attachment = conn.execute(
+            "SELECT owner_user_id, session_id FROM file_attachments WHERE attachment_id = ?",
+            (anchor["attachment_id"],),
+        ).fetchone()
+        if attachment is None:
+            return []
+        extra = dict(attachment)
+        return [{**dict(job), **extra} for job in jobs]
 
 
 def finish(job_id: str, attempt: int, status: str, reason: str | None,

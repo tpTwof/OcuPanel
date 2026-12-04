@@ -67,8 +67,21 @@ class FlairScorer:
         with torch.inference_mode():
             hidden = text(input_ids=inputs.input_ids, attention_mask=inputs.attention_mask,
                           output_hidden_states=True).hidden_states
-            features = torch.stack((hidden[1], hidden[2], hidden[-1])).permute(1, 0, 2, 3).mean(2).mean(1)
-            self.text_features = self._project(features, text_projection)
+            selected = torch.stack((hidden[1], hidden[2], hidden[-1])).permute(1, 0, 2, 3)
+            self.text_features = self._project(selected.mean(2).mean(1), text_projection)
+        self._tokenizer = tokenizer
+        self._text = text
+        self._text_projection = text_projection
+
+    def encode_prompt_pair(self, prompts: Sequence[str]):
+        """Encode a task's prompt pair at its exact pair-padded sequence length for bit-exact parity."""
+        inputs = self._tokenizer([*PROMPTS, *prompts], truncation=True, padding=True,
+                                 max_length=77, return_tensors="pt")
+        with self.torch.inference_mode():
+            hidden = self._text(input_ids=inputs.input_ids, attention_mask=inputs.attention_mask,
+                                output_hidden_states=True).hidden_states
+            selected = self.torch.stack((hidden[1], hidden[2], hidden[-1])).permute(1, 0, 2, 3)
+            return self._project(selected.mean(2).mean(1), self._text_projection)[-2:]
 
     def _project(self, features, projection):
         normalize = self.torch.nn.functional.normalize
