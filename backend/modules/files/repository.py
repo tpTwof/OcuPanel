@@ -43,7 +43,8 @@ CREATE TABLE IF NOT EXISTS file_fundus_reviews (
     image_type TEXT NOT NULL,
     quality TEXT,
     eligible INTEGER,
-    started_at REAL NOT NULL
+    started_at REAL NOT NULL,
+    vision_model TEXT
 );
 
 CREATE TABLE IF NOT EXISTS file_fundus_research_results (
@@ -74,6 +75,9 @@ CREATE INDEX IF NOT EXISTS file_confirmation_attachment ON file_confirmations(at
 
 def init_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(file_fundus_reviews)")}
+    if "vision_model" not in columns:
+        conn.execute("ALTER TABLE file_fundus_reviews ADD COLUMN vision_model TEXT")
 
 
 def get_session(session_id: str) -> sqlite3.Row | None:
@@ -123,17 +127,19 @@ def get_attachment(attachment_id: str) -> sqlite3.Row | None:
 
 
 def save_fundus_review(attachment_id: str, image_sha256: str, image_type: str,
-                       quality: str | None, eligible: bool | None, started_at: float) -> None:
+                       quality: str | None, eligible: bool | None, started_at: float,
+                       vision_model: str | None = None) -> None:
     with db.connect() as conn:
         conn.execute(
             """INSERT INTO file_fundus_reviews
-               (attachment_id, image_sha256, image_type, quality, eligible, started_at)
-               SELECT attachment_id, ?, ?, ?, ?, ? FROM file_attachments WHERE attachment_id = ?
+               (attachment_id, image_sha256, image_type, quality, eligible, started_at, vision_model)
+               SELECT attachment_id, ?, ?, ?, ?, ?, ? FROM file_attachments WHERE attachment_id = ?
                ON CONFLICT(attachment_id) DO UPDATE SET
                    image_sha256=excluded.image_sha256, image_type=excluded.image_type,
-                   quality=excluded.quality, eligible=excluded.eligible, started_at=excluded.started_at
+                   quality=excluded.quality, eligible=excluded.eligible, started_at=excluded.started_at,
+                   vision_model=excluded.vision_model
                WHERE excluded.started_at > file_fundus_reviews.started_at""",
-            (image_sha256, image_type, quality, eligible, started_at, attachment_id),
+            (image_sha256, image_type, quality, eligible, started_at, vision_model, attachment_id),
         )
         conn.execute(
             """DELETE FROM file_fundus_research_results WHERE attachment_id = ? AND reviewed_at !=

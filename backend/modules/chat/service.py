@@ -302,6 +302,9 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
         patient_result = None
         additional_results = []
         approved_reply = None
+        vision_model = getattr(client, "model", None) or config.PLATFORM_LLM_MODEL or config.DEFAULT_MODEL
+        if not isinstance(vision_model, str):
+            vision_model = config.PLATFORM_LLM_MODEL or config.DEFAULT_MODEL
         skill_results = _skill_results(payload, selected, tools, run_id, progress) if payload.skill else None
         if is_fundus:
             findings, = skill_results
@@ -310,7 +313,10 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
                 deadline = monotonic() + 70
                 replies = []
                 for task, check in checks.items():
-                    result = _finish_fundus(check, payload, tools, run_id, progress, deadline=deadline)
+                    result = _finish_fundus(
+                        check, payload, tools, run_id, progress,
+                        deadline=deadline, vision_model=vision_model,
+                    )
                     record = _fundus_release_record(result)
                     if task == RETINOPATHY_TASK:
                         patient_result = record
@@ -353,7 +359,10 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
             if not cancelled:
                 results_to_confirm = ([patient_result] if patient_result else []) + additional_results
                 for result in results_to_confirm:
-                    confirm_patient_result(user["id"], session_id, payload.attachment_ids[0], result)
+                    confirm_patient_result(
+                        user["id"], session_id, payload.attachment_ids[0], result,
+                        vision_model=vision_model,
+                    )
                 saved = _save_reply(session, payload, digest, text, attachments, advice,
                                     degraded=policy.degraded, run_id=run_id, patient_result=patient_result,
                                     additional_results=additional_results)
@@ -425,7 +434,8 @@ def _fundus_checks(findings: dict) -> dict:
 
 
 def _finish_fundus(check: dict, payload: MessageRequest, tools: TurnTools, run_id: str | None,
-                   progress: Callable[[str], None] | None, *, deadline: float) -> dict:
+                   progress: Callable[[str], None] | None, *, deadline: float,
+                   vision_model: str | None = None) -> dict:
     job_id = check.get("job_id")
     view_status = check.get("view_status")
     release_fingerprint = check.get("release_fingerprint")
@@ -446,7 +456,7 @@ def _finish_fundus(check: dict, payload: MessageRequest, tools: TurnTools, run_i
 
     return wait_for_research(tools.user_id, tools.session_id, payload.attachment_ids[0], job_id,
                              progress=progress, keep_waiting=keep_waiting, release_fingerprint=release_fingerprint,
-                             deadline=deadline)
+                             deadline=deadline, vision_model=vision_model)
 
 
 def _step_recorder(run_id: str) -> Callable[[str, dict, Any], None]:

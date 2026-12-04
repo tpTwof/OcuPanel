@@ -40,9 +40,23 @@ FUNDUS_RESEARCH_ASSETS = (os.getenv("FUNDUS_RESEARCH_ASSETS") or "").strip()
 # Select the frozen linear probe for local research jobs.
 FUNDUS_RESEARCH_LINEAR_PROBE = os.getenv("FUNDUS_RESEARCH_LINEAR_PROBE", "0") == "1"
 FUNDUS_RESEARCH_GLAUCOMA = os.getenv("FUNDUS_RESEARCH_GLAUCOMA", "0") == "1"
+# 患者端对未标定阈值项目的可见模式：hidden（隐藏专项入口且不展示原始分）、
+# research_only（保留入口并登记任务，但患者端不暴露原始分）、patient_trial（开发展示真实分）。
+FUNDUS_PATIENT_VISIBILITY = (os.getenv("FUNDUS_PATIENT_VISIBILITY") or "research_only").strip().lower()
+if FUNDUS_PATIENT_VISIBILITY not in {"hidden", "research_only", "patient_trial"}:
+    raise ValueError("FUNDUS_PATIENT_VISIBILITY must be hidden, research_only, or patient_trial")
+# Optional per-skill allowlist (comma-separated skill IDs). Empty means follow FUNDUS_PATIENT_VISIBILITY.
+FUNDUS_ENABLED_SKILLS = tuple(
+    item.strip() for item in (os.getenv("FUNDUS_ENABLED_SKILLS") or "").split(",") if item.strip()
+)
+# Worker 心跳有效期（秒）；<= 0 时跳过在线存活前置拦截（用于离线单元测试）。
+FUNDUS_WORKER_STALE_SECONDS = float(os.getenv("FUNDUS_WORKER_STALE_SECONDS", "0"))
 # Optional deployment profile for an independently validated patient result.
 FUNDUS_PATIENT_RELEASE = (os.getenv("FUNDUS_PATIENT_RELEASE") or "").strip()
 FUNDUS_GLAUCOMA_PATIENT_RELEASE = (os.getenv("FUNDUS_GLAUCOMA_PATIENT_RELEASE") or "").strip()
+FUNDUS_AMD_PATIENT_RELEASE = (os.getenv("FUNDUS_AMD_PATIENT_RELEASE") or "").strip()
+FUNDUS_MYOPIA_PATIENT_RELEASE = (os.getenv("FUNDUS_MYOPIA_PATIENT_RELEASE") or "").strip()
+FUNDUS_PERIPHERAL_PATIENT_RELEASE = (os.getenv("FUNDUS_PERIPHERAL_PATIENT_RELEASE") or "").strip()
 
 # 单次模型调用超时（秒）与重试次数。不设上限时一个卡住的请求能拖死整条链路。
 LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "60"))

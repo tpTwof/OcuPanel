@@ -224,6 +224,11 @@ const sessionUrl = (id, suffix = '') =>
 
 export const fetchSession = (id) => callApi({ url: sessionUrl(id) })
 
+export const fetchFundusSkills = () => callApi({
+  url: `${API_BASE_URL}/api/patient/fundus-skills`,
+  init: { cache: 'no-store' },
+})
+
 export const createSession = (title = '新的眼部问询') => callApi({
   url: `${API_BASE_URL}/api/patient/sessions`,
   init: {

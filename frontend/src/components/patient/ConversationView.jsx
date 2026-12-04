@@ -1,9 +1,9 @@
 import { t } from '../../i18n.js'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-import { newMessageId } from '../../api.js'
+import { fetchFundusSkills, newMessageId } from '../../api.js'
 import { attachmentKind, attachmentsOfMessage } from '../../patient/attachments.js'
-import { CHAT_SKILLS, chatSkillInput, selectChatSkill } from '../../patient/chatSkills.js'
+import { CHAT_SKILLS, chatSkillInput, mergeFundusSkills, selectChatSkill } from '../../patient/chatSkills.js'
 import { SAVED_NOTICE_MS, saveNotice } from '../../patient/chatNotice.js'
 import { useScrollIndicator } from '../../useScrollIndicator.js'
 import AnalysisProgress from '../chat/AnalysisProgress.jsx'
@@ -36,6 +36,8 @@ export default function ConversationView({
   const [reminderOpen, setReminderOpen] = useState(false)
   const [savedSection, setSavedSection] = useState(null)
   const [started, setStarted] = useState(false)
+  const [availableSkills, setAvailableSkills] = useState(() => mergeFundusSkills([{ id: 'fundus' }]))
+  const [fundusNotice, setFundusNotice] = useState('')
   const sending = useRef(false)
   const analysisExpanded = useRef(null)
   const input = useRef(null)
@@ -55,6 +57,16 @@ export default function ConversationView({
   useEffect(() => {
     setSavedSection(null)
   }, [current?.session?.session_id])
+
+  useEffect(() => {
+    let active = true
+    fetchFundusSkills().then((body) => {
+      if (!active || !body) return
+      setAvailableSkills(mergeFundusSkills(body.skills))
+      if (body.online_vision_disclosure) setFundusNotice(body.online_vision_disclosure)
+    }).catch(() => {})
+    return () => { active = false }
+  }, [])
 
   useEffect(() => {
     if (!savedSection) return undefined
@@ -177,6 +189,9 @@ export default function ConversationView({
     setSavedSection('reminders')
   }
 
+  const activeCommand = chatSkillInput(text).skill
+  const activeFundusSkill = CHAT_SKILLS.find((item) => item.id === activeCommand && item.fundus)
+
   const composer = () => (
     <form className="chat-composer" onSubmit={(event) => { event.preventDefault(); void submit() }}
       aria-label={t('发送消息')} aria-busy={busy || Boolean(pending)}>
@@ -194,7 +209,7 @@ export default function ConversationView({
             }
           }} />
         <div className="chat-input-toolbar">
-          <AttachmentPicker busy={busy} onUpload={uploadFiles} onSkill={(skill) => {
+          <AttachmentPicker busy={busy} skills={availableSkills} onUpload={uploadFiles} onSkill={(skill) => {
             setText((previous) => selectChatSkill(previous, skill))
             setSkillError('')
             input.current?.focus()
@@ -212,6 +227,9 @@ export default function ConversationView({
           </div>
         </div>
       </div>
+      {activeFundusSkill && fundusNotice ? <p className="chat-disclosure chat-fundus-notice" role="note">
+        {t(fundusNotice)}
+      </p> : null}
       {(skillError || error) && !reminderOpen ? <p className="error chat-error" role="alert">
         {t(skillError || error)}
       </p> : null}

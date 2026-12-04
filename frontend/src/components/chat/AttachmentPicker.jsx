@@ -26,7 +26,7 @@ function MenuItem({ id, name, description, fundus, onClick }) {
   </button>
 }
 
-function AttachmentMenu({ id, bounds, onUpload, onSkill, onClose }) {
+function AttachmentMenu({ id, bounds, skills, onUpload, onSkill, onClose }) {
   const { area, content, thumb } = useScrollIndicator()
   const dragStart = useRef(null)
   useEffect(() => area.current?.querySelector('[role=menuitem]')?.focus({ preventScroll: true }), [area])
@@ -77,7 +77,7 @@ function AttachmentMenu({ id, bounds, onUpload, onSkill, onClose }) {
         </div>
         <div role="group" aria-label={t('技能')}>
           <div className="chat-menu-heading" aria-hidden="true">{t('技能')}</div>
-          {CHAT_SKILLS.map((skill) => <MenuItem key={skill.id} {...skill} onClick={() => onSkill(skill.id)} />)}
+          {(skills || CHAT_SKILLS).map((skill) => <MenuItem key={skill.id} {...skill} onClick={() => onSkill(skill.id)} />)}
         </div>
       </div>
     </div>
@@ -86,7 +86,7 @@ function AttachmentMenu({ id, bounds, onUpload, onSkill, onClose }) {
   </div>
 }
 
-export default function AttachmentPicker({ busy, onUpload, onSkill }) {
+export default function AttachmentPicker({ busy, skills, onUpload, onSkill }) {
   const picker = useRef(null)
   const trigger = useRef(null)
   const menuId = useId()
@@ -136,7 +136,7 @@ export default function AttachmentPicker({ busy, onUpload, onSkill }) {
       aria-controls={open && !busy ? menuId : undefined} aria-label={t('添加与技能')} title={t('添加与技能')}>
       <span aria-hidden="true">+</span>
     </button>
-    {open && !busy ? createPortal(<AttachmentMenu id={menuId} bounds={bounds} onClose={close}
+    {open && !busy ? createPortal(<AttachmentMenu id={menuId} bounds={bounds} skills={skills} onClose={close}
       onUpload={() => { close(true); picker.current.click() }}
       onSkill={(skill) => { close(); onSkill(skill) }} />, document.body) : null}
   </>

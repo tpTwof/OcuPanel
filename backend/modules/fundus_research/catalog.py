@@ -42,6 +42,15 @@ FUNDUS_SKILLS = {
     "fundus_peripheral": ("周边视网膜分析", (retinitis_pigmentosa.TASK,)),
 }
 
+SKILL_DESCRIPTIONS: dict[FundusSkill, str] = {
+    "fundus": "检查一张单眼彩色眼底原图的类型、画质与适用影像信号",
+    "fundus_vascular": "检查后极部血管及糖网相关影像信号",
+    "fundus_optic_disc": "检查视盘区域相关影像信号",
+    "fundus_macular": "检查黄斑中央区域相关影像信号",
+    "fundus_myopia": "检查病理性近视相关眼底改变信号",
+    "fundus_peripheral": "上传能看清中周边视网膜的彩色眼底照进行分析",
+}
+
 
 def tasks_for(skill: FundusSkill) -> tuple[str, ...]:
     tasks = FUNDUS_SKILLS[skill][1]
@@ -52,3 +61,10 @@ def tasks_for(skill: FundusSkill) -> tuple[str, ...]:
 
 def label_for(task: str) -> str:
     return "糖网相关影像信号" if task == TASK else PROMPT_TASKS[task].label
+
+
+def required_views_for(task: str) -> tuple[str, ...]:
+    """Single source of truth for anatomical views required by a task."""
+    if task == TASK:
+        return ("macula", "optic_disc")
+    return PROMPT_TASKS[task].views

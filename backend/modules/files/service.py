@@ -188,7 +188,7 @@ def photo_mime(data: bytes) -> str | None:
 
 def record_fundus_review(user_id: str, session_id: str, attachment_id: str, data: bytes,
                          image_type: str, quality: str | None, eligible: bool | None,
-                         started_at: float) -> None:
+                         started_at: float, *, vision_model: str | None = None) -> None:
     try:
         row = chat_attachment(user_id, session_id, attachment_id)
     except ApplicationError as error:
@@ -198,19 +198,24 @@ def record_fundus_review(user_id: str, session_id: str, attachment_id: str, data
     if row["file_blob"] == data:
         repository.save_fundus_review(
             attachment_id, hashlib.sha256(data).hexdigest(), image_type, quality, eligible, started_at,
+            vision_model=vision_model,
         )
 
 
 def fundus_research_photo(
     user_id: str, session_id: str, attachment_id: str, *, reviewed_at: float | None = None,
+    vision_model: str | None = None,
 ) -> bytes | None:
     with db.transaction(write=False):
-        approved = approved_fundus_photo(user_id, session_id, attachment_id, reviewed_at=reviewed_at)
+        approved = approved_fundus_photo(
+            user_id, session_id, attachment_id, reviewed_at=reviewed_at, vision_model=vision_model,
+        )
     return approved[1] if approved else None
 
 
 def approved_fundus_photo(
     user_id: str, session_id: str, attachment_id: str, *, reviewed_at: float | None = None,
+    vision_model: str | None = None,
 ) -> tuple[Any, bytes] | None:
     """Read the original and its approval within the caller's transaction."""
     row = chat_attachment(user_id, session_id, attachment_id)
@@ -221,6 +226,7 @@ def approved_fundus_photo(
     if (review is not None and review["image_type"] == "fundus"
             and review["quality"] in {"good", "usable"} and review["eligible"] == 1
             and (reviewed_at is None or review["started_at"] == reviewed_at)
+            and (vision_model is None or not review["vision_model"] or review["vision_model"] == vision_model)
             and review["image_sha256"] == hashlib.sha256(data).hexdigest()):
         return review, data
     return None

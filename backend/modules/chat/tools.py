@@ -23,8 +23,9 @@ from modules.chat.llm import LLMClient
 from modules.chat.tool_guard import TurnPolicy
 from modules.files import service as files
 from modules.files.ocr import image_for_ocr
-from modules.fundus_research.catalog import PROMPT_TASKS, FundusSkill, tasks_for
-from modules.fundus_research.chat import enqueue_research_if_enabled
+from modules.fundus_research.catalog import PROMPT_TASKS, FundusSkill, required_views_for, tasks_for
+from modules.fundus_research.chat import enqueue_research_if_enabled, skill_enabled_for_patient
+from modules.fundus_research.jobs import worker_supports_task
 from modules.fundus_research.patient_result import load_patient_release
 from modules.fundus_research.service import TASK as RETINOPATHY_TASK
 from modules.knowledge.patient_evidence import PatientEvidenceSearch
@@ -110,18 +111,28 @@ class TurnTools:
         def recognize(prompt: str) -> str:
             return self.client.vision(prompt, data_url).strip()
 
+        vision_model = getattr(self.client, "model", None) or config.PLATFORM_LLM_MODEL or config.DEFAULT_MODEL
+        if not isinstance(vision_model, str):
+            vision_model = config.PLATFORM_LLM_MODEL or config.DEFAULT_MODEL
         result = review_image(recognize, progress)
         checks = {}
-        if result["eligible_for_fundus_review"] is True and config.FUNDUS_RESEARCH_ASSETS:
+        if (result["eligible_for_fundus_review"] is True
+                and config.FUNDUS_RESEARCH_ASSETS
+                and skill_enabled_for_patient(skill)):
             confirmed_views = set()
             for task in tasks_for(skill):
-                release = load_patient_release(task, vision_model=self.client.model)
+                if not worker_supports_task(task):
+                    checks[task] = {"view_status": None, "release_fingerprint": None, "region": None}
+                    continue
+                release = load_patient_release(task, vision_model=vision_model)
                 if release:
                     views = release.required_views
                 elif task != RETINOPATHY_TASK:
                     views = PROMPT_TASKS[task].views
                 else:
-                    views = ("macula", "optic_disc") if config.FUNDUS_RESEARCH_LINEAR_PROBE or skill != "fundus" else ()
+                    views = ("macula", "optic_disc") if (
+                        config.FUNDUS_RESEARCH_LINEAR_PROBE or skill != "fundus"
+                    ) else ()
                 view_status = None
                 if views and not confirmed_views.issuperset(views):
                     if progress:
@@ -141,11 +152,13 @@ class TurnTools:
             files.record_fundus_review(
                 self.user_id, self.session_id, attachment_id, data,
                 result["image_type"], result.get("quality"), result["eligible_for_fundus_review"], started_at,
+                vision_model=vision_model,
             )
             for task, check in checks.items():
                 if check["view_status"] in {None, "adequate"}:
                     check["job_id"] = enqueue_research_if_enabled(
-                        self.user_id, self.session_id, attachment_id, started_at, task=task,
+                        self.user_id, self.session_id, attachment_id, started_at,
+                        task=task, vision_model=vision_model,
                     )
         if checks:
             result["fundus_checks"] = checks

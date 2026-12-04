@@ -1,14 +1,20 @@
 """HTTP routes for authenticated conversations."""
 
 from fastapi import APIRouter, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from common.deps import CurrentUser
 from modules.chat import service, streaming
 from modules.chat.schemas import MessageRequest, SessionRequest
 from modules.chat.utils.router import router as personal_router
+from modules.fundus_research.chat import list_patient_skills
 
 router = APIRouter()
+
+
+@router.get("/patient/fundus-skills")
+async def fundus_skills(user: CurrentUser):
+    return JSONResponse(content=list_patient_skills(), headers={"Cache-Control": "no-store"})
 
 
 @router.post("/patient/sessions", status_code=201)
