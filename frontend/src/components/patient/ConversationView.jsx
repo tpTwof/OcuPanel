@@ -77,7 +77,7 @@ export default function ConversationView({
   const files = current?.attachments || []
   const hasPendingText = Boolean(pending?.text.trim())
   const pendingProgress = pending?.analysis || (
-    pending && !pending.fundus && !hasPendingText ? '正在提交消息，等待服务响应。' : ''
+    pending && !hasPendingText ? t('正在提交消息，等待服务响应。') : ''
   )
   // 欢迎页只看有没有消息：附件在输入框里，预览阶段不切换版面。
   const showWelcome = !messages.length && !started
@@ -603,10 +603,8 @@ export default function ConversationView({
                       analysisExpanded.current = expanded
                       setPending((reply) => ({ ...reply, expanded }))
                     }} /> : null}
-                  {hasPendingText || !pendingProgress ? <div className="chat-bubble">
-                    {hasPendingText ? <Markdown className="message-text chat-streaming" text={pending.text} />
-                      : <span className="chat-pending" role="status">
-                        <span className="spinner" aria-hidden="true" />{t('正在生成回复…')}</span>}
+                  {hasPendingText ? <div className="chat-bubble">
+                    <Markdown className="message-text chat-streaming" text={pending.text} />
                   </div> : null}
                 </li>
               </> : null}
