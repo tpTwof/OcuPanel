@@ -160,6 +160,8 @@ async def extension_private_cache_control(request: Request, call_next):
         return await call_next(request)
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-store"
+    if path.startswith("/api/files/attachments/") and path.endswith("/content"):
+        response.headers["X-Content-Type-Options"] = "nosniff"
     return response
 
 

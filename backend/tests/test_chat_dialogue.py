@@ -18,7 +18,10 @@ from test_chat_routes import ApiTestCase
 
 from core import config, db
 from modules.chat import agent, llm, repository, service, tools as chat_tools
+from modules.chat.cancellation import signal_cancel
+from modules.files import service as files_service
 from modules.knowledge import patient_evidence
+from test_files import docx_bytes, image_bytes, xlsx_bytes
 
 ADVICE = (
     "紧急程度\n尽快就医\n\n"
@@ -232,7 +235,7 @@ class DialogueTests(ApiTestCase):
         self.assertEqual(data["assistant_message"]["kind"], "conversation")
         search.assert_called_once_with(original, limit=8, raise_on_error=True)
 
-    def test_suggest_reads_text_pdf_and_ordinary_upload_stays_opaque(self):
+    def test_suggest_reads_text_pdf_and_ordinary_chat_reads_image(self):
         writer = PdfWriter()
         page = writer.add_blank_page(width=100, height=100)
         font = DictionaryObject({NameObject("/Type"): NameObject("/Font"),
@@ -257,21 +260,103 @@ class DialogueTests(ApiTestCase):
                 self.assertTrue(data["readable"])
                 return AIMessage(content=data["content"])
             turn = json.loads(messages[-1].content)
-            if turn["selected_attachments"]:
-                return call("read", attachment_id=turn["selected_attachments"][0])
-            self.assertEqual(turn["attachments"], [])
             self.assertEqual(turn["attached_files"], 1)
-            return AIMessage(content="请从加号菜单选择技能")
+            if turn["selected_attachments"] == [pdf_id]:
+                return call("read", attachment_id=pdf_id, page=1)
+            self.assertEqual(turn["selected_attachments"], [image_id])
+            return call("read_image", attachment_id=image_id)
 
         self.model(callback)
-        with patch.object(llm.LLMClient, "vision") as vision:
+        with patch.object(llm.LLMClient, "vision", return_value="合成图片文字") as vision:
             _, pdf = self.reply("pdf", text="整理", want_advice=True, attachment_ids=[pdf_id])
             _, photo = self.reply("picture", text="这张图片是什么？", attachment_ids=[image_id])
             self.reply("only-attachment", attachment_ids=[image_id])
-            vision.assert_not_called()
+            self.assertEqual(vision.call_count, 2)
         self.assertEqual(pdf["assistant_message"]["text"], "Synthetic PDF value")
-        self.assertEqual(photo["assistant_message"]["text"], "请从加号菜单选择技能")
+        self.assertEqual(photo["assistant_message"]["text"], "合成图片文字")
         self.assertEqual(photo["user_message"]["meta"]["attachment_ids"], [image_id])
+
+    def test_ordinary_turn_uses_documents_and_scanned_pdf_then_reads_history(self):
+        scan = io.BytesIO()
+        with Image.new("RGB", (32, 32), "white") as cover, Image.new("RGB", (32, 32), "red") as second:
+            cover.save(scan, format="PDF", save_all=True, append_images=[second])
+        scan_id = self.upload("scan.pdf", scan.getvalue())
+        doc_id = self.upload("checks.docx", docx_bytes())
+        sheet_id = self.upload("checks.xlsx", xlsx_bytes())
+        draft_id = self.upload("draft.txt", b"unsent private draft")
+        known = {scan_id, doc_id, sheet_id}
+
+        def callback(messages):
+            if not isinstance(messages[-1], ToolMessage):
+                turn = json.loads(messages[-1].content)
+                self.assertEqual({item["attachment_id"] for item in turn["attachments"]}, known)
+                if turn["message"] == "再看刚才的表格和隐藏草稿":
+                    self.assertEqual({item["scope"] for item in turn["attachments"]}, {"history"})
+                    self.assertEqual(turn["selected_attachments"], [])
+                    return call("read", attachment_id=draft_id)
+                self.assertEqual({item["scope"] for item in turn["attachments"]}, {"current"})
+                return call("read", attachment_id=scan_id, page=2)
+            tool_message = messages[-1]
+            result = json.loads(tool_message.content)
+            if "error" in result:
+                self.assertEqual(result, {"error": "附件不存在"})
+                return call("read", attachment_id=sheet_id)
+            if result.get("needs_vision"):
+                self.assertEqual(result["unreadable_pages"], [2])
+                return call("read_image", attachment_id=scan_id, page=2, focus="眼压")
+            if tool_message.name == "read_image":
+                self.assertEqual(result["page"], 2)
+                self.assertIn("右眼", result["content"])
+                return call("read", attachment_id=doc_id)
+            if result["name"] == "checks.docx":
+                self.assertIn("| 右眼 | 16 mmHg |", result["content"])
+                return call("read", attachment_id=sheet_id)
+            self.assertEqual(result["sheets"], ["右眼", "左眼"])
+            return AIMessage(content="表格与资料已读取。")
+
+        self.model(callback)
+        with patch.object(llm.LLMClient, "vision", return_value="右眼 16 mmHg") as vision:
+            self.reply("read-mixed", text="请对照三份资料", attachment_ids=[scan_id, doc_id, sheet_id])
+            _, history = self.reply("read-history", text="再看刚才的表格和隐藏草稿")
+        vision.assert_called_once()
+        self.assertTrue(history["assistant_message"]["meta"]["degraded"])
+
+    def test_read_image_reuses_completed_focus_after_stop_and_limits_new_calls(self):
+        image_id = self.upload("frames.gif", image_bytes("GIF", frames=2))
+        client_id = "visual-stop-resume"
+        inspected = []
+
+        def callback(messages):
+            if not isinstance(messages[-1], ToolMessage):
+                if "run" in json.loads(messages[-1].content):
+                    self.assertNotIn("Focus result", messages[-1].content)
+                return call("read_image", attachment_id=image_id, focus=" first ")
+            result = json.loads(messages[-1].content)
+            if len(inspected) == 4:
+                self.assertIn("上限", result["error"])
+                return AIMessage(content="有一项图片内容超出本轮读取上限。")
+            self.assertEqual(result["frame_count"], 2)
+            self.assertEqual(result["frame_index"], 1)
+            inspected.append(result["content"])
+            return call("read_image", attachment_id=image_id, focus=f"focus {len(inspected)}")
+
+        attempts = []
+
+        def vision(prompt, image_url):
+            attempts.append(prompt)
+            if len(attempts) == 1:
+                self.assertTrue(signal_cancel(self.session_id, client_id))
+            return f"Focus result {len(attempts)}"
+
+        self.model(callback)
+        with patch.object(llm.LLMClient, "vision", side_effect=vision):
+            stopped = self.turn(client_id, text="看看图片的五个位置", attachment_ids=[image_id])
+            self.assertEqual(stopped[-1]["type"], "cancelled", stopped)
+            self.assertEqual(repository.list_messages(self.session_id), [])
+            _, result = self.reply(client_id, resume=True)
+        self.assertEqual(len(attempts), 4)
+        self.assertEqual(inspected, [f"Focus result {index}" for index in range(1, 5)])
+        self.assertTrue(result["assistant_message"]["meta"]["degraded"])
 
     def test_agent_uses_ocr_for_image_and_scanned_pdf_page(self):
         image = io.BytesIO()
@@ -434,8 +519,13 @@ class DialogueTests(ApiTestCase):
         animation = self.upload("animated.png", frames.getvalue())
         jpeg = io.BytesIO()
         Image.new("RGB", (20, 20)).save(jpeg, format="JPEG")
-        truncated = self.upload("truncated.jpg", jpeg.getvalue()[:-8])
         owner = get_session(self.session_id)["user_id"]
+        # Verify safety for corrupt originals that predate complete upload decoding.
+        with db.transaction():
+            truncated = files_service.store_attachment(
+                files_service.Identity(user_id=owner, guest_hash=None), self.session_id,
+                "truncated.jpg", jpeg.getvalue()[:-8], 1,
+            ).attachment_id
         client = llm.LLMClient("fake")
         inspect_image = TurnTools(owner, self.session_id, client).inspect_image
         with patch.object(client, "vision") as vision:

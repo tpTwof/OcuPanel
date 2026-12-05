@@ -2,7 +2,7 @@ import { t } from '../../i18n.js'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { cancelMessage, fetchFundusSkills, newMessageId } from '../../api.js'
-import { attachmentKind, attachmentsOfMessage } from '../../patient/attachments.js'
+import { attachmentKind, attachmentsOfMessage, isFundusImage } from '../../patient/attachments.js'
 import {
   chatSkillInput,
   clearChatSkill,
@@ -41,6 +41,7 @@ export default function ConversationView({
   const [resumed, setResumed] = useState(null)
   // 选好但还没发送的附件：先留在输入框里，可以逐个移除。
   const [draft, setDraft] = useState([])
+  const [uploading, setUploading] = useState(false)
   const [inFlight, setInFlight] = useState([])
   const [summaryPending, setSummaryPending] = useState(false)
   const [managementOpen, setManagementOpen] = useState(false)
@@ -60,6 +61,7 @@ export default function ConversationView({
   const availableSkills = mergeFundusSkills(fundusNotice ? fundusCatalog.skills : null)
   const recognizedSkills = useRef(availableSkills)
   const sending = useRef(false)
+  const uploadPending = useRef(false)
   const analysisExpanded = useRef(null)
   const input = useRef(null)
   const highlight = useRef(null)
@@ -185,7 +187,7 @@ export default function ConversationView({
   }, [slashOpen, slashMenuId])
 
   const send = async (payload, label, attachments = [], flow = payload.skill) => {
-    if (busy || sending.current) return false
+    if (busy || sending.current || uploadPending.current) return false
     sending.current = true
     setStarted(true)
     setStopped(null)
@@ -227,6 +229,7 @@ export default function ConversationView({
   }
 
   const submit = async () => {
+    if (uploadPending.current) return
     const { skill, text: message } = chatSkillInput(text, recognizedSkills.current)
     const wantAdvice = skill === 'suggest'
     const selectedSkill = availableSkills.find((item) => item.id === skill)
@@ -236,14 +239,13 @@ export default function ConversationView({
       return
     }
     const attachments = draft
-    const images = attachments.filter((item) => attachmentKind(item.file_name) === 'image')
-    if (selectedSkill?.fundus && (images.length !== 1 || attachments.length !== 1)) {
+    if (selectedSkill?.fundus && (attachments.length !== 1 || !isFundusImage(attachments[0].file_name))) {
       setSkillError('眼底分析需要一张 JPEG 或 PNG 图片。')
       return
     }
     if (skill === 'ocr' && (!attachments.length
         || !attachments.every((item) => attachmentKind(item.file_name) === 'image' || /\.pdf$/i.test(item.file_name)))) {
-      setSkillError('OCR 识别需要 JPEG、PNG 图片或 PDF 附件。')
+      setSkillError('OCR 识别需要图片或 PDF 附件。')
       return
     }
     setSkillError('')
@@ -278,22 +280,20 @@ export default function ConversationView({
   }
 
   const uploadFiles = async (picked) => {
-    if (busy || sending.current) return
-    const known = new Set(files.map((item) => item.attachment_id))
-    const uploaded = await onUpload(picked)
-    if (!uploaded) return
-    const added = uploaded.filter((item) => !known.has(item.attachment_id))
-    if (!added.length) return
-    // 连续选两次时两次返回的都是会话全量列表，按 ID 去重再并入草稿。
-    setDraft((previous) => {
-      const existing = new Set(previous.map((item) => item.attachment_id))
-      const fresh = added.filter((item) => !existing.has(item.attachment_id))
-      return fresh.length ? [...previous, ...fresh] : previous
-    })
+    if (busy || sending.current || uploadPending.current) return
+    uploadPending.current = true
+    setUploading(true)
+    try {
+      const uploaded = await onUpload(picked)
+      if (uploaded?.length) setDraft((previous) => [...previous, ...uploaded])
+    } finally {
+      uploadPending.current = false
+      setUploading(false)
+    }
   }
 
   const removeDraft = async (item) => {
-    if (busy || sending.current) return
+    if (busy || sending.current || uploadPending.current) return
     if (await onRemoveAttachment(item.attachment_id)) {
       setDraft((previous) => previous.filter((entry) => entry.attachment_id !== item.attachment_id))
     }
@@ -347,7 +347,7 @@ export default function ConversationView({
 
   const composer = () => (
     <form className="chat-composer" onSubmit={(event) => { event.preventDefault(); void submit() }}
-      aria-label={t('发送消息')} aria-busy={busy || Boolean(pending)}>
+      aria-label={t('发送消息')} aria-busy={(busy && !uploading) || Boolean(pending)}>
       <div
         ref={inputBox}
         className={`chat-input-box${dragActive ? ' is-drag-over' : ''}`}
@@ -375,7 +375,8 @@ export default function ConversationView({
           if (dropped.length) void uploadFiles(dropped)
         }}
       >
-        <AttachmentItems items={draft} className="chat-drafts" onRemove={removeDraft} />
+        <AttachmentItems items={draft} className="chat-drafts" onRemove={removeDraft} disabled={uploading} />
+        {uploading ? <p className="chat-upload-status" role="status">{t('正在上传…')}</p> : null}
         {activeCommand ? (
           <div className="chat-skill-bar">
             <span className="chat-skill-pill">
@@ -472,7 +473,7 @@ export default function ConversationView({
           />
         ) : null}
         <div className="chat-input-toolbar">
-          <AttachmentPicker busy={busy} skills={availableSkills} onUpload={uploadFiles}
+          <AttachmentPicker busy={busy || uploading} skills={availableSkills} onUpload={uploadFiles}
             onOpen={() => {
               setFundusCatalog(null)
               setFundusCatalogRequest((previous) => previous + 1)
@@ -499,7 +500,7 @@ export default function ConversationView({
               </button>
             ) : (
               <button type="submit" className="chat-send" aria-label={t('发送')} title={t('发送')}
-                disabled={busy || (!text.trim() && !draft.length)}>
+                disabled={busy || uploading || (!text.trim() && !draft.length)}>
                 <span aria-hidden="true">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                     strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
@@ -513,6 +514,9 @@ export default function ConversationView({
       </div>
       {activeFundusSkill && fundusNotice ? <p className="chat-disclosure chat-fundus-notice" role="note">
         {t(fundusNotice)}
+      </p> : null}
+      {!activeFundusSkill && draft.length > 0 ? <p className="chat-disclosure" role="note">
+        {t('发送后，在线 AI 可按需读取附件用于本会话回答。')}
       </p> : null}
       {(skillError || error) && !reminderOpen ? <p className="error chat-error" role="alert">
         {t(skillError || error)}

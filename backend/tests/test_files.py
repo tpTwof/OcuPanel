@@ -6,10 +6,13 @@ import io
 from contextlib import ExitStack
 from datetime import date, timedelta
 from unittest import TestCase
+from unittest.mock import patch
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from fastapi.testclient import TestClient
 from fpdf import FPDF
 from PIL import Image
+from pypdf import PdfWriter
 
 from core import db
 from main import app
@@ -34,6 +37,69 @@ def pdf_bytes(pages: int = 1) -> bytes:
 def png_bytes() -> bytes:
     buffer = io.BytesIO()
     Image.new("RGB", (4, 4), "white").save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def office_bytes(parts: dict[str, str]) -> bytes:
+    output = io.BytesIO()
+    with ZipFile(output, mode="w", compression=ZIP_DEFLATED) as package:
+        package.writestr("[Content_Types].xml", "<Types/>")
+        for name, content in parts.items():
+            package.writestr(name, content)
+    return output.getvalue()
+
+
+def docx_bytes() -> bytes:
+    return office_bytes({"word/document.xml": """
+      <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:body><w:p><w:r><w:t>检查结果</w:t></w:r></w:p>
+          <w:tbl><w:tr>
+            <w:tc><w:p><w:r><w:t>右眼</w:t></w:r></w:p></w:tc>
+            <w:tc><w:p><w:r><w:t>16 mmHg</w:t></w:r></w:p></w:tc>
+          </w:tr></w:tbl>
+        </w:body>
+      </w:document>
+    """})
+
+
+def xlsx_bytes() -> bytes:
+    return office_bytes({
+        "xl/workbook.xml": """<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+          <sheets><sheet name="右眼" r:id="one"/><sheet name="左眼" r:id="two"/></sheets>
+        </workbook>""",
+        "xl/_rels/workbook.xml.rels": """<Relationships>
+          <Relationship Id="one" Target="worksheets/sheet2.xml"/>
+          <Relationship Id="two" Target="/xl/worksheets/sheet1.xml"/>
+        </Relationships>""",
+        "xl/sharedStrings.xml": "<sst><si><t>眼压</t></si></sst>",
+        "xl/worksheets/sheet1.xml": """<worksheet><sheetData><row r="3">
+          <c r="A3" t="inlineStr"><is><t>复查</t></is></c><c r="C3"><v>18</v></c>
+        </row></sheetData></worksheet>""",
+        "xl/worksheets/sheet2.xml": """<worksheet><sheetData><row r="1">
+          <c r="A1" t="s"><v>0</v></c><c r="B1"><v>16</v></c>
+        </row></sheetData></worksheet>""",
+    })
+
+
+def pptx_bytes() -> bytes:
+    return office_bytes({
+        "ppt/presentation.xml": """<presentation xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+          <sldIdLst><sldId r:id="slide"/></sldIdLst>
+        </presentation>""",
+        "ppt/_rels/presentation.xml.rels": """<Relationships>
+          <Relationship Id="slide" Target="slides/slide1.xml"/>
+        </Relationships>""",
+        "ppt/slides/slide1.xml": "<sld><p><r><t>复诊随访</t></r></p></sld>",
+    })
+
+
+def image_bytes(image_format: str, *, frames: int = 1, size: tuple[int, int] = (8, 8)) -> bytes:
+    buffer = io.BytesIO()
+    with Image.new("RGB", size, "red") as first, Image.new("RGB", size, "blue") as second:
+        if frames > 1:
+            first.save(buffer, format=image_format, save_all=True, append_images=[second])
+        else:
+            first.save(buffer, format=image_format)
     return buffer.getvalue()
 
 
@@ -82,6 +148,122 @@ class FilesTests(TestCase):
         if user:
             return service.Identity(user_id=self.first["user"]["id"], guest_hash=None)
         return service.Identity(user_id=None, guest_hash=service.guest_hash("guest-key-one"))
+
+    def batch(self, attachments):
+        return self.client.post(f"/api/patient/sessions/{self.user_session}/attachments",
+                                headers=self.headers, files=[("files", item) for item in attachments])
+
+    def test_chat_upload_matrix_and_document_extraction(self):
+        documents = [
+            ("notes.pdf", pdf_bytes(), "visit note"),
+            ("notes.docx", docx_bytes(), "| 右眼 | 16 mmHg |"),
+            ("notes.pptx", pptx_bytes(), "幻灯片 1\n复诊随访"),
+            ("notes.xlsx", xlsx_bytes(), "| 3 | 复查 |  | 18 |"),
+            ("notes.csv", "眼别,眼压\n右眼,16".encode("gbk"), "| 右眼 | 16 |"),
+            ("notes.tsv", "眼别\t眼压\n左眼\t18".encode("utf-16"), "| 左眼 | 18 |"),
+            ("notes.txt", "复查𠀀".encode("gb18030"), "复查𠀀"),
+            ("notes.md", "# 检查记录".encode("utf-8-sig"), "# 检查记录"),
+            ("notes.json", '{"眼别": "右眼"}'.encode(), '"眼别": "右眼"'),
+            ("notes.html", b"<style>secret</style><script>secret</script><table><tr><td>OD</td><td>16</td></tr></table>",
+             "OD | 16"),
+            ("notes.htm", b"<p>visit note</p>", "visit note"),
+            ("notes.xml", "<?xml version='1.0' encoding='UTF-16'?><visit>复诊</visit>".encode("utf-16"), "复诊"),
+        ]
+        pictures = [
+            ("jpg", "JPEG"), ("jpeg", "JPEG"), ("png", "PNG"), ("webp", "WEBP"),
+            ("bmp", "BMP"), ("tif", "TIFF"), ("tiff", "TIFF"), ("gif", "GIF"),
+        ]
+        fixtures = [(name, data) for name, data, _ in documents]
+        fixtures += [(f"photo.{ext}", image_bytes(image_format)) for ext, image_format in pictures]
+        by_name = {}
+        for batch in (fixtures[:10], fixtures[10:]):
+            response = self.batch(batch)
+            self.assertEqual(response.status_code, 201, response.text)
+            result = response.json()
+            self.assertEqual(len(result["uploaded_attachment_ids"]), len(batch))
+            by_name.update({item["file_name"]: item for item in result["attachments"]})
+        self.assertEqual(len(by_name), len(fixtures))
+        for name, data in fixtures:
+            self.assertEqual(by_name[name]["size_bytes"], len(data))
+            self.assertTrue(by_name[name]["media_type"])
+            self.assertEqual(by_name[name]["page_count"], 1)
+        for name, _, expected in documents:
+            with self.subTest(name=name):
+                result = service.read_for_chat(self.first["user"]["id"], self.user_session,
+                                               by_name[name]["attachment_id"])
+                self.assertIn(expected, result["content"])
+                self.assertNotIn("secret", result["content"])
+                if name.endswith(".xlsx"):
+                    self.assertEqual(result["sheets"], ["右眼", "左眼"])
+                    self.assertIn("| 1 | 眼压 | 16 |", result["content"])
+        for ext, _ in pictures:
+            self.assertEqual(by_name[f"photo.{ext}"]["file_kind"], "image")
+
+    def test_chat_rejected_batch_names_bad_file_and_preserves_existing_rows(self):
+        self.assertEqual(self.batch([("existing.txt", b"exists")]).status_code, 201)
+        existing = repository.list_session_attachments(self.user_session)
+        pdf = PdfWriter()
+        pdf.add_blank_page(width=100, height=100)
+        pdf.encrypt("example")
+        encrypted = io.BytesIO()
+        pdf.write(encrypted)
+        rejected = [
+            ("empty.txt", b"", 422), ("fake.png", b"notes", 422), ("fake.pdf", b"notes", 422),
+            ("bad.pdf", b"%PDF-x", 422), ("locked.pdf", encrypted.getvalue(), 422),
+            ("long.pdf", pdf_bytes(31), 413), ("bad.png", png_bytes()[:20], 422),
+            ("bad.json", b"{", 422), ("bad.xml", b"<!DOCTYPE x [<!ENTITY test 'example'>]><x/>", 422),
+            ("bad.docx", b"invalid", 422),
+            ("huge.docx", office_bytes({"word/document.xml": "<document/>",
+                                        "other.xml": " " * (10 * 1024 * 1024 + 1)}), 422),
+        ]
+        rejected += [(f"unknown.{ext}", b"data", 415) for ext in ("doc", "xls", "ppt", "dcm", "zip", "exe")]
+        for name, data, code in rejected:
+            with self.subTest(name=name):
+                failed = self.batch([("good.txt", b"valid"), (name, data)])
+                self.assertEqual(failed.status_code, code, failed.text)
+                self.assertIn(name, failed.json()["detail"])
+                self.assertEqual(repository.list_session_attachments(self.user_session), existing)
+
+        real_store = service.store_attachment
+
+        def store(identity, session_id, name, data, pages):
+            if name == "second.txt":
+                raise OSError("synthetic write failure")
+            return real_store(identity, session_id, name, data, pages)
+
+        with patch.object(service, "store_attachment", side_effect=store):
+            with self.assertRaisesRegex(OSError, "synthetic write failure"):
+                self.batch([("first.txt", b"one"), ("second.txt", b"two")])
+        self.assertEqual(repository.list_session_attachments(self.user_session), existing)
+
+    def test_preview_uses_first_frame_and_leaves_original_private_and_unchanged(self):
+        original = image_bytes("TIFF", frames=2, size=(2000, 400))
+        result = self.batch([("photos.tiff", original), ("page.html", b"<p>Original</p>")]).json()
+        image_id, html_id = result["uploaded_attachment_ids"]
+        url = f"{PREFIX}/attachments/{image_id}/content"
+        self.assertEqual(self.client.get(url, headers=self.headers).content, original)
+        preview = self.client.get(f"{url}?preview=1", headers=self.headers)
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(preview.headers["content-type"], "image/png")
+        self.assertEqual(preview.headers["cache-control"], "no-store")
+        self.assertEqual(preview.headers["x-content-type-options"], "nosniff")
+        with Image.open(io.BytesIO(preview.content)) as rendered:
+            self.assertEqual(rendered.size, (1600, 320))
+            self.assertEqual(rendered.getpixel((0, 0)), (255, 0, 0, 255))
+            self.assertNotIn("exif", rendered.info)
+        self.assertEqual(self.client.get(f"{url}?preview=1", headers=self.other).status_code, 404)
+        html_url = f"{PREFIX}/attachments/{html_id}/content"
+        self.assertEqual(self.client.get(f"{html_url}?preview=1", headers=self.headers).status_code, 415)
+        html = self.client.get(html_url, headers=self.headers)
+        self.assertEqual(html.content, b"<p>Original</p>")
+        self.assertEqual(html.headers["content-disposition"], "attachment")
+
+    def test_filename_limit_preserves_extension(self):
+        upload = self.batch([("a" * 140 + ".TXT", b"notes")])
+        self.assertEqual(upload.status_code, 201, upload.text)
+        name = upload.json()["attachments"][0]["file_name"]
+        self.assertEqual(len(name), 120)
+        self.assertTrue(name.endswith(".TXT"))
 
     def test_chat_batch_is_atomic_private_and_restored(self):
         session_url = f"/api/patient/sessions/{self.user_session}"

@@ -95,7 +95,7 @@ class DocumentToolTests(unittest.TestCase):
 
     def test_read_returns_explicit_truncation_and_offset(self) -> None:
         text = "眼" * 40_000
-        with patch.object(tools.files, "read_for_chat", return_value=("报告.txt", text)), \
+        with patch.object(tools.files, "read_for_chat", return_value={"name": "报告.txt", "content": text}), \
                 patch.object(config, "CHAT_TOOL_OUTPUT_TOKENS", 1000), \
                 patch.object(config, "CHAT_TOOL_TOTAL_TOKENS", 12_000):
             turn_tools = tools.TurnTools(user_id="u", session_id="s", client=None)
@@ -111,7 +111,8 @@ class DocumentToolTests(unittest.TestCase):
         self.assertLessEqual(turn_tools.tool_tokens, 2 * 1000)
 
     def test_tool_budget_stops_further_reads(self) -> None:
-        with patch.object(tools.files, "read_for_chat", return_value=("报告.txt", "眼" * 40_000)), \
+        with patch.object(tools.files, "read_for_chat",
+                          return_value={"name": "报告.txt", "content": "眼" * 40_000}), \
                 patch.object(config, "CHAT_TOOL_OUTPUT_TOKENS", 5000), \
                 patch.object(config, "CHAT_TOOL_TOTAL_TOKENS", 800):
             turn_tools = tools.TurnTools(user_id="u", session_id="s", client=None)
@@ -122,7 +123,7 @@ class DocumentToolTests(unittest.TestCase):
         self.assertLessEqual(turn_tools.tool_tokens, 800)
 
     def test_ocr_marks_truncation_and_next_page(self) -> None:
-        image = SimpleNamespace(name="scan.png", mime="image/png", data=b"x", page_count=3)
+        image = SimpleNamespace(name="scan.png", mime="image/png", data=b"x", page_count=3, frame_count=1)
         with patch.object(tools, "image_for_ocr", return_value=image), \
                 patch.object(config, "CHAT_TOOL_OUTPUT_TOKENS", 1000), \
                 patch.object(config, "CHAT_TOOL_TOTAL_TOKENS", 12_000):

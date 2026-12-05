@@ -3,17 +3,14 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import logging
 import re
 from collections.abc import Callable
 from datetime import datetime
-from pathlib import PureWindowsPath
 from threading import Lock
 from time import monotonic
 from typing import Any
-from zipfile import BadZipFile, ZipFile
 
 from fastapi import UploadFile
 from pydantic import BaseModel, ValidationError
@@ -27,10 +24,10 @@ from modules.chat.llm import LLMUnavailable, platform_client, redact
 from modules.chat.models import AI_DISCLOSURE as AI_DISCLOSURE, PLATFORM_LIMITS as PLATFORM_LIMITS
 from modules.chat.schemas import MessageRequest, SessionRequest
 from modules.chat.tool_guard import ToolGuardMiddleware, TurnPolicy
-from modules.chat.tools import TurnTools
+from modules.chat.tools import VISION_STEP_PREFIX, TurnTools
 from modules.chat.utils import repository as personal_records
 from modules.conversation import service as conversations
-from modules.files import service as files
+from modules.files import formats, service as files
 from modules.files.repository import list_session_attachments
 from modules.fundus_research import glaucoma
 from modules.fundus_research.catalog import FUNDUS_SKILLS, label_for
@@ -159,16 +156,20 @@ def _restore_resume(payload: MessageRequest, run: dict | None) -> MessageRequest
 
 def _validate_input(session_id: str, payload: MessageRequest, user: User) -> dict | None:
     _ensure_writable(_authorize(session_id, user))
-    suffixes = []
+    attachment_formats = []
     for attachment_id in payload.attachment_ids:
         attachment = files.chat_attachment(user["id"], session_id, attachment_id)
         if payload.skill:
-            suffixes.append(PureWindowsPath(attachment["file_name"]).suffix.lower())
-    image_types = {".jpeg", ".jpg", ".png"}
-    if payload.skill in FUNDUS_SKILLS and (len(suffixes) != 1 or suffixes[0] not in image_types):
+            attachment_formats.append(formats.file_format(attachment["file_name"]))
+    if payload.skill in FUNDUS_SKILLS and (
+        len(attachment_formats) != 1
+        or attachment_formats[0].kind != "image" or not attachment_formats[0].single_upload
+    ):
         raise ApplicationError(422, "眼底分析需要一张 JPEG 或 PNG 图片")
-    if payload.skill == "ocr" and (not suffixes or set(suffixes) - (image_types | {".pdf"})):
-        raise ApplicationError(422, "OCR 识别需要 JPEG、PNG 图片或 PDF 附件")
+    if payload.skill == "ocr" and (
+        not attachment_formats or any(fmt.kind not in {"image", "pdf"} for fmt in attachment_formats)
+    ):
+        raise ApplicationError(422, "OCR 识别需要图片或 PDF 附件")
     reference = None
     for message_id, expected_role in (
         (payload.quote_message_id, None), (payload.corrects_message_id, "user"),
@@ -224,6 +225,20 @@ def _cached_step(run_id: str | None, step_key: str) -> dict | None:
     return None
 
 
+def _readable_attachments(attachments: list[dict], messages: list[dict],
+                          selected_ids: set[str]) -> list[dict]:
+    history_ids = {
+        attachment_id
+        for message in messages if message["role"] == "user"
+        for attachment_id in message["meta"].get("attachment_ids", [])
+    }
+    visible = selected_ids | history_ids
+    return [
+        {**item, "scope": "current" if item["attachment_id"] in selected_ids else "history"}
+        for item in attachments if item["attachment_id"] in visible
+    ]
+
+
 def _record_skill_step(run_id: str | None, step_key: str, output: dict) -> None:
     if run_id:
         repository.record_step(run_id, step_key, "skill", step_key, output)
@@ -260,7 +275,7 @@ def _skill_results(payload: MessageRequest, attachments: list[dict], tools: Turn
         logger.info("chat_attachment_skill skill=ocr attachments=%d", len(attachments))
         results = []
         for item in attachments:
-            page_number = page if item["file_name"].lower().endswith(".pdf") else 1
+            page_number = page if formats.file_format(item["file_name"]).kind == "pdf" else 1
             step_key = f"ocr:{item['attachment_id']}:{page_number}"
             cached = _cached_step(run_id, step_key)
             if cached is not None:
@@ -304,7 +319,7 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
             if not repository.claim_stale_turn(session_id, client_id, cutoff):
                 raise ApplicationError(409, "该消息正在生成")
         messages = repository.list_messages(session_id)
-        attachments = list_session_attachments(session_id)
+        attachments = list_session_attachments(session_id, owner_user_id=user["id"])
         repository.start_turn(session_id, client_id)
 
     advice = _advice_turn(payload, messages)
@@ -339,19 +354,27 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
         client = platform_client()
         if client is None:
             raise LLMUnavailable("平台模型不可用")
-        tools = TurnTools(user["id"], session_id, client, policy=policy)
+        vision_cache = {step["step_key"]: step["output"] for step in steps
+                        if step["status"] == "done" and step["step_key"].startswith(VISION_STEP_PREFIX)}
+        tools = TurnTools(
+            user["id"], session_id, client, policy=policy, vision_cache=vision_cache,
+            vision_calls=len(vision_cache),
+            record_vision=lambda key, output: _record_skill_step(run_id, key, output),
+        )
         by_id = {item["attachment_id"]: item for item in attachments}
         selected = [by_id[attachment_id] for attachment_id in payload.attachment_ids if attachment_id in by_id]
-        documents = [item for item in selected if advice and item["file_name"].lower().endswith(
-            (".pdf", ".docx", ".txt", ".md", ".csv"),
-        )]
-        policy.document_ids = frozenset(item["attachment_id"] for item in documents)
+        visible = [] if payload.skill else _readable_attachments(attachments, messages, set(payload.attachment_ids))
+        policy.document_ids = frozenset(item["attachment_id"] for item in visible
+                                        if item["file_kind"] in {"pdf", "document", "spreadsheet", "text"})
+        policy.image_ids = frozenset(item["attachment_id"] for item in visible
+                                     if item["file_kind"] in {"pdf", "image"})
         policy.check_cancel = signal.check
         if run_id:
             policy.on_step = _step_recorder(run_id)
         is_fundus = payload.skill in FUNDUS_SKILLS
         bound = () if is_fundus else tools.bind(
             policy.document_ids,
+            policy.image_ids,
             original_question=payload.text,
             referenced_question=reference["text"] if reference and reference["role"] == "user" else "",
         )
@@ -414,7 +437,7 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
             else:
                 skill_results = [{key: value for key, value in findings.items() if key != "name"}]
         model_messages = agent.build_messages(
-            messages, payload, documents, reference, skill_results=skill_results,
+            messages, payload, visible, reference, skill_results=skill_results,
             run_context=run_context, history_messages=history_messages,
         )
         signal.check()
@@ -568,8 +591,9 @@ def _step_summary(name: str, output: Any) -> dict[str, Any]:
         data = json.loads(text) if isinstance(text, str) else text
     except (TypeError, ValueError):
         return {"chars": len(str(text))}
-    if name == "read" and isinstance(data, dict):
-        return {key: data[key] for key in ("offset", "total_chars", "truncated", "next_offset")
+    if name in {"read", "read_image"} and isinstance(data, dict):
+        return {key: data[key] for key in ("offset", "total_chars", "truncated", "next_offset",
+                                           "attachment_id", "page", "focus_hash", "readable")
                 if key in data}
     if isinstance(data, list):
         return {"count": len(data)}
@@ -687,47 +711,30 @@ async def cancel_turn(session_id: str, client_message_id: str, user: User) -> di
     return await run_in_threadpool(_cancel_turn, session_id, client_message_id, user)
 
 
-def _page_count(name: str, data: bytes) -> int:
-    suffix = PureWindowsPath(name).suffix.lower()
-    if suffix in {".txt", ".md", ".csv"}:
-        try:
-            text = data.decode("utf-8-sig")
-        except UnicodeDecodeError:
-            raise ApplicationError(422, "文本文件需要使用 UTF-8 编码") from None
-        if not text.strip() or any(ord(c) < 32 and c not in "\r\n\t" for c in text):
-            raise ApplicationError(422, "无法读取文本文件")
-        return 1
-    if suffix == ".docx":
-        try:
-            with ZipFile(io.BytesIO(data)) as document:
-                required = {"[Content_Types].xml", "word/document.xml"}
-                if required.issubset(document.namelist()):
-                    return 1
-        except BadZipFile:
-            pass
-        raise ApplicationError(422, "无法读取 Word 文档")
-    if suffix in {".pdf", ".png", ".jpg", ".jpeg"}:
-        return files.validate_file(data, name)
-    raise ApplicationError(415, "支持 PDF、DOCX、TXT、Markdown、CSV、JPEG 和 PNG")
-
-
 def upload(session_id: str, uploads: list[UploadFile], user: User) -> dict:
     _ensure_writable(_authorize(session_id, user))
     if not 1 <= len(uploads) <= 10:
         raise ApplicationError(422, "每次可选择 1 至 10 个文件")
     validated = []
-    total = 0
+    remaining = 25 * 1024 * 1024
     for item in uploads:
-        name = PureWindowsPath(item.filename or "").name
-        data = item.file.read(files.MAX_BYTES + 1)
-        total += len(data)
-        if len(data) > files.MAX_BYTES or total > 25 * 1024 * 1024:
-            raise ApplicationError(413, "单个文件最多 10 MiB，每次合计最多 25 MiB")
-        validated.append((name, data, _page_count(name, data)))
+        name = formats.clean_name(item.filename or "")
+        label = name or f"第 {len(validated) + 1} 个文件"
+        data = item.file.read(min(files.MAX_BYTES, remaining) + 1)
+        remaining -= len(data)
+        if len(data) > files.MAX_BYTES or remaining < 0:
+            raise ApplicationError(413, f"{label}：单个文件最多 10 MiB，每次合计最多 25 MiB")
+        try:
+            pages = files.validate_chat_file(name, data)
+        except ApplicationError as error:
+            raise ApplicationError(error.status_code, f"{label}：{error.detail}") from None
+        validated.append((name, data, pages))
 
     identity = files.Identity(user_id=user["id"], guest_hash=None)
+    uploaded_ids = []
     with db.transaction():
         _ensure_writable(_authorize(session_id, user))
         for name, data, pages in validated:
-            files.store_attachment(identity, session_id, name, data, pages)
-        return {"attachments": list_session_attachments(session_id)}
+            uploaded_ids.append(files.store_attachment(identity, session_id, name, data, pages).attachment_id)
+        return {"attachments": list_session_attachments(session_id, owner_user_id=user["id"]),
+                "uploaded_attachment_ids": uploaded_ids}

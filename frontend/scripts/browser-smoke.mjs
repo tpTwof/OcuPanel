@@ -656,6 +656,64 @@ export async function runSmoke({
       === ${JSON.stringify(CHAT_PROGRESS.trimEnd())}`), { timeoutMs, label: '展开后可阅读已保存进展' })
     console.log('  OK   7) 普通聊天先显示进展，随后分段显示正文，完成后保留资料处理进展')
 
+    await evalJs(`(() => {
+      const originalFetch = window.fetch
+      const attachments = [
+        { attachment_id: 'old-draft', file_name: 'other-draft.txt', size_bytes: 12 },
+        { attachment_id: 'new-scan', file_name: 'clipboard.tiff', size_bytes: 20 },
+      ]
+      window.smokeUploadCount = 0
+      window.smokePreviewCount = 0
+      window.fetch = async (url, options) => {
+        if (url === '/api/patient/sessions/${CHAT_SESSION.session_id}/attachments' && options?.method === 'POST') {
+          window.smokeUploadCount += 1
+          const files = options.body.getAll('files')
+          window.smokeUploadNames = files.map((file) => file.name)
+          await new Promise((resolve) => { window.finishSmokeUpload = resolve })
+          return Response.json({ attachments, uploaded_attachment_ids: ['new-scan'] }, { status: 201 })
+        }
+        if (url === '/api/files/attachments/new-scan/content?preview=1') {
+          window.smokePreviewCount += 1
+          const preview = new OffscreenCanvas(1, 1)
+          preview.getContext('2d').fillRect(0, 0, 1, 1)
+          return new Response(await preview.convertToBlob({ type: 'image/png' }))
+        }
+        return originalFetch(url, options)
+      }
+      window.pasteSmokeFile = (name) => {
+        const clipboardData = new DataTransfer()
+        clipboardData.items.add(new File(['synthetic upload'], name, { type: 'image/tiff' }))
+        document.querySelector('textarea.chat-message-input').dispatchEvent(new ClipboardEvent('paste', {
+          bubbles: true, cancelable: true, clipboardData,
+        }))
+      }
+      window.pasteSmokeFile('clipboard.tiff')
+    })()`)
+    await waitUntil(async () => evalJs(`window.smokeUploadCount === 1
+      && window.smokeUploadNames.join() === 'clipboard.tiff'
+      && document.querySelector('.chat-upload-status')?.textContent === '正在上传…'
+      && document.querySelector('button.chat-send')?.disabled`),
+    { timeoutMs, label: '粘贴 TIFF 发起上传并暂时禁用发送' })
+    await evalJs(`window.pasteSmokeFile('duplicate.tiff'); window.finishSmokeUpload()`)
+    let uploadResult
+    await waitUntil(async () => {
+      uploadResult = await evalJs(`(() => {
+        const image = document.querySelector('.chat-drafts img')
+        return {
+          uploads: window.smokeUploadCount, previews: window.smokePreviewCount,
+          image: image?.alt, width: image?.naturalWidth, draft: document.querySelector('.chat-drafts')?.textContent,
+          uploading: !!document.querySelector('.chat-upload-status'), disabled: document.querySelector('button.chat-send')?.disabled,
+          error: document.querySelector('.chat-error')?.textContent,
+        }
+      })()`)
+      return uploadResult?.uploads === 1 && uploadResult.previews === 1
+        && uploadResult.image === 'clipboard.tiff' && uploadResult.width === 1
+        && !uploadResult.uploading && !uploadResult.draft?.includes('other-draft.txt') && !uploadResult.disabled
+    }, { timeoutMs, label: '仅本次上传进入草稿，TIFF 通过 PNG 预览显示' }).catch((error) => {
+      throw new Error(`${error.message} (${JSON.stringify(uploadResult)})`)
+    })
+    console.log('  OK   8) 粘贴 TIFF、上传状态、防重复、草稿隔离和图片预览')
+
     try { await cdp.call('Browser.close', {}, undefined, 2000) } catch {}
     return { baseUrl, state, profileDir }
   } finally {
@@ -698,7 +756,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   Promise.resolve()
     .then(() => runSmoke(parseArgs(process.argv.slice(2))))
     .then(() => {
-      console.log('\n浏览器冒烟全部通过（7/7）')
+      console.log('\n浏览器冒烟全部通过（8/8）')
       process.exit(0)
     })
     .catch((err) => {

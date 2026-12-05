@@ -10,6 +10,7 @@ import json
 import sqlite3
 
 from core import db
+from .formats import file_format
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS file_attachments (
@@ -110,13 +111,22 @@ def insert_attachment(
         )
 
 
-def list_session_attachments(session_id: str) -> list[dict]:
+def list_session_attachments(session_id: str, *, owner_user_id: str | None = None) -> list[dict]:
+    predicate = "WHERE session_id = ?"
+    parameters = [session_id]
+    if owner_user_id is not None:
+        predicate += " AND owner_user_id = ?"
+        parameters.append(owner_user_id)
     with db.connect() as conn:
         rows = conn.execute(
-            "SELECT attachment_id, file_name, size_bytes FROM file_attachments "
-            "WHERE session_id = ? ORDER BY created_at, rowid", (session_id,),
-        )
-        return [dict(row) for row in rows]
+            "SELECT attachment_id, file_name, size_bytes, page_count FROM file_attachments "
+            f"{predicate} ORDER BY created_at, rowid", parameters,
+        ).fetchall()
+    attachments = []
+    for row in rows:
+        fmt = file_format(row["file_name"])
+        attachments.append({**dict(row), "file_kind": fmt.kind, "media_type": fmt.media_type})
+    return attachments
 
 
 def get_attachment(attachment_id: str) -> sqlite3.Row | None:

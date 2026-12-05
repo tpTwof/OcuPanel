@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, Header, Response, UploadFile
@@ -46,9 +45,8 @@ async def upload(
     session_id: Annotated[str, Form(min_length=1, max_length=80)],
     file: Annotated[UploadFile, File()],
 ) -> UploadResult:
-    data = await file.read()
-    name = Path(file.filename or "upload").name[:120]
-    return await run_in_threadpool(service.upload, identity, session_id, name, data)
+    data = await file.read(service.MAX_BYTES + 1)
+    return await run_in_threadpool(service.upload, identity, session_id, file.filename or "", data)
 
 
 @router.get("/attachments/{attachment_id}", response_model=AttachmentResult)
@@ -57,12 +55,17 @@ def get_result(attachment_id: str, identity: IdentityDep) -> AttachmentResult:
 
 
 @router.get("/attachments/{attachment_id}/content")
-def content(attachment_id: str, identity: IdentityDep) -> Response:
-    """原样回传附件字节：图片用于缩略图，文档用于下载。"""
-    data, media_type = service.content(identity, attachment_id)
+def content(attachment_id: str, identity: IdentityDep, preview: bool = False) -> Response:
+    """返回原件，或按请求为图片生成安全的 PNG 预览。"""
+    data, media_type = service.content(identity, attachment_id, preview=preview)
     # 缓存策略由 main.py 的私有路径中间件统一设成 no-store。
-    return Response(content=data, media_type=media_type,
-                    headers={"X-Content-Type-Options": "nosniff"})
+    headers = {"X-Content-Type-Options": "nosniff"}
+    if media_type in {"text/html", "application/xml"}:
+        headers["Content-Disposition"] = "attachment"
+        headers["Content-Security-Policy"] = "sandbox; default-src 'none'"
+    # Starlette would otherwise label uploaded GB18030 or UTF-16 text as UTF-8.
+    headers["Content-Type"] = media_type
+    return Response(content=data, headers=headers)
 
 
 @router.post("/attachments/{attachment_id}/retry", status_code=202, response_model=RetryResult)

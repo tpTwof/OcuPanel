@@ -15,13 +15,13 @@ function Item({ attachment }) {
   </span>
 }
 
-export default function AttachmentItems({ items, className = '', onRemove }) {
+export default function AttachmentItems({ items, className = '', onRemove, disabled = false }) {
   if (!items?.length) return null
   return <div className={className ? `chat-attachment-items ${className}` : 'chat-attachment-items'}>
     {items.map((item) => (onRemove
       ? <div className="chat-draft" key={item.attachment_id}>
         <Item attachment={item} />
-        <button type="button" className="chat-draft-remove"
+        <button type="button" className="chat-draft-remove" disabled={disabled}
           aria-label={t('移除附件：{v1}', { v1: item.file_name })} title={t('移除')}
           onClick={() => onRemove(item)}>
           <span aria-hidden="true">×</span>

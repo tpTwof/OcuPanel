@@ -516,12 +516,13 @@ async function filesCall(path, init = {}) {
   return res.status === 204 ? undefined : res.json()
 }
 
-/** 附件原始字节：图片用于缩略图，文档可用于下载。 */
-export async function fetchAttachmentBlob(attachmentId) {
+/** 获取附件原件，或请求服务端生成的图片预览。 */
+export async function fetchAttachmentBlob(attachmentId, { preview = false } = {}) {
   const token = getToken()
   let res
   try {
-    res = await fetch(`${API_BASE_URL}/api/files/attachments/${encodeURIComponent(attachmentId)}/content`, {
+    const query = preview ? '?preview=1' : ''
+    res = await fetch(`${API_BASE_URL}/api/files/attachments/${encodeURIComponent(attachmentId)}/content${query}`, {
       cache: 'no-store', headers: headers({}, token),
     })
   } catch {

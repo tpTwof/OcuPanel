@@ -9,7 +9,7 @@
 
 `search_education` 绑定本轮用户原话，模型的 `query` 只作为可选补召回。工具返回通过原问题验收的 `evidence`、可浏览的 `topics` 与检索状态。已找到足够证据时直接使用原问题结果，资料源失败复用只读工具的重试与降级规则。[检索验收规范](../../../docs/患者科普检索证据验收开发规范.md)
 
-发送 `/suggest` 时带上 `want_advice=true`。模型判断信息足够就按五段模板写，信息不足时一次只问一个最关键的问题。单发命令按「给我一份建议」发送并保存。患者在追问后直接回复即可续接建议。建议轮可以通过 `read(attachment_id, offset=0)` 提取本轮选择的文档文字。
+发送 `/suggest` 时带上 `want_advice=true`。模型判断信息足够就按五段模板写，信息不足时一次只问一个最关键的问题。单发命令按「给我一份建议」发送并保存。患者在追问后直接回复即可续接建议。
 
 上下文按 token 预算（`CHAT_HISTORY_TOKENS` 等，见 `core/config.py`）：历史默认 48k token，最近 8 轮保留全文、更早轮次压缩成摘录；单条输入 16k 字符；输出 4k token。工具输出按单次 10k、整轮 12k token 截断，`read` 返回 `total_chars`/`truncated`/`next_offset`，用同一 `attachment_id` 加 `next_offset` 续读；`ocr` 用 `next_page` 续页。每轮记录模型 usage（prompt/completion/缓存命中 token），不写患者原文。
 
@@ -19,7 +19,11 @@
 
 停止与续跑：每一轮都建 run。`cancellation.py` 里的 `TurnSignal` 是运行线程的进程内停止信号，`POST …/cancel` 置位后，线程在检查点（`_ChatProgress.text` 每段正文前、`ToolGuardMiddleware` 每次工具调用前、技能步骤与眼底等待之间）抛 `TurnCancelled`，`llm.py` 在 `finally` 里关闭模型流。被停止的轮落 `cancelled`，已写正文存入 run 的 `partial_text`（不写入消息）。续跑带 `resume=true`：复用已完成步骤，先原样重发 `partial_text`，再用 `agent.CONTINUE` 要求模型接着写。本进程没有运行线程时（崩溃遗留），取消接口直接把轮收尾为 `cancelled`。
 
-普通上传与发送只保存和展示附件。发送 `/ocr` 时，服务用 `ocr(attachment_id, page=1)` 抄录 JPEG、PNG 或 PDF 指定页，由 Agent 整理文字识别结果。眼底技能从同一任务目录解析所需视野，通用入口与眼底血管专项均检查糖网任务所需的黄斑和视盘。聊天默认只向有兼容 worker 心跳的队列登记第二层任务。
+普通对话与建议轮可以用 `read(attachment_id, offset=0, page=None)` 读取文档和表格。可读范围包括本轮选中的附件，以及当前账号在同一会话中已随历史消息发送的附件。工具每次执行时复核归属，未发送且未选中的草稿不可读。文件内容作为资料处理。
+
+`read_image(attachment_id, page=1, focus="")` 把图片首帧或 PDF 指定页交给在线视觉模型进行资料提取。每轮最多调用四次，相同附件、页码和关注点命中当轮或续跑缓存。工具步骤摘要和续跑上下文只包含元数据。已完成的视觉结果单独作为会话步骤保存，以供续跑复用。
+
+发送 `/ocr` 时，服务抄录聊天支持的图片首帧或 PDF 指定页，由 Agent 按 OCR 契约输出。眼底技能从同一任务目录解析所需视野，通用入口与眼底血管专项均检查糖网任务所需的黄斑和视盘。聊天默认只向有兼容 worker 心跳的队列登记第二层任务。
 
 眼底分析入口包括兼容技能 `/fundus` 与各专项技能，前端通过 `GET /api/patient/fundus-skills` 读取当前开放入口与处理告知。第一层确认照片类型与画质，并绑定 `vision_model`；拦截时由 Agent 说明原因。配置 `FUNDUS_RESEARCH_ASSETS` 后，服务在校验 worker 心跳兼容（启用 `FUNDUS_WORKER_STALE_SECONDS` 时）后只登记所选技能内满足视野要求的任务，等待 worker，再在一条回复中展示结果。每个成功评分的项目显示原始分数、复核状态及评分说明。Agent 逐字输出核准的 Markdown 文案。处理期间，服务按已确认的检查阶段发送 `progress_delta`。检查单或报告截图会收到明确的换图说明。兼容入口的后台评分未完成时，Agent 按核准文案告知可以重试。聊天历史在保存最终回复时，将本轮已确认的检查进展同步写入助手消息的 `meta.analysis_progress`。历史与导出都读取这份记录。[聊天技能菜单](../../../docs/聊天输入框与技能菜单.md) · [专项技能和第二层结果接口](../../../docs/眼底分析/第二层模型检查.md#接口与结果)
 

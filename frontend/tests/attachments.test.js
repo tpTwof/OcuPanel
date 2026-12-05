@@ -3,16 +3,34 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { attachmentKind, attachmentLabel, attachmentsOfMessage } from '../src/patient/attachments.js'
+import {
+  attachmentKind, attachmentLabel, attachmentsOfMessage, isFundusImage, needsPreviewTranscode
+} from '../src/patient/attachments.js'
+import { CHAT_ACCEPT, chatFilesError } from '../src/uploads.js'
 
 test('图片按扩展名判断，大小写都认，其余都算文件', () => {
   assert.equal(attachmentKind('photo.png'), 'image')
   assert.equal(attachmentKind('PHOTO.JPG'), 'image')
   assert.equal(attachmentKind('scan.jpeg'), 'image')
+  assert.equal(attachmentKind('scan.TIFF'), 'image')
+  assert.equal(attachmentKind('image.webp'), 'image')
   assert.equal(attachmentKind('visit-note.pdf'), 'file')
   assert.equal(attachmentKind('notes.txt'), 'file')
   assert.equal(attachmentKind('no-extension'), 'file')
   assert.equal(attachmentKind(undefined), 'file')
+})
+
+test('聊天格式、剪贴板文件预检和技能图片限制各自使用对应范围', () => {
+  assert.equal(CHAT_ACCEPT.split(',').length, 20)
+  for (const name of ['检查表.XLSX', 'clipboard.png', '扫描.TIFF', '导出.HTML']) {
+    assert.equal(chatFilesError([{ name, size: 30 }]), '')
+  }
+  assert.match(chatFilesError([{ name: 'empty.pdf', size: 0 }]), /empty\.pdf/)
+  assert.match(chatFilesError([{ name: 'archive.zip', size: 30 }]), /archive\.zip/)
+  assert.equal(needsPreviewTranscode('扫描.TIFF'), true)
+  assert.equal(needsPreviewTranscode('普通.png'), false)
+  assert.equal(isFundusImage('彩照.JPEG'), true)
+  assert.equal(isFundusImage('检查单.tif'), false)
 })
 
 test('类型角标取扩展名大写，没有扩展名时显示 FILE', () => {

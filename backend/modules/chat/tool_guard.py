@@ -32,10 +32,11 @@ from pydantic import BaseModel, ValidationError
 
 from core import config
 from core.exceptions import ApplicationError
+from modules.chat.cancellation import TurnCancelled
 
 logger = logging.getLogger(__name__)
 
-READ_ONLY = frozenset({"search_education", "read", "compare_readings"})
+READ_ONLY = frozenset({"search_education", "read", "read_image", "compare_readings"})
 SAFETY_CRITICAL = frozenset({"ocr", "inspect_image"})
 MAX_TOOL_FAILURES = 2
 
@@ -52,6 +53,7 @@ _DEGRADED_TEXT = "{name} 本轮暂不可用（{reason}）。不要重复调用�
 _TOOL_PROGRESS = {
     "search_education": "正在检索眼健康科普资料。",
     "read": "正在读取上传资料。",
+    "read_image": "正在查看上传图片。",
     "compare_readings": "正在比较本轮提供的检查数值。",
 }
 _DEGRADED_PROGRESS = "部分资料暂不可用，将基于已有信息回答。"
@@ -76,6 +78,7 @@ class TurnPolicy:
     """一轮生成内跨工具共享的状态。"""
 
     document_ids: frozenset[str] = frozenset()
+    image_ids: frozenset[str] = frozenset()
     degraded: bool = False
     aborted: str | None = None
     failures: dict[str, int] = field(default_factory=dict)
@@ -136,8 +139,10 @@ class ToolGuardMiddleware(AgentMiddleware):
             self._log(name, "denied", 0, started, 0)
             return self._message(name, call_id, _problem_text(name, problem))
 
-        if name == "read" and args.get("attachment_id") not in self.policy.document_ids:
+        attachment_ids = {"read": self.policy.document_ids, "read_image": self.policy.image_ids}
+        if name in attachment_ids and args.get("attachment_id") not in attachment_ids[name]:
             self._fail(name)
+            self.policy.degraded = True
             self._log(name, "denied", 0, started, 0)
             # 与工具自己的返回保持同一种形状，模型不需要区分两种"读不到"。
             return self._message(name, call_id, json.dumps({"error": "附件不存在"}, ensure_ascii=False))
@@ -146,10 +151,12 @@ class ToolGuardMiddleware(AgentMiddleware):
             self._report_progress(stage)
         attempts = 0
         while True:
+            if self.policy.check_cancel:
+                self.policy.check_cancel()
             attempts += 1
             try:
                 result = execute(args)
-            except ToolAbort:
+            except (ToolAbort, TurnCancelled):
                 raise
             except Exception as exc:  # noqa: BLE001 - 统一按分级策略处置
                 if name in READ_ONLY and is_transient(exc) and attempts == 1:

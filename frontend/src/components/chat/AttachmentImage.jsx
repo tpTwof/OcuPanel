@@ -6,40 +6,41 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 import { fetchAttachmentBlob } from '../../api.js'
+import { needsPreviewTranscode } from '../../patient/attachments.js'
 
-const blobs = new Map() // attachment_id -> Promise<Blob>，同一张图在多处出现时只取一次
-
-function loadBlob(attachmentId) {
-  if (!blobs.has(attachmentId)) blobs.set(attachmentId, fetchAttachmentBlob(attachmentId))
-  return blobs.get(attachmentId)
-}
+const requests = new Map() // 同一张图在多处同时出现时共用进行中的请求。
 
 export default function AttachmentImage({ attachment }) {
   const [url, setUrl] = useState('')
   const [failed, setFailed] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(false)
+  const { attachment_id: attachmentId, file_name: fileName } = attachment
+  const preview = needsPreviewTranscode(fileName)
 
   useEffect(() => {
     let active = true
     let objectUrl = ''
     setUrl('')
     setFailed(false)
-    loadBlob(attachment.attachment_id)
+    const key = `${attachmentId}:${preview}`
+    if (!requests.has(key)) {
+      requests.set(key, fetchAttachmentBlob(attachmentId, { preview }).finally(() => requests.delete(key)))
+    }
+    requests.get(key)
       .then((blob) => {
         if (!active) return
         objectUrl = URL.createObjectURL(blob)
         setUrl(objectUrl)
       })
       .catch(() => {
-        // 取不到就退回文件名，不能让气泡里留一个破图标；同时清掉缓存，下次还能重试。
-        blobs.delete(attachment.attachment_id)
+        // 取不到就退回文件名，下次挂载会重新取。
         if (active) setFailed(true)
       })
     return () => {
       active = false
       if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
-  }, [attachment.attachment_id])
+  }, [attachmentId, preview])
 
   useEffect(() => {
     if (!previewOpen) return undefined

@@ -4,30 +4,23 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import io
 import json
 from datetime import date, datetime, timedelta, timezone
-from pathlib import PureWindowsPath
 from typing import Any
-from xml.etree import ElementTree
-from zipfile import BadZipFile, ZipFile
-
-from pypdf import PdfReader
-from pypdf.errors import PyPdfError
+from io import BytesIO
 
 from core import db
 from core.exceptions import ApplicationError
 
-from . import repository
+from . import extractor, formats, repository
 from .models import Identity
 from .schemas import (
     AttachmentResult, ConfirmRequest, ConfirmResult, ConfirmedLine,
     Issue, PageResult, RetryResult, UploadResult,
 )
 
-MAX_BYTES = 10 * 1024 * 1024
-MAX_PAGES = 30
-MAX_PHOTO_PIXELS = 24_000_000
+MAX_BYTES = formats.MAX_BYTES
+MAX_PHOTO_PIXELS = formats.MAX_PHOTO_PIXELS
 MAX_TOTAL_CONFIRMED = 4000
 NOTICE = "机器识别，需人工核对；系统不自动诊断、不自动填写检查值、不改变分级。"
 CONFIRM_NOTICE = "机器识别，需人工核对。"
@@ -35,19 +28,6 @@ USAGE_NOTE = "确认文字只整理为可复制内容，不自动诊断、不自
 RETRY_NOTICE = "已按原文件重新识别；上一轮原文与问题记录已保留。"
 RECOGNIZER_STATUS = "pending_review"  # 占位识别器的状态；库中映射为 needs_confirmation
 _ZONE = timezone(timedelta(hours=8))
-
-# 原样回传附件时使用的媒体类型；前端据此决定当图片显示还是当文件下载。
-CONTENT_TYPES = {
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".pdf": "application/pdf",
-    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    ".txt": "text/plain; charset=utf-8",
-    ".md": "text/markdown; charset=utf-8",
-    ".csv": "text/csv; charset=utf-8",
-}
-
 
 def guest_hash(patient_key: str) -> str:
     return hashlib.sha256(patient_key.encode("utf-8")).hexdigest()
@@ -79,41 +59,11 @@ def placeholder_recognize(data: bytes, page_count: int) -> dict[str, Any]:
 
 
 def validate_file(data: bytes, file_name: str) -> int:
-    if len(data) > MAX_BYTES:
-        raise ApplicationError(413, "文件超过 10 MiB")
-    if data.startswith(b"%PDF-"):
-        try:
-            from pypdf import PdfReader
+    return formats.validate_file(data, file_name, single=True)
 
-            reader = PdfReader(io.BytesIO(data))
-            if reader.is_encrypted:
-                raise ApplicationError(422, "加密文件无法读取")
-            pages = len(reader.pages)
-        except ApplicationError:
-            raise
-        except Exception:
-            raise ApplicationError(422, "文件损坏或不可读") from None
-        if pages > MAX_PAGES:
-            raise ApplicationError(413, "PDF 超过 30 页")
-        if pages < 1:
-            raise ApplicationError(422, "文件损坏或不可读")
-        return pages
-    if data[:3] == b"\xff\xd8\xff" or data[:8] == b"\x89PNG\r\n\x1a\n":
-        from PIL import Image
 
-        try:
-            with Image.open(io.BytesIO(data)) as image:
-                if image.width * image.height > MAX_PHOTO_PIXELS:
-                    raise ApplicationError(413, "图片超过 2400 万像素")
-                image.verify()
-        except ApplicationError:
-            raise
-        except Image.DecompressionBombError:
-            raise ApplicationError(413, "图片超过 2400 万像素") from None
-        except Exception:
-            raise ApplicationError(422, "文件损坏或不可读") from None
-        return 1
-    raise ApplicationError(415, "仅支持 PDF、JPEG 或 PNG 文件")
+def validate_chat_file(file_name: str, data: bytes) -> int:
+    return formats.validate_file(data, file_name)
 
 
 def _authorize_session(identity: Identity, session_id: str) -> Any:
@@ -153,11 +103,17 @@ def chat_attachment(user_id: str, session_id: str, attachment_id: str) -> Any:
     return row
 
 
-def content(identity: Identity, attachment_id: str) -> tuple[bytes, str]:
+def content(identity: Identity, attachment_id: str, *, preview: bool = False) -> tuple[bytes, str]:
     """附件原始字节与媒体类型。只回给附件所属账号，越权一律 404。"""
     row = authorize_attachment(identity, attachment_id)
-    suffix = PureWindowsPath(row["file_name"]).suffix.lower()
-    return row["file_blob"], CONTENT_TYPES.get(suffix, "application/octet-stream")
+    fmt = formats.file_format(row["file_name"])
+    data = row["file_blob"]
+    if not preview:
+        return data, fmt.media_type
+    if fmt.kind != "image":
+        raise ApplicationError(415, "仅支持预览图片附件")
+    image, _ = extractor.raster_image(data, fmt, max_edge=1600)
+    return image, "image/png"
 
 
 def photo_for_chat(user_id: str, session_id: str, attachment_id: str) -> tuple[str, str, bytes]:
@@ -171,7 +127,7 @@ def photo_for_chat(user_id: str, session_id: str, attachment_id: str) -> tuple[s
     if mime is None:
         raise ApplicationError(415, "图片识别支持 JPEG 和 PNG 附件")
     try:
-        with Image.open(io.BytesIO(data)) as image:
+        with Image.open(BytesIO(data)) as image:
             if image.width * image.height > MAX_PHOTO_PIXELS:
                 raise ApplicationError(413, "图片超过 2400 万像素")
             if getattr(image, "n_frames", 1) != 1:
@@ -238,36 +194,20 @@ def approved_fundus_photo(
     return None
 
 
-def read_for_chat(user_id: str, session_id: str, attachment_id: str) -> tuple[str, str]:
-    """提取会话文档的文字。
-
-    返回整份文字，不再在这里截断：截多少由工具层按 token 预算决定，并显式告诉
-    模型"还有后半份、可以用 offset 续读"。
-    """
+def read_for_chat(user_id: str, session_id: str, attachment_id: str, *, page: int | None = None) -> dict:
+    """提取已授权的会话文档，工具层另行应用 token 预算。"""
     row = chat_attachment(user_id, session_id, attachment_id)
     name = row["file_name"]
-    data = row["file_blob"]
-    suffix = PureWindowsPath(name).suffix.lower()
-    try:
-        if suffix == ".pdf":
-            document = PdfReader(io.BytesIO(data))
-            text = "\n".join(page.extract_text() or "" for page in document.pages[:MAX_PAGES])
-        elif suffix == ".docx":
-            with ZipFile(io.BytesIO(data)) as document, document.open("word/document.xml") as xml:
-                raw = xml.read(2 * MAX_BYTES + 1)
-                if len(raw) > 2 * MAX_BYTES:
-                    return name, ""
-            root = ElementTree.fromstring(raw)
-            text = "\n".join("".join(p.itertext()) for p in root.iter(
-                "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}p",
-            ))
-        elif suffix in {".txt", ".md", ".csv"}:
-            text = data.decode("utf-8-sig")
-        else:
-            raise ApplicationError(415, "请选择可提取文字的文档")
-    except (PyPdfError, ElementTree.ParseError, BadZipFile, OSError, UnicodeError, ValueError, KeyError):
-        return name, ""
-    return name, text.strip()
+    fmt = formats.file_format(name)
+    if fmt.kind in {"image", "file"}:
+        raise ApplicationError(415, "请选择可提取文字的文档")
+    return extractor.extract(name, row["file_blob"], fmt, page=page)
+
+
+def image_for_chat(user_id: str, session_id: str, attachment_id: str, *, page: int = 1):
+    from .ocr import image_for_ocr
+
+    return image_for_ocr(user_id, session_id, attachment_id, page, max_edge=2048)
 
 
 def _retention(is_account: bool, now: float) -> str:
@@ -279,8 +219,10 @@ def upload(
     identity: Identity, session_id: str, file_name: str, data: bytes,
 ) -> UploadResult:
     _authorize_session(identity, session_id)
+    file_name = formats.clean_name(file_name)
     page_count = validate_file(data, file_name)
     with db.transaction():
+        _authorize_session(identity, session_id)
         return store_attachment(identity, session_id, file_name, data, page_count)
 
 

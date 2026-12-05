@@ -93,7 +93,7 @@
 | `resume` | 可选。仅用原 `client_message_id` 加 `resume=true` 可继续建议、OCR 或眼底任务。模型失败后服务端从任务快照恢复原输入及附件，复用已完成步骤。若该消息已成功保存，则回放原回复。 |
 | `skill` | 可选，`ocr`、`fundus` 或已启用的专项眼底技能（`fundus_vascular`、`fundus_optic_disc`、`fundus_macular`、`fundus_myopia`、`fundus_peripheral`），需带本轮附件。与 `want_advice=true` 互斥 |
 | `quote_message_id`、`corrects_message_id` | 可选会话内引用，两者至多一项 |
-| `attachment_ids` | 可选，本轮关联的本会话附件 ID。普通对话的附件用于展示 |
+| `attachment_ids` | 可选，本轮关联的本会话附件 ID。普通对话与建议轮可按需分析这些附件以及本会话已随历史消息发送的附件 |
 
 回复一律逐段流式返回（`Accept: application/x-ndjson`），不存在一次性 JSON 响应。
 
@@ -113,15 +113,25 @@
 
 ## 4. 文件与聊天附件
 
-`POST /api/patient/sessions/{id}/attachments` 接收 multipart 的重复 `files` 字段。支持 PDF、DOCX、TXT、Markdown、CSV、JPEG 和 PNG。单个最多 10 MiB，JPEG/PNG 最多 2400 万像素（超限返回 413 且整批不落库），每次最多 10 个、合计最多 25 MiB。上传和普通发送只保存与展示附件。建议轮可从本轮关联的文档提取可读文字。旧粘贴资料入口返回 410。
+`POST /api/patient/sessions/{id}/attachments` 接收 multipart 的重复 `files` 字段，每次 1–10 个文件，单个最多 10 MiB，合计最多 25 MiB。图片最多 2400 万像素，PDF 最多 30 页。任一文件不合规时整批拒绝，错误包含文件名和原因。文件数量、类型及内容分别校验，不支持的格式返回 415，字节数、像素或页数超限返回 413，空文件、损坏文件和超解压配额的 Office 文件返回 422。单件 `POST /api/files/attachments` 仍接受 PDF、JPEG、PNG，成功返回 202。旧粘贴资料入口返回 410。
 
-上传成功后返回本会话的全部附件，每项含 `attachment_id`、`file_name`、`size_bytes`。发送消息时把这一轮要带的附件放进 `attachment_ids`，它会写进该条消息的 `meta.attachment_ids`，前端据此在消息气泡外显示图片或文件名。
+| `file_kind` | 支持的聊天附件扩展名 |
+| --- | --- |
+| `image` | JPG、JPEG、PNG、WebP、BMP、TIF、TIFF、GIF |
+| `pdf` | PDF |
+| `document` | DOCX、PPTX |
+| `spreadsheet` | XLSX、CSV、TSV |
+| `text` | TXT、MD、JSON、XML、HTML、HTM |
 
-OCR 与眼底分析会按附件（OCR 按页）记录处理步骤；同一会话重试或带 `resume=true` 恢复时直接复用已完成的视觉结果，不重复调用模型。缓存随会话删除与导出处理。
+上传成功返回会话的 `attachments` 和本次新建的 `uploaded_attachment_ids`。附件项含 `attachment_id`、`file_name`、`size_bytes`、`file_kind`、`media_type`、`page_count`。发送时通过 `attachment_ids` 指定本轮的文件，消息用 `meta.attachment_ids` 保存关联。仅上传的草稿须在本轮显式选中后才可被 Agent 读取。普通对话与建议轮都可按需引用同一会话中已发送的附件。工具在读取时复核账号、会话和附件是否仍存在。
 
-`GET /api/files/attachments/{id}/content` 原样返回附件字节，媒体类型按扩展名给出（`image/png`、`application/pdf` 等），鉴权与删除接口一致：非所属账号 404。前端用它渲染图片缩略图，文档仍只显示文件名。删除未发送的附件用 `DELETE /api/files/attachments/{id}`。
+上传只保存原件。普通对话或建议轮可调用 `read(attachment_id, offset=0, page=None)` 提取文字或表格。PDF 可指定页码，文字极少的页面通过 `needs_vision` 和 `unreadable_pages` 标记。Agent 可用 `read_image(attachment_id, page=1, focus="")` 将图片首帧或 PDF 指定页交给在线视觉模型提取可见资料。每轮最多发起四次视觉读取，用同一附件、页码及关注点重试或续跑可复用已完成的结果。到达读取上限时标明资料缺项。
 
-发送 `skill=ocr` 时可关联 JPEG、PNG 或 PDF。图片固定第 1 页，PDF 默认第 1 页，正文可指定「第 2 页」或 `page 2`。眼底分析技能须关联一张 JPEG 或 PNG。兼容入口为 `fundus`，专项入口为 `fundus_vascular`、`fundus_optic_disc`、`fundus_macular`、`fundus_myopia` 和 `fundus_peripheral`。放行后只登记所选技能范围内符合视野要求的任务。通用入口与眼底血管专项中的糖网任务共用黄斑和视盘视野要求。成功评分的项目在同一条最终回复中展示原始分数、评分说明和阈值状态。Agent 逐字输出核准文案，保留数字、标点、换行与 Markdown 标记。技能校验账号和会话归属，Agent 经 NDJSON 返回结果。[技能工具字段](眼底分析/接口文档.md#聊天附件与-agent-工具) · [专项范围及患者结果字段](眼底分析/第二层模型检查.md#接口与结果)
+`GET /api/files/attachments/{id}/content` 默认回传原件，按扩展名设置媒体类型。HTML 和 XML 以下载方式提供。`?preview=1` 为图片提供长边不超过 1600 像素、经过方向校正且移除元数据的首帧 PNG。非图片请求预览返回 415，非所属账号返回 404。响应使用 `no-store` 和 `nosniff`。删除未发送的附件用 `DELETE /api/files/attachments/{id}`。
+
+`skill=ocr` 可关联表中所有图片格式或 PDF，逐字抄录图片第 1 帧或指定 PDF 页。PDF 默认第 1 页，正文可指定「第 2 页」或 `page 2`。OCR 和眼底分析按附件记录处理步骤，OCR 按页缓存，已完成步骤随同一轮重试或恢复复用。视觉结果缓存随会话删除与导出处理。
+
+眼底分析技能须关联一张单帧 JPEG 或 PNG。兼容入口为 `fundus`，专项入口为 `fundus_vascular`、`fundus_optic_disc`、`fundus_macular`、`fundus_myopia` 和 `fundus_peripheral`。放行后只登记所选技能范围内符合视野要求的任务。通用入口与眼底血管专项中的糖网任务共用黄斑和视盘视野要求。成功评分的项目在同一条最终回复中展示原始分数、评分说明和阈值状态。Agent 逐字输出核准文案，保留数字、标点、换行与 Markdown 标记。技能校验账号和会话归属，Agent 经 NDJSON 返回结果。[技能工具字段](眼底分析/接口文档.md#聊天附件与-agent-工具) · [专项范围及患者结果字段](眼底分析/第二层模型检查.md#接口与结果)
 
 ## 5. 聊天列表操作（已实现）
 

@@ -1570,6 +1570,12 @@ summary:active {
 }
 
 /* 输入框里的草稿附件：图片缩略图或文件名，悬停/聚焦时出现移除键。 */
+.chat-upload-status {
+  margin: 0;
+  padding: 6px 10px 0;
+  font-size: 0.875rem;
+}
+
 .chat-drafts {
   padding: 4px 4px 2px;
 }

@@ -7,9 +7,20 @@ export const MAX_FILES = 10
 export const MAX_FILE_BYTES = 10 * 1024 * 1024
 export const MAX_TOTAL_BYTES = 25 * 1024 * 1024
 export const MAX_FILE_MIB = Math.round(MAX_FILE_BYTES / 1024 / 1024)
-export const CHAT_ACCEPT = '.pdf,.docx,.txt,.md,.csv,.jpg,.jpeg,.png'
+export const FUNDUS_SUFFIXES = ['.jpg', '.jpeg', '.png']
+export const IMAGE_SUFFIXES = new Set([...FUNDUS_SUFFIXES, '.webp', '.bmp', '.tif', '.tiff', '.gif'])
+const CHAT_SUFFIXES = new Set([
+  ...IMAGE_SUFFIXES, '.pdf', '.docx', '.pptx', '.xlsx', '.csv', '.tsv',
+  '.txt', '.md', '.json', '.html', '.htm', '.xml'
+])
+export const CHAT_ACCEPT = [...CHAT_SUFFIXES].join(',')
 
-/** 聊天多选上传：数量、单个大小与合计大小。返回空串表示通过。 */
+export function suffixOf(fileName = '') {
+  const dot = fileName.lastIndexOf('.')
+  return dot < 0 ? '' : fileName.slice(dot).toLowerCase()
+}
+
+/** 聊天多选上传的预检。返回空串表示通过。 */
 export function chatFilesError(files) {
   if (!files?.length) return t('请先选择文件。')
   if (files.length > MAX_FILES) return t('每次最多 {v1} 个文件。', { v1: MAX_FILES })
@@ -19,5 +30,9 @@ export function chatFilesError(files) {
   if (files.reduce((total, file) => total + file.size, 0) > MAX_TOTAL_BYTES) {
     return t('合计不能超过 {v1} MiB。', { v1: Math.round(MAX_TOTAL_BYTES / 1024 / 1024) })
   }
+  const empty = files.find((file) => file.size === 0)
+  if (empty) return t('文件为空：{v1}', { v1: empty.name })
+  const unsupported = files.find((file) => !CHAT_SUFFIXES.has(suffixOf(file.name)))
+  if (unsupported) return t('不支持此文件格式：{v1}', { v1: unsupported.name })
   return ''
 }

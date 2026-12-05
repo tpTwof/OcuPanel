@@ -70,6 +70,7 @@ CHAT_OUTPUT_TOKENS = int(os.getenv("CHAT_OUTPUT_TOKENS", "4096"))
 # 单次工具输出与整轮工具输出的上限（token 估算）。
 CHAT_TOOL_OUTPUT_TOKENS = int(os.getenv("CHAT_TOOL_OUTPUT_TOKENS", "10000"))
 CHAT_TOOL_TOTAL_TOKENS = int(os.getenv("CHAT_TOOL_TOTAL_TOKENS", "12000"))
+CHAT_VISION_MAX_CALLS_PER_TURN = 4
 for _budget_name, _budget_value in (
     ("CHAT_HISTORY_TOKENS", CHAT_HISTORY_TOKENS),
     ("CHAT_RECENT_TURNS", CHAT_RECENT_TURNS),

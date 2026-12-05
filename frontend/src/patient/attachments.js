@@ -1,10 +1,13 @@
 // 附件的展示口径：判断图片还是文件、找出一条消息带了哪些附件。
 
-const IMAGE_SUFFIXES = new Set(['.png', '.jpg', '.jpeg'])
+import { FUNDUS_SUFFIXES, IMAGE_SUFFIXES, suffixOf } from '../uploads.js'
 
-function suffixOf(fileName = '') {
-  const dot = fileName.lastIndexOf('.')
-  return dot < 0 ? '' : fileName.slice(dot).toLowerCase()
+export function needsPreviewTranscode(fileName) {
+  return ['.tif', '.tiff'].includes(suffixOf(fileName))
+}
+
+export function isFundusImage(fileName) {
+  return FUNDUS_SUFFIXES.includes(suffixOf(fileName))
 }
 
 /** `image` 显示缩略图，`file` 显示文件名。 */

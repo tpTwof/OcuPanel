@@ -290,7 +290,8 @@ function DoctorWorkspace({ page, authenticatedUser, onLogin, onNavigate, onLeave
     if (result) {
       intakeRetry.current = null
       applyResult(result)
-      return result.attachments || []
+      const uploaded = new Set(result.uploaded_attachment_ids)
+      return (result.attachments || []).filter((item) => uploaded.has(item.attachment_id))
     }
     return null
   }
