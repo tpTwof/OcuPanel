@@ -37,6 +37,7 @@ export default function Sidebar({
 }) {
   const [actionSessionId, setActionSessionId] = useState(null)
   const [moreOpen, setMoreOpen] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [resizing, setResizing] = useState(false)
   const [historyDate, setHistoryDate] = useState(() => new Date())
@@ -48,6 +49,8 @@ export default function Sidebar({
   const historyGroups = useMemo(() => groupSessionHistory(filteredSessions, historyDate), [filteredSessions, historyDate])
   const footer = useRef(null)
   const moreButton = useRef(null)
+  const searchButton = useRef(null)
+  const searchInput = useRef(null)
   const sidebarToggle = useRef(null)
   const sidebar = useRef(null)
   const dragState = useRef(null)
@@ -75,7 +78,11 @@ export default function Sidebar({
   }, [expanded])
 
   useEffect(() => {
-    if (!expanded || (!moreOpen && !narrow)) return undefined
+    if (expanded && searchOpen) searchInput.current?.focus()
+  }, [expanded, searchOpen])
+
+  useEffect(() => {
+    if (!expanded || (!moreOpen && !searchOpen && !narrow)) return undefined
     const onPointer = (event) => {
       if (!footer.current?.contains(event.target)) setMoreOpen(false)
     }
@@ -87,6 +94,10 @@ export default function Sidebar({
       if (moreOpen) {
         setMoreOpen(false)
         moreButton.current?.focus()
+      } else if (searchOpen) {
+        setSearchOpen(false)
+        setSearchQuery('')
+        searchButton.current?.focus()
       } else {
         onToggle()
         sidebarToggle.current?.focus()
@@ -98,7 +109,7 @@ export default function Sidebar({
       document.removeEventListener('pointerdown', onPointer)
       document.removeEventListener('keydown', onKey)
     }
-  }, [expanded, narrow, moreOpen, actionSessionId, onToggle])
+  }, [expanded, narrow, moreOpen, searchOpen, actionSessionId, onToggle])
 
   const clampSidebarWidth = (width) => {
     const viewportMax = Math.floor(window.innerWidth * 0.45)
@@ -161,12 +172,36 @@ export default function Sidebar({
           {expanded ? <span className="brand-name">OcuPanel</span> : null}
         </a>
         <div className="doctor-sidebar-controls">
+          {expanded ? (
+            <button ref={searchButton} type="button" className="nav-button sidebar-icon-button"
+              aria-label={t('搜索对话记录')} title={t('搜索对话记录')}
+              aria-expanded={searchOpen} aria-controls="doctor-history-search"
+              onClick={() => {
+                setActionSessionId(null)
+                setMoreOpen(false)
+                setSearchOpen((open) => {
+                  if (open) setSearchQuery('')
+                  return !open
+                })
+              }}>
+              <svg className="sidebar-toggle-icon" viewBox="0 0 18 18" width="18" height="18"
+                fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"
+                strokeLinejoin="round" aria-hidden="true">
+                <circle cx="8" cy="8" r="5" />
+                <path d="M12 12l3.8 3.8" />
+              </svg>
+            </button>
+          ) : null}
           <button ref={sidebarToggle} type="button" className="nav-button sidebar-icon-button"
             aria-label={expanded ? t('收起侧边栏') : t('展开侧边栏')}
             title={expanded ? t('收起侧边栏') : t('展开侧边栏')} aria-expanded={expanded}
             aria-controls="doctor-history" onClick={() => {
               setActionSessionId(null)
               setMoreOpen(false)
+              if (expanded) {
+                setSearchOpen(false)
+                setSearchQuery('')
+              }
               onToggle()
             }}>
             <svg className="sidebar-toggle-icon" viewBox="0 0 18 18" width="18" height="18"
@@ -186,9 +221,10 @@ export default function Sidebar({
       <div className="doctor-history-frame" hidden={!expanded}>
         <div className="doctor-history" id="doctor-history" ref={history}>
           <h2 className="sidebar-title">{t('对话记录')}</h2>
-          {sessions.length ? (
-            <div className="sidebar-search">
+          {searchOpen ? (
+            <div className="sidebar-search" id="doctor-history-search">
               <input
+                ref={searchInput}
                 type="search"
                 className="sidebar-search-input"
                 value={searchQuery}

@@ -62,6 +62,7 @@ export default function ConversationView({
   const sending = useRef(false)
   const analysisExpanded = useRef(null)
   const input = useRef(null)
+  const highlight = useRef(null)
   const inputBox = useRef(null)
   const dragDepth = useRef(0)
   const slashQuery = parseSlashSkillQuery(text)
@@ -395,14 +396,30 @@ export default function ConversationView({
             </span>
           </div>
         ) : null}
-        <textarea ref={input} className="chat-message-input" aria-label={t('消息')} rows={1} maxLength={4000}
-          aria-expanded={slashOpen} aria-controls={slashOpen ? slashMenuId : undefined}
-          value={text} disabled={busy}
-          onChange={(event) => {
-            setText(event.target.value)
-            setSlashDismissed(false)
-            setSkillError('')
-          }}
+        <div className="chat-message-field">
+          {activeCommand ? (() => {
+            const match = text.match(/^(\s*)(\/[a-z0-9_-]+)/i)
+            return match ? (
+              <div ref={highlight} className="chat-message-highlight" aria-hidden="true">
+                {match[1]}
+                <span className="chat-message-skill">{match[2]}</span>
+                {text.slice(match[0].length)}
+                {'\u200b'}
+              </div>
+            ) : null
+          })() : null}
+          <textarea ref={input} className={`chat-message-input${activeCommand ? ' has-skill-highlight' : ''}`}
+            aria-label={t('消息')} rows={1} maxLength={4000}
+            aria-expanded={slashOpen} aria-controls={slashOpen ? slashMenuId : undefined}
+            value={text} disabled={busy}
+            onScroll={(event) => {
+              if (highlight.current) highlight.current.scrollTop = event.currentTarget.scrollTop
+            }}
+            onChange={(event) => {
+              setText(event.target.value)
+              setSlashDismissed(false)
+              setSkillError('')
+            }}
           onPaste={(event) => {
             const pasted = Array.from(event.clipboardData?.files || [])
             if (!pasted.length) return
@@ -443,6 +460,7 @@ export default function ConversationView({
               event.currentTarget.form.requestSubmit()
             }
           }} />
+        </div>
         {slashOpen ? (
           <SkillAutocomplete
             id={slashMenuId}
@@ -467,15 +485,29 @@ export default function ConversationView({
             {text.length >= 3200 ? (
               <span className="chat-char-count" aria-live="polite">{text.length} / 4000</span>
             ) : null}
-            <button type="submit" className="chat-send" aria-label={t('发送')} title={t('发送')}
-              disabled={busy || Boolean(pending) || (!text.trim() && !draft.length)}>
-              <span aria-hidden="true">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                  strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M12 19V5.5 M6 11.5l6-6 6 6" />
-                </svg>
-              </span>
-            </button>
+            {pending ? (
+              <button type="button" className="chat-send chat-stop"
+                aria-label={t(pending.stopping ? '正在停止…' : '停止生成')}
+                title={t(pending.stopping ? '正在停止…' : '停止生成')}
+                disabled={!pending.clientMessageId || pending.stopping}
+                onClick={stop}>
+                <span aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                    <rect x="6" y="6" width="12" height="12" rx="2.5" />
+                  </svg>
+                </span>
+              </button>
+            ) : (
+              <button type="submit" className="chat-send" aria-label={t('发送')} title={t('发送')}
+                disabled={busy || (!text.trim() && !draft.length)}>
+                <span aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                    strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 19V5.5 M6 11.5l6-6 6 6" />
+                  </svg>
+                </span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -576,9 +608,6 @@ export default function ConversationView({
                       : <span className="chat-pending" role="status">
                         <span className="spinner" aria-hidden="true" />{t('正在生成回复…')}</span>}
                   </div> : null}
-                  {pending.clientMessageId ? <button type="button" className="link-button"
-                    disabled={pending.stopping} onClick={stop}>
-                    {t(pending.stopping ? '正在停止…' : '停止生成')}</button> : null}
                 </li>
               </> : null}
               {!pending && stopped?.text ? (
