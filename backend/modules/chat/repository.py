@@ -675,14 +675,16 @@ def list_steps(run_id: str) -> list[dict[str, Any]]:
 
 
 def pending_runs(session_id: str) -> list[dict[str, Any]]:
-    """该会话里可续跑的 run：仍在生成的，以及被用户停止的。
+    """该会话里可续跑的 run：仍在生成、已停止，或续跑失败后保留了断点。
 
     `stale` 表示已超过心跳阈值（可被接管）或已被停止，前端据此显示“继续”。
     """
     cutoff = db.now() - config.CHAT_TURN_STALE_SECONDS
     with db.connect() as conn:
         rows = conn.execute(
-            "SELECT * FROM care_runs WHERE session_id = ? AND status IN ('running', 'cancelled')"
+            "SELECT * FROM care_runs WHERE session_id = ? AND"
+            " (status IN ('running', 'cancelled') OR"
+            " (status = 'failed' AND json_type(state_json, '$.partial_text') = 'text'))"
             " ORDER BY updated_at DESC", (session_id,),
         ).fetchall()
     items = []
@@ -693,7 +695,7 @@ def pending_runs(session_id: str) -> list[dict[str, Any]]:
             "flow": row["flow"],
             "status": row["status"],
             "updated_at": iso(row["updated_at"]),
-            "stale": row["status"] == "cancelled" or row["updated_at"] < cutoff,
+            "stale": row["status"] != "running" or row["updated_at"] < cutoff,
             "steps_done": [step["step_key"] for step in steps],
         })
     return items

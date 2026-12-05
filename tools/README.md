@@ -3,6 +3,7 @@
 | 脚本 | 用途 |
 | --- | --- |
 | [`check_isolation.py`](check_isolation.py) | 账号隔离验收：登录门槛、跨账号读写、历史与导出范围、旧接口是否真的下线 |
+| [`backup_db.py`](backup_db.py) | 在线创建一致的 SQLite 副本并校验完整性，恢复步骤见[部署与上线验收](../docs/DEPLOYMENT.md) |
 | [`legacy_cleanup.py`](legacy_cleanup.py) | 旧功能存量数据的盘点与清理（默认只盘点） |
 | [`shot.py`](shot.py) | 用无头 Chrome + CDP 截图，检查页面状态 |
 | [`live_samples.py`](live_samples.py) | 真实模型验收：按 L1–L8 跑一遍聊天、建议、追问续接与摘要 |

@@ -7,6 +7,7 @@ import json
 import logging
 import re
 from collections.abc import Callable
+from contextlib import ExitStack
 from datetime import datetime
 from threading import Lock
 from time import monotonic
@@ -19,8 +20,8 @@ from starlette.concurrency import run_in_threadpool
 from core import config, db
 from core.exceptions import ApplicationError
 from modules.chat import agent, repository, transcript
-from modules.chat.cancellation import TurnCancelled, TurnSignal, signal_cancel
-from modules.chat.llm import LLMUnavailable, platform_client, redact
+from modules.chat.cancellation import TurnCancelled, TurnSignal, signal_cancel, turn_is_active
+from modules.chat.llm import LLMUnavailable, platform_client
 from modules.chat.models import AI_DISCLOSURE as AI_DISCLOSURE, PLATFORM_LIMITS as PLATFORM_LIMITS
 from modules.chat.schemas import MessageRequest, SessionRequest
 from modules.chat.tool_guard import ToolGuardMiddleware, TurnPolicy
@@ -294,14 +295,22 @@ def _skill_results(payload: MessageRequest, attachments: list[dict], tools: Turn
 def submit(session_id: str, payload: MessageRequest, user: User, *,
            on_text: Callable[[str], None] | None = None,
            on_progress: Callable[[str], None] | None = None) -> dict[str, Any]:
+    with ExitStack() as resources:
+        return _submit(session_id, payload, user, resources, on_text, on_progress)
+
+
+def _submit(session_id: str, payload: MessageRequest, user: User, resources: ExitStack,
+            on_text: Callable[[str], None] | None,
+            on_progress: Callable[[str], None] | None) -> dict[str, Any]:
     payload = _with_request_text(payload)
-    if payload.resume:
-        # 刷新/换设备后前端只剩下 client_message_id：用 run 里的请求快照补回原话与附件。
-        payload = _restore_resume(payload, repository.get_run(session_id, payload.client_message_id))
     client_id = payload.client_message_id
-    digest = _fingerprint(payload)
     with db.transaction():
+        existing_run = repository.get_run(session_id, client_id)
+        if payload.resume:
+            # 刷新或换设备后前端只需发送原消息 ID。
+            payload = _restore_resume(payload, existing_run)
         reference = _validate_input(session_id, payload, user)
+        digest = _fingerprint(payload)
         previous = repository.message_attempt(session_id, client_id)
         if previous:
             if previous["request_hash"] != digest:
@@ -316,41 +325,43 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
         if state and state["status"] in {"generating", "cancelling"}:
             # 进程崩溃会留下永远进行中的轮：超过阈值没有心跳就允许同一 ID 接管。
             cutoff = db.now() - config.CHAT_TURN_STALE_SECONDS
-            if not repository.claim_stale_turn(session_id, client_id, cutoff):
+            if turn_is_active(session_id, client_id) or not repository.claim_stale_turn(session_id, client_id, cutoff):
                 raise ApplicationError(409, "该消息正在生成")
         messages = repository.list_messages(session_id)
         attachments = list_session_attachments(session_id, owner_user_id=user["id"])
+        advice = _advice_turn(payload, messages)
+        flow = "advice" if advice else payload.skill or "chat"
+        snapshot = {"request": payload.model_dump(exclude={"resume", "client_message_id"}, exclude_defaults=True)}
+        previous_request = (existing_run or {}).get("state", {}).get("request")
+        if previous_request:
+            # 存量快照可以含显式默认值，按与新请求相同的序列化方式比较。
+            stored_request = MessageRequest.model_construct(**previous_request).model_dump(
+                exclude={"resume", "client_message_id"}, exclude_defaults=True,
+            )
+            if stored_request != snapshot["request"]:
+                raise ApplicationError(409, "同一消息 ID 不能用于不同内容")
         repository.start_turn(session_id, client_id)
+        run = repository.create_run(session_id, client_id, flow, state=snapshot)
+        # 停止端点也用写事务，看到 generating 时信号一定已注册。
+        signal = resources.enter_context(TurnSignal(session_id, client_id))
 
-    advice = _advice_turn(payload, messages)
-    run_id = None
-    run_context = None
-    flow = "advice" if advice else payload.skill or "chat"
-    snapshot = {"request": payload.model_dump(exclude={"resume", "client_message_id"}, exclude_defaults=True)}
-    run = repository.create_run(session_id, client_id, flow, state=snapshot)
     run_id = run["run_id"]
-    steps = repository.list_steps(run_id)
-    # 续跑：只有显式 resume 才接上上次停止时写到一半的正文。
     partial = (run["state"].get("partial_text") or "") if payload.resume else ""
-    if steps or payload.resume:
-        run_context = _run_context(run, steps, partial)
-    policy = TurnPolicy()
-    history_messages = None
-    if not payload.skill:
-        history_messages, history_stats = transcript.select_history(messages, payload.text)
-        logger.info(
-            "chat_context turns_total=%d turns_kept=%d excerpted=%d dropped=%d tokens=%d budget=%d",
-            history_stats["turns_total"], history_stats["turns_kept"],
-            history_stats["turns_excerpted"], history_stats["turns_dropped"],
-            history_stats["tokens"], history_stats["budget_tokens"],
-        )
     chat_progress: _ChatProgress | None = None
-    signal = TurnSignal(session_id, client_id)
-    signal.__enter__()
     try:
-        turn = repository.get_turn(session_id, client_id)
-        if turn and turn["cancel_requested"]:
-            raise TurnCancelled()
+        signal.check()
+        steps = repository.list_steps(run_id)
+        run_context = _run_context(run, steps, partial) if steps or payload.resume else None
+        policy = TurnPolicy()
+        history_messages = None
+        if not payload.skill:
+            history_messages, history_stats = transcript.select_history(messages, payload.text)
+            logger.info(
+                "chat_context turns_total=%d turns_kept=%d excerpted=%d dropped=%d tokens=%d budget=%d",
+                history_stats["turns_total"], history_stats["turns_kept"],
+                history_stats["turns_excerpted"], history_stats["turns_dropped"],
+                history_stats["tokens"], history_stats["budget_tokens"],
+            )
         client = platform_client()
         if client is None:
             raise LLMUnavailable("平台模型不可用")
@@ -436,6 +447,11 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
                 skill_results = [{"research_status": "unavailable"}]
             else:
                 skill_results = [{key: value for key, value in findings.items() if key != "name"}]
+        if approved_reply:
+            # 固定的核准文案从头生成并校验，不能拼接上一轮的片段。
+            partial = ""
+            if run_context:
+                run_context.pop("continue_from", None)
         model_messages = agent.build_messages(
             messages, payload, visible, reference, skill_results=skill_results,
             run_context=run_context, history_messages=history_messages,
@@ -443,14 +459,14 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
         signal.check()
         if not is_fundus:
             chat_progress.report("正在生成回复…", save=False)
-            if partial:
-                # 先把断点前的正文原样交出去，客户端的“delta 拼接 == 正文”仍成立。
-                chat_progress.text(partial)
+        if partial:
+            # 先把断点前的正文原样交出去，客户端的“delta 拼接 == 正文”仍成立。
+            chat_progress.text(partial)
         text = client.stream_reply(
             model_messages,
             system=agent.system_prompt(advice, payload.skill, continuing=bool(partial)),
             tools=bound,
-            on_text=None if approved_reply else (on_text if is_fundus else chat_progress.text),
+            on_text=None if approved_reply else chat_progress.text,
             middleware=[ToolGuardMiddleware(policy, bound)],
         )
         if partial:
@@ -462,46 +478,50 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
         saved_progress = "".join(progress_chunks if is_fundus else chat_progress.saved)
         with db.transaction():
             session = _ensure_writable(_authorize(session_id, user))
-            cancelled = repository.complete_turn(session_id, client_id)
-            if not cancelled:
-                results_to_confirm = ([patient_result] if patient_result else []) + additional_results
-                for result in results_to_confirm:
-                    confirm_patient_result(
-                        user["id"], session_id, payload.attachment_ids[0], result,
-                        vision_model=vision_model,
-                    )
-                saved = _save_reply(session, payload, digest, text, attachments, advice,
-                                    degraded=policy.degraded, run_id=run_id, patient_result=patient_result,
-                                    additional_results=additional_results,
-                                    analysis_progress=saved_progress)
-        if not cancelled:
-            if approved_reply and on_text:
-                on_text(text)
-            return saved
-        if run_id:
-            repository.finish_run(session_id, client_id, "cancelled")
-        raise TurnCancelled(text)
-    except TurnCancelled as stop:
-        # 停止不是失败：轮次和 run 落为 cancelled，已写的正文留作续写断点。
-        written = stop.partial or ("".join(chat_progress.written) if chat_progress and chat_progress.written else partial)
-        repository.force_cancel_turn(session_id, client_id)
-        repository.finish_run(session_id, client_id, "cancelled", {"partial_text": written})
-        raise TurnCancelled(written) from None
-    except ApplicationError:
-        repository.fail_turn(session_id, client_id)
-        _fail_run(session_id, client_id, run_id)
-        raise
+            signal.check()
+            if repository.complete_turn(session_id, client_id):
+                raise TurnCancelled(text)
+            results_to_confirm = ([patient_result] if patient_result else []) + additional_results
+            for result in results_to_confirm:
+                confirm_patient_result(
+                    user["id"], session_id, payload.attachment_ids[0], result,
+                    vision_model=vision_model,
+                )
+            saved = _save_reply(session, payload, digest, text, attachments, advice,
+                                degraded=policy.degraded, run_id=run_id, patient_result=patient_result,
+                                additional_results=additional_results,
+                                analysis_progress=saved_progress)
     except Exception as error:
-        repository.fail_turn(session_id, client_id)
-        _fail_run(session_id, client_id, run_id)
-        # 患者只看到一句通用错误；401/402/404/证书这类原因只有日志能查到，密钥打码后再记。
+        with db.transaction():
+            turn = repository.get_turn(session_id, client_id)
+            stopped = isinstance(error, TurnCancelled) or bool(turn and turn["cancel_requested"])
+            written = (error.partial if isinstance(error, TurnCancelled) else "")
+            if stopped:
+                sent = "".join(chat_progress.written) if chat_progress else ""
+                written = written or sent or partial
+                if turn:
+                    repository.force_cancel_turn(session_id, client_id)
+                repository.finish_run(session_id, client_id, "cancelled", {"partial_text": written})
+            else:
+                repository.fail_turn(session_id, client_id)
+                checkpoint = {"partial_text": partial} if payload.resume else None
+                repository.finish_run(session_id, client_id, "failed", checkpoint)
+        if stopped:
+            raise TurnCancelled(written) from None
+        if isinstance(error, ApplicationError):
+            raise
+        # 上游错误正文可能回显请求内容，日志只保留异常类型和数值状态。
+        source = error.__cause__ or error
+        upstream_status = getattr(source, "status_code", None)
         logger.warning(
-            "patient_generation_failed error_type=%s detail=%s",
-            type(error).__name__, redact(str(error)),
+            "patient_generation_failed error_type=%s upstream_type=%s upstream_status=%s",
+            type(error).__name__, type(source).__name__,
+            upstream_status if isinstance(upstream_status, int) else None,
         )
         raise ApplicationError(503, "在线助手暂时无法生成回复，请重试") from None
-    finally:
-        signal.__exit__()
+    if approved_reply and on_text:
+        on_text(text)
+    return saved
 
 
 def _fundus_release_record(result: dict) -> dict | None:
@@ -620,14 +640,6 @@ def _run_context(run: dict, steps: list[dict], partial: str = "") -> dict[str, A
     return context
 
 
-def _fail_run(session_id: str, client_message_id: str, run_id: str | None) -> None:
-    if not run_id:
-        return
-    current = repository.get_run(session_id, client_message_id)
-    if current and current["status"] == "running":
-        repository.finish_run(session_id, client_message_id, "failed")
-
-
 def _save_reply(session: dict, payload: MessageRequest, digest: str, text: str,
                 attachments: list[dict], advice: bool, *, degraded: bool = False,
                 run_id: str | None = None, patient_result: dict | None = None,
@@ -700,9 +712,12 @@ def _cancel_turn(session_id: str, client_message_id: str, user: User) -> dict[st
         status = repository.request_cancel(session_id, client_message_id)
         if status is None:
             raise ApplicationError(404, "记录不存在")
-    if status == "cancelling" and not signal_cancel(session_id, client_message_id):
-        # 本进程没有这一轮的运行线程（崩溃或重启遗留）：直接收尾，不让客户端一直等。
-        status = repository.force_cancel_turn(session_id, client_message_id)
+        if status == "cancelling" and not signal_cancel(session_id, client_message_id):
+            # 本进程没有这一轮的运行线程：把轮次和恢复入口一起收尾。
+            status = repository.force_cancel_turn(session_id, client_message_id)
+            run = repository.get_run(session_id, client_message_id)
+            if run:
+                repository.finish_run(session_id, client_message_id, "cancelled", run["state"])
     return {"session_id": session_id, "client_message_id": client_message_id,
             "status": status, "cancelled": status in {"cancelling", "cancelled"}}
 

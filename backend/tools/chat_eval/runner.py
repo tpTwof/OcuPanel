@@ -236,7 +236,9 @@ async def run(cases, arms, repeats):
         init_db()
         user = create_user("evaluation", uuid4().hex, "合成测评账号")
         knowledge.retrieve_patient_education("干眼症状")  # Warm the shared BM25 index outside measured turns.
-        async with knowledge.patient_education_lifespan():
+        async with knowledge.patient_education_lifespan() as hybrid_warmup:
+            if hybrid_warmup is not None:
+                await hybrid_warmup
             warmup = list(retrieval.events)
             for repeat in range(1, repeats + 1):
                 for index, case in enumerate(cases):

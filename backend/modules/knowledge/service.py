@@ -1,8 +1,7 @@
 """知识检索入口：为解释文字提供带出处的科普条款。
 
-检索只服务"解释"：条款可以用来转述检查项目的用途、说明常见表现，但分级、
-时限、去向与自护条件由 `modules/chat` 的已发布规则给出。检索失败时只少一段
-解释，不影响行动卡交付。
+条款用于解释检查项目的用途和常见表现。在线 Agent 根据问询与建议模板生成
+紧急程度、时限、去向和自护措施。向量通道不可用时继续提供 BM25 科普检索。
 """
 
 from __future__ import annotations
@@ -95,29 +94,39 @@ class _PatientHybridSearch:
 _patient_hybrid: _PatientHybridSearch | None = None
 
 
+async def _warm_patient_hybrid(executor: ThreadPoolExecutor) -> None:
+    global _patient_hybrid
+
+    started = perf_counter()
+    try:
+        loop = asyncio.get_running_loop()
+        index = await loop.run_in_executor(executor, prepare_patient_vector_index)
+        _patient_hybrid = _PatientHybridSearch(index, executor)
+        logger.info("patient_education_index_ready passages=%d latency_ms=%.1f",
+                    len(index.chunks), (perf_counter() - started) * 1000)
+    except Exception as error:
+        logger.warning("patient_education_fallback reason=warmup_failed error_type=%s",
+                       type(error).__name__)
+
+
 @asynccontextmanager
 async def patient_education_lifespan():
     global _patient_hybrid
 
-    executor = None
+    if not (config.RAG_ENABLED and config.RAG_PATIENT_HYBRID_ENABLED):
+        yield None
+        return
+
+    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="patient-rag")
+    warmup = asyncio.create_task(_warm_patient_hybrid(executor))
     try:
-        if config.RAG_ENABLED and config.RAG_PATIENT_HYBRID_ENABLED:
-            started = perf_counter()
-            try:
-                executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="patient-rag")
-                loop = asyncio.get_running_loop()
-                index = await loop.run_in_executor(executor, prepare_patient_vector_index)
-                _patient_hybrid = _PatientHybridSearch(index, executor)
-                logger.info("patient_education_index_ready passages=%d latency_ms=%.1f",
-                            len(index.chunks), (perf_counter() - started) * 1000)
-            except Exception as error:
-                logger.warning("patient_education_fallback reason=warmup_failed error_type=%s",
-                               type(error).__name__)
-        yield
+        # 冷启动先可服务，索引就绪前检索使用 BM25。
+        yield warmup
     finally:
+        warmup.cancel()
+        await asyncio.gather(warmup, return_exceptions=True)
         _patient_hybrid = None
-        if executor is not None:
-            executor.shutdown(wait=False, cancel_futures=True)
+        executor.shutdown(wait=False, cancel_futures=True)
 
 
 def retrieve_patient_education(query: str, *, limit: int | None = None,

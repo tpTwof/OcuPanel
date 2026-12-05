@@ -12,7 +12,7 @@
 
 | 方法与路径 | 请求与响应 |
 | --- | --- |
-| `GET /availability` | 公开返回 `collection_enabled` |
+| `GET /availability` | 登录后返回 `collection_enabled` |
 | `GET /children` | 返回当前账号的孩子列表，每项含 `id`、`nickname`、`consent_version` 和 `consent_at` |
 | `GET /children/overview` | 多孩子总览，每项含 `record_count`、`latest_exam`、`pending_count`、`last_updated_at` |
 | `POST /children` | 接收 `request_id`、`nickname`、`guardian_consent: true`，返回 201 和孩子 |
@@ -34,7 +34,7 @@
 
 ## 1. 账号接口（已实现）
 
-账号是**可选能力**，不是使用门槛：不登录也能问诊、看急症指引、用就诊准备单与成长册的虚构样例。登录只用于「跨设备查看与长期保存」。
+在线问询、就诊准备单和各类眼健康记录均需登录。注册和登录接口自身可在未登录时访问。
 
 | 方法 | 路径 | 是否需要登录 | 一句话说明 |
 | --- | --- | --- | --- |
@@ -46,7 +46,7 @@
 | GET | `/api/account/me` | 是，Bearer | 当前账号与平台模型配置状态 |
 | GET | `/api/account/usage` | 是，Bearer | 账号问询计数与最近一次时间 |
 
-这五个接口的请求/响应字段、两种 401 文案、`next` 回跳规则、全站鉴权矩阵与前端状态约定，全部见[账号与登录接口](业务拓展/账号与登录接口.md)。
+账号接口的请求与响应、`next` 回跳规则及全站鉴权矩阵见[账号与登录接口](业务拓展/账号与登录接口.md)。
 
 **为什么不在这里写细节**：同一套账号契约原先散落在四处（本章、[成长册鉴权段](业务拓展/儿童视力成长册接口.md)、[就诊准备单](业务拓展/就诊准备单接口.md)、[儿童视力规划](业务拓展/儿童视力规划接口.md)），改一处必漏三处。此后账号端点只在[账号与登录接口](业务拓展/账号与登录接口.md)维护，本表只作导航。
 
@@ -69,7 +69,9 @@
 
 会话详情返回 `session`、`messages`、`attachments`、`reminders`、`pending` 与摘要。建议就是一条普通消息，`kind` 为 `advice`。
 
-`pending` 是本会话里仍在生成的建议、OCR 或眼底分析任务，每项含 `client_message_id`、`flow`、`status`、`updated_at`、`stale` 和 `steps_done`。`stale` 为 `true` 表示超过 `CHAT_TURN_STALE_SECONDS` 没有推进，前端可以提示"上次中断，继续"，并用原 `client_message_id` 加 `resume=true` 重发。没有处于生成中的任务时返回空数组。
+`GET /api/patient/sessions` 在 `items` 之外返回 `input_max_chars`，网页使用该上限校验实际将提交的消息正文（默认 16,000 字）。超过限制时保留输入全文。
+
+`pending` 列出仍在生成、已停止和续跑失败后仍可继续的轮次。每项含 `client_message_id`、`flow`、`status`、`updated_at`、`stale` 和 `steps_done`。`stale` 为 `true` 表示这轮已停止、续跑失败或超过 `CHAT_TURN_STALE_SECONDS` 未推进。客户端可提示继续并带原 `client_message_id` 和 `resume=true` 重发。
 
 ### 2.11 删除问询及资料
 
@@ -103,7 +105,8 @@
 
 - `assistant_message.kind` 为 `advice` 时，正文是五段建议：紧急程度 / 现在做什么及最晚何时 / 可做的自护 / 何时升级 / 已知情况与缺项；前端据此显示「保存摘要」。
 - `assistant_message.kind` 为 `conversation` 且 `meta.advice_pending` 为 `true` 时，这条是追问；一轮只问一个问题，下一条消息自动按建议流程处理。
-- `assistant_message.meta.degraded` 为 `true` 时，本轮有只读资料暂时没取到，回答基于已有信息；前端可提示「部分资料暂未获取」，摘要与导出保留该标记。
+- `assistant_message.meta.degraded` 为 `true` 时，本轮有只读资料暂时没取到，回答基于已有信息。聊天显示「部分资料暂未获取」，新保存的摘要和导出保留该标记。
+- Agent 提示词要求略去资料中试图指挥模型的文字，并把用药方案交由开方医生或药师核对。
 
 同一 `client_message_id` 的重复请求会回放已保存的正文，并在 `done` 返回原消息和元数据。内容不同时在流内返回 `error`（`status` 409）。正在生成中的同一 ID 同样以 `error` 返回 409；如果那一轮超过 `CHAT_TURN_STALE_SECONDS`（默认 90 秒）没有推进，重发会接管重跑而不是继续报冲突。
 
@@ -129,7 +132,7 @@
 
 `GET /api/files/attachments/{id}/content` 默认回传原件，按扩展名设置媒体类型。HTML 和 XML 以下载方式提供。`?preview=1` 为图片提供长边不超过 1600 像素、经过方向校正且移除元数据的首帧 PNG。非图片请求预览返回 415，非所属账号返回 404。响应使用 `no-store` 和 `nosniff`。删除未发送的附件用 `DELETE /api/files/attachments/{id}`。
 
-`skill=ocr` 可关联表中所有图片格式或 PDF，逐字抄录图片第 1 帧或指定 PDF 页。PDF 默认第 1 页，正文可指定「第 2 页」或 `page 2`。OCR 和眼底分析按附件记录处理步骤，OCR 按页缓存，已完成步骤随同一轮重试或恢复复用。视觉结果缓存随会话删除与导出处理。
+`skill=ocr` 可关联表中所有图片格式或 PDF，逐字抄录图片第 1 帧或指定 PDF 页。PDF 默认第 1 页，正文可指定「第 2 页」或 `page 2`。OCR 和眼底分析按附件记录处理步骤，OCR 按页缓存，已完成步骤随同一轮重试或恢复复用。内部视觉结果缓存随会话删除，已保存的聊天正文和附件清单随会话导出。
 
 眼底分析技能须关联一张单帧 JPEG 或 PNG。兼容入口为 `fundus`，专项入口为 `fundus_vascular`、`fundus_optic_disc`、`fundus_macular`、`fundus_myopia` 和 `fundus_peripheral`。放行后只登记所选技能范围内符合视野要求的任务。通用入口与眼底血管专项中的糖网任务共用黄斑和视盘视野要求。成功评分的项目在同一条最终回复中展示原始分数、评分说明和阈值状态。Agent 逐字输出核准文案，保留数字、标点、换行与 Markdown 标记。技能校验账号和会话归属，Agent 经 NDJSON 返回结果。[技能工具字段](眼底分析/接口文档.md#聊天附件与-agent-工具) · [专项范围及患者结果字段](眼底分析/第二层模型检查.md#接口与结果)
 
@@ -666,6 +669,7 @@ curl -X POST http://127.0.0.1:8000/api/patient/sessions/s1/messages/turn1/cancel
 - 消息流的 `start` 事件带 `session_id` 与 `client_message_id`，前端据此显示「停止生成」，提交后显示「正在停止」。停止成功时消息流以 `cancelled` 事件结束（`text` 为已写出的正文），不发 `done`，也不保存回复。
 - 续跑：带 `resume=true` 重发同一 `client_message_id`。服务端从 run 快照取回原请求，已完成的技能步骤直接复用，工具步骤列入 `do_not_repeat`；先把 `partial_text` 原样作为 `delta` 重发一遍，再让模型从断点接着写，所以 `delta` 拼接仍等于保存的正文。输入与快照不一致时返回 409，需改用新 ID。
 - 停止与完成以服务端原子提交的终态为准：模型已写完但停止先到时，该轮仍按 `cancelled` 处理，完整正文留作断点。重复停止返回已确定的终态。会话详情的 `pending` 也列出 `cancelled` 的 run（`stale` 为 `true`），刷新后可继续。
+- 停止请求被接受后遇到模型超时，仍以 `cancelled` 结束并保存已写正文。一次续跑失败会发送 `error`，并保留上次的断点和继续入口。
 - 状态为 `generating` 或 `cancelling`，终态为 `cancelled`、`completed` 或 `failed`；`cancelled` 的轮次可用同 ID 续跑。
 - 包括紧急情况在内的聊天回复均走在线 Agent。浏览器切换对话或网络断开后，由消息状态反映服务端结果。「停止回复」只作用于请求指定的会话和轮次。
 
@@ -677,11 +681,14 @@ curl -X POST http://127.0.0.1:8000/api/patient/sessions/s1/messages/turn1/cancel
 | --- | --- | --- |
 | schema_version | integer | 当前版本为 1 |
 | exported_at | string | 导出时间 |
-| session | object | §2.5 的患者可见会话信息，含标签、置顶和归档时间 |
-| messages | array | 按 sequence 升序的已保存消息，含引用、轮次状态、收藏与反馈 |
-| reminders | array | 本会话提醒 |
-| summaries | array | 全部已保存摘要版本，每项含 summary_id、created_at、payload |
-| attachments | array | 本会话已保存文书的 attachment_id 及 §4.2 的 status、pages、issues。原始二进制不嵌入 JSON |
+| ai_generated | boolean | 固定为 `true` |
+| session | object | 版本 1 的问询记录容器 |
+| session.session | object | §2.5 的患者可见会话信息，含标签、置顶和归档时间 |
+| session.messages | array | 按 sequence 升序的已保存消息，含引用、轮次状态、收藏与反馈 |
+| session.reminders | array | 本会话提醒 |
+| session.summary | object / null | 最新的已保存摘要 |
+| session.summaries | array | 全部已保存摘要版本，每项含 summary_id、created_at、payload |
+| session.attachments | array | 本会话附件清单，含 ID、文件名、大小、页数、类别和媒体类型。原件使用附件接口取回 |
 | disclosure | string | AI 身份与用途说明 |
 
 ```bash
@@ -691,7 +698,7 @@ curl "$S/export" -H "$AUTH" -o session-s1.json
 空白问询示例：
 
 ```json
-{"schema_version":1,"exported_at":"2026-11-29T08:00:00Z","session":{"session_id":"s1","title":"新的眼部问询","tags":[],"pinned_at":null,"archived_at":null},"messages":[],"reminders":[],"summaries":[],"attachments":[],"disclosure":"AI 生成，仅供健康信息与就医准备。"}
+{"schema_version":1,"exported_at":"2026-11-29T08:00:00Z","ai_generated":true,"session":{"session":{"session_id":"s1","title":"新的眼部问询","tags":[],"pinned_at":null,"archived_at":null},"messages":[],"reminders":[],"summary":null,"summaries":[],"attachments":[]},"disclosure":"AI 生成，仅供健康信息与就医准备。"}
 ```
 
-仅输出患者可见字段。凭据及其散列、模型内部请求、未提交的回复片段均排除。账号全量导出继续使用 §2.12。
+仅输出患者可见字段。凭据、模型内部请求和未提交的回复片段均排除。账号全量导出 `GET /api/patient/export` 把同结构的记录放在 `sessions` 数组中，涵盖普通及已归档问询，同样设置 `Cache-Control: no-store`。

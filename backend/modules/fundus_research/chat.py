@@ -13,10 +13,9 @@ from .jobs import submit_in_transaction, worker_supports_task
 from .patient_result import interpret, matching_release
 from .service import TASK
 
-CONSENT_NOTICE = (
-    "照片类型、画质与解剖区域可见性由平台在线视觉模型辅助核验；"
-    "放行后的专项影像分析由服务端 FLAIR 模型执行，并展示原始评分。附件按账号留存期（365 天）保管，可随时删除。"
-)
+VISION_NOTICE = "照片类型、画质与解剖区域可见性由平台在线视觉模型辅助核验。"
+RESEARCH_NOTICE = "已开放的专项影像分析由服务端 FLAIR 模型执行，并展示原始评分。"
+RETENTION_NOTICE = "附件按账号留存期（365 天）保管，可随时删除。"
 
 
 def skill_enabled_for_patient(skill: FundusSkill) -> bool:
@@ -48,7 +47,9 @@ def list_patient_skills() -> dict:
         })
     return {
         "skills": skills,
-        "online_vision_disclosure": CONSENT_NOTICE,
+        "online_vision_disclosure": VISION_NOTICE
+        + (RESEARCH_NOTICE if any(skill["second_layer_ready"] for skill in skills) else "")
+        + RETENTION_NOTICE,
     }
 
 

@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import io
 import json
+import sqlite3
+import subprocess
+import sys
 import unittest
+from contextlib import closing
+from pathlib import Path
+from threading import Event, Thread
 from unittest.mock import patch
 
 from PIL import Image
@@ -86,9 +92,14 @@ class ChatExtensionsCTests(ApiTestCase):
     # ------------------------------------------------------------------
     def test_single_session_export_and_ownership(self) -> None:
         headers, sid = self._account_session("export-owner")
+        attachment_id = self._upload(sid, headers)
         self._send(sid, headers, "turn-1", text="右眼干涩")
         exported = self.client.get(f"/api/patient/sessions/{sid}/export", headers=headers)
         self.assertEqual(exported.status_code, 200, exported.text)
+        self.assertEqual(exported.headers["cache-control"], "no-store")
+        self.assertEqual(exported.json()["session"]["attachments"][0]["attachment_id"], attachment_id)
+        account_export = self.client.get("/api/patient/export", headers=headers)
+        self.assertEqual(account_export.headers["cache-control"], "no-store")
         body = exported.json()
         self.assertEqual(body["schema_version"], 1)
         self.assertTrue(body["ai_generated"])
@@ -179,12 +190,16 @@ class ChatExtensionsCTests(ApiTestCase):
 
         # 本进程没有运行线程的遗留 generating（如崩溃后）：直接收尾为 cancelled。
         repo.start_turn(sid, "inflight-1")
+        repo.create_run(sid, "inflight-1", "chat", {"request": {"text": "模拟中断"}})
         inflight = self.client.post(
             f"/api/patient/sessions/{sid}/messages/inflight-1/cancel", headers=headers,
         )
         self.assertEqual(inflight.status_code, 200, inflight.text)
         self.assertEqual(inflight.json()["status"], "cancelled")
         self.assertEqual(repo.get_turn(sid, "inflight-1")["status"], "cancelled")
+        pending = repo.pending_runs(sid)
+        self.assertEqual(pending[0]["status"], "cancelled")
+        self.assertTrue(pending[0]["stale"])
 
         # 越权一律 404。
         foreign_headers, _ = self._account_session("cancel-foreign")
@@ -247,6 +262,86 @@ class ChatExtensionsCTests(ApiTestCase):
         guard = ToolGuardMiddleware(policy, ())
         with self.assertRaises(cancellation.TurnCancelled):
             guard.run("read", {}, "call-1", lambda args: None)
+
+    def test_stop_during_provider_timeout_keeps_partial_reply(self) -> None:
+        headers, sid = self._owned_session()
+        cid = "stop-with-timeout"
+        started, release = Event(), Event()
+        replies = []
+
+        class TimedOutModel:
+            def stream_reply(self, messages, *, system, tools=(), on_text=None, middleware=()):
+                on_text("已生成的内容。")
+                started.set()
+                if not release.wait(5):
+                    raise RuntimeError("测试未及时发出停止请求")
+                raise TimeoutError("上游响应超时")
+
+        with patch.object(chat, "platform_client", return_value=TimedOutModel()):
+            thread = Thread(target=lambda: replies.append(self._send(sid, headers, cid, text="测试问询")))
+            thread.start()
+            try:
+                self.assertTrue(started.wait(5))
+                cancel = self.client.post(f"/api/patient/sessions/{sid}/messages/{cid}/cancel", headers=headers)
+                self.assertEqual(cancel.json()["status"], "cancelling")
+            finally:
+                release.set()
+                thread.join(10)
+
+        self.assertFalse(thread.is_alive())
+        self.assertEqual((replies[0].status_code, replies[0].json().get("text")), (409, "已生成的内容。"))
+        self.assertEqual(repo.get_run(sid, cid)["state"]["partial_text"], "已生成的内容。")
+        self.assertEqual(repo.list_messages(sid), [])
+
+    def test_failed_resume_remains_retryable_without_advancing_checkpoint(self) -> None:
+        headers, sid = self._owned_session()
+        cid = "resume-with-timeout"
+        repo.start_turn(sid, cid)
+        repo.force_cancel_turn(sid, cid)
+        repo.create_run(sid, cid, "chat", {"request": {"text": "测试问询"}})
+        repo.finish_run(sid, cid, "cancelled", {"partial_text": "原有断点。"})
+
+        class TimedOutModel:
+            def stream_reply(self, messages, *, system, tools=(), on_text=None, middleware=()):
+                on_text("尚未完成的续写。")
+                raise TimeoutError("上游响应超时")
+
+        with patch.object(chat, "platform_client", return_value=TimedOutModel()):
+            failed = self._send(sid, headers, cid, resume=True)
+
+        self.assertEqual(failed.status_code, 503)
+        run = repo.get_run(sid, cid)
+        self.assertEqual(run["state"]["partial_text"], "原有断点。")
+        self.assertEqual(repo.pending_runs(sid)[0]["client_message_id"], cid)
+        self.assertEqual(repo.list_messages(sid), [])
+        mismatch = self._send(sid, headers, cid, text="被替换的问询", resume=True)
+        self.assertEqual(mismatch.status_code, 409)
+        self.assertEqual(repo.get_run(sid, cid)["state"]["partial_text"], "原有断点。")
+
+    def test_database_backup_restores_attachment_and_access_boundaries(self) -> None:
+        headers, sid = self._owned_session()
+        other = self.login_headers("backup-other")
+        source = db.DB_PATH
+        destination = source.with_name("restored.db")
+        script = Path(__file__).resolve().parents[2] / "tools" / "backup_db.py"
+        self.assertEqual(self.client.get("/healthz").json(), {"status": "ok"})
+
+        # 保持读快照，再上传附件，验证备份也包含仍在 WAL 中的提交。
+        with closing(sqlite3.connect(source)) as reader:
+            reader.execute("BEGIN")
+            reader.execute("SELECT COUNT(*) FROM file_attachments").fetchone()
+            attachment_id = self._upload(sid, headers)
+            subprocess.run([sys.executable, str(script), str(source), str(destination)],
+                           check=True, capture_output=True, timeout=10)
+
+        detail = f"/api/patient/sessions/{sid}"
+        content = f"/api/files/attachments/{attachment_id}/content"
+        with patch.object(db, "DB_PATH", destination):
+            self.assertEqual(self.client.get(detail, headers=headers).json()["attachments"][0]["attachment_id"],
+                             attachment_id)
+            self.assertEqual(self.client.get(content, headers=headers).content, png_bytes())
+            self.assertEqual(self.client.get(detail, headers=other).status_code, 404)
+            self.assertEqual(self.client.get(content, headers=other).status_code, 404)
 
     def test_late_model_result_is_discarded(self) -> None:
         headers, sid = self._owned_session()

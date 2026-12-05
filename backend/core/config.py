@@ -19,6 +19,7 @@ PORT = int(os.getenv("PORT", "8000"))
 # 热重载。开发时设 RELOAD=1；默认关闭 —— 改文件名的过程中 reloader 会在
 # 中间状态重启 worker（import 找不到旧模块名），直接把请求打成 500。
 RELOAD = (os.getenv("RELOAD", "0") == "1")
+DATABASE_PATH = (BASE_DIR.parent / (os.getenv("OCUPANEL_DB_PATH") or "backend/ocupanel.db")).resolve()
 
 # 平台模型：患者无需自带 API Key，所有说明文字由平台统一调用。
 # 留空表示未配置：行动卡仍按规则生成，只是没有模型润色（静态模板）。
@@ -66,6 +67,8 @@ CHAT_HISTORY_TOKENS = int(os.getenv("CHAT_HISTORY_TOKENS", "48000"))
 CHAT_RECENT_TURNS = int(os.getenv("CHAT_RECENT_TURNS", "8"))
 # 单条用户输入上限（字符）。原来 4000，放不下粘贴的检查单。
 CHAT_INPUT_MAX_CHARS = int(os.getenv("CHAT_INPUT_MAX_CHARS", "16000"))
+if CHAT_INPUT_MAX_CHARS < 1:
+    raise ValueError("CHAT_INPUT_MAX_CHARS must be positive")
 CHAT_OUTPUT_TOKENS = int(os.getenv("CHAT_OUTPUT_TOKENS", "4096"))
 # 单次工具输出与整轮工具输出的上限（token 估算）。
 CHAT_TOOL_OUTPUT_TOKENS = int(os.getenv("CHAT_TOOL_OUTPUT_TOKENS", "10000"))
@@ -124,8 +127,12 @@ if not 0 <= RAG_PATIENT_VECTOR_ONLY_GATE <= 1:
     raise ValueError("RAG_PATIENT_VECTOR_ONLY_GATE must be between 0 and 1")
 # 多语言向量模型。用 transformers 直接加载（AutoModel + mean pooling），
 # 不引入 sentence-transformers。换模型只改这里。
-RAG_VECTOR_MODEL = (os.getenv("RAG_VECTOR_MODEL") or "intfloat/multilingual-e5-small").strip()
-RAG_VECTOR_REVISION = os.getenv("RAG_VECTOR_REVISION", "main")
+DEFAULT_RAG_VECTOR_MODEL = "intfloat/multilingual-e5-small"
+DEFAULT_RAG_VECTOR_REVISION = "fd1525a9fd15316a2d503bf26ab031a61d056e98"
+RAG_VECTOR_MODEL = (os.getenv("RAG_VECTOR_MODEL") or DEFAULT_RAG_VECTOR_MODEL).strip()
+RAG_VECTOR_REVISION = os.getenv("RAG_VECTOR_REVISION") or (
+    DEFAULT_RAG_VECTOR_REVISION if RAG_VECTOR_MODEL == DEFAULT_RAG_VECTOR_MODEL else "main"
+)
 # Chroma 持久化目录。留空表示不使用向量库，退回每次启动在内存里编码。
 RAG_VECTOR_STORE_PATH = os.getenv(
     "RAG_VECTOR_STORE_PATH",
@@ -154,7 +161,11 @@ CORS_ORIGINS = [o.strip() for o in _cors_raw.split(",") if o.strip()]
 
 # 前端构建产物目录。存在则 FastAPI 直接托管页面（单服务模式）；
 # 不存在时自动降级为纯 API 模式。
-FRONTEND_DIST = Path(os.getenv("FRONTEND_DIST") or (Path(__file__).resolve().parents[1].parent / "frontend" / "dist"))
+frontend_dist = Path(os.getenv("FRONTEND_DIST") or "frontend/dist")
+# 兼容旧配置模板保存的路径。其他相对路径按仓库根目录解析。
+if frontend_dist == Path("../frontend/dist"):
+    frontend_dist = Path("frontend/dist")
+FRONTEND_DIST = (BASE_DIR.parent / frontend_dist).resolve()
 
 # GraphRAG 知识引擎。0=关闭（默认，退化为纯 BM25/vector），1=开启图检索路。
 # 患者端不提供开关：图谱只在解释环节按平台配置参与。

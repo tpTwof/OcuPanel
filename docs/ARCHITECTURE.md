@@ -57,7 +57,7 @@ tools/                    账号隔离检查、存量数据清理、截图
 
 代码分层约定见[后端约定](../backend/AGENT.md)。业务调用通过对方的 `service`，存储读写由 `repository` 提供。三个目录各自平铺路由、服务和存储。
 
-检索栈：LangChain 负责语料切分（Markdown 标题 + 段落/句子）与模型调用（ChatOpenAI）；向量由 `intfloat/multilingual-e5-small` 编码，存入 Chroma（`chroma_store.py`），库中每条记录同时保存向量、原文与出处元数据。chromadb 的 `PersistentClient` 在 Windows 上无法打开持久化路径，因此采用「Chroma 内存索引 + 本地快照（passages.json / vectors.npy）」的组合，重启复用快照。
+LangChain 负责语料切分和模型调用。向量默认由固定版本的 `intfloat/multilingual-e5-small` 编码，Chroma 内存索引与 `snapshot.npz` 快照保存向量、原文和出处元数据。患者科普在应用启动后后台预热向量索引，预热期间用 BM25。
 
 ## 请求如何进入业务
 
@@ -104,7 +104,7 @@ flowchart TD
 
 ## 隐私与日志
 
-- 日志只记录会话 id、级别、条数等结构化信息，不写患者原文、资料内容或任何敏感字段。
+- 日志记录会话 ID、阶段、条数或上游错误类型和 HTTP 状态，排除患者原文、附件内容及上游错误正文。
 - 平台业务校验登录状态，旧版访客记录继续按其保留周期清理。
 - 登录记录随账号保存，患者可在单条记录里删除、在设置里整份导出。
-- 模型服务处理对话内容及 Agent 请求读取的图片。
+- 在线模型处理对话内容及 Agent 请求读取的图片。公开部署由运营方核实与披露供应商对资料的保留和使用方式。

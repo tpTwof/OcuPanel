@@ -28,7 +28,7 @@ const ADVICE_REQUEST = '给我一份建议'
 const FILES_ONLY_REQUEST = '发送了一份资料'
 
 export default function ConversationView({
-  current, onMessage, onUpload, onRemoveAttachment, error, busy, hidden,
+  current, onMessage, onUpload, onRemoveAttachment, error, busy, hidden, inputMaxChars,
   onReminder, onSummary, onDelete, onPersonal
 }) {
   const [text, setText] = useState('')
@@ -77,12 +77,17 @@ export default function ConversationView({
   const { area: scroll, content: scrollContent, thumb: scrollThumb } = useScrollIndicator()
   const messages = current?.messages || []
   const files = current?.attachments || []
+  const archived = Boolean(current?.session?.archived_at)
+  const messageInput = chatSkillInput(text, recognizedSkills.current)
+  const inputLength = Array.from(messageInput.text).length
+  const tooLong = inputLength > inputMaxChars
   const hasPendingText = Boolean(pending?.text.trim())
   const pendingProgress = pending?.analysis || (
     pending && !hasPendingText ? t('正在提交消息，等待服务响应。') : ''
   )
-  // 欢迎页只看有没有消息：附件在输入框里，预览阶段不切换版面。
-  const showWelcome = !messages.length && !started
+  // 附件预览保留欢迎页。重新打开有断点的空会话时，直接显示对话。
+  const hasCheckpoint = current?.pending?.some((item) => item.stale)
+  const showWelcome = !archived && !messages.length && !started && !hasCheckpoint
   const notice = saveNotice({ pending: summaryPending, section: savedSection })
 
   useLayoutEffect(() => {
@@ -187,11 +192,12 @@ export default function ConversationView({
   }, [slashOpen, slashMenuId])
 
   const send = async (payload, label, attachments = [], flow = payload.skill) => {
-    if (busy || sending.current || uploadPending.current) return false
+    if (archived || busy || sending.current || uploadPending.current) return false
     sending.current = true
     setStarted(true)
     setStopped(null)
     const turn = { sessionId: '', clientMessageId: '' }
+    let cancelled = false
     setPending({ label, text: '', analysis: '', expanded: true, fundus: isFundusSkill(flow) })
     analysisExpanded.current = null
     // 附件先离开输入框，进入待发气泡；失败再放回去，别让用户以为已经发出去了。
@@ -207,6 +213,7 @@ export default function ConversationView({
           setPending((reply) => ({ ...reply, ...turn }))
         }
         if (event.type === 'cancelled') {
+          cancelled = true
           setStopped({ client_message_id: turn.clientMessageId, flow, text: event.text })
         }
         if (event.type === 'delta') setPending((reply) => ({ ...reply, text: reply.text + event.text }))
@@ -218,9 +225,12 @@ export default function ConversationView({
         }
       })
       // 这一轮没发出去（比如输入被拒绝），退回欢迎页，别把用户留在空对话里。
-      if (!ok && showWelcome) setStarted(false)
-      if (!ok && attachments.length) setDraft((previous) => [...previous, ...attachments])
-      return ok
+      if (!ok && !cancelled) {
+        setStopped(stopped)
+        if (showWelcome) setStarted(false)
+        if (attachments.length) setDraft((previous) => [...previous, ...attachments])
+      }
+      return ok || cancelled
     } finally {
       sending.current = false
       setPending(null)
@@ -229,8 +239,8 @@ export default function ConversationView({
   }
 
   const submit = async () => {
-    if (uploadPending.current) return
-    const { skill, text: message } = chatSkillInput(text, recognizedSkills.current)
+    if (archived || uploadPending.current || tooLong) return
+    const { skill, text: message } = messageInput
     const wantAdvice = skill === 'suggest'
     const selectedSkill = availableSkills.find((item) => item.id === skill)
     if (!skill && !message && !draft.length) return
@@ -260,7 +270,7 @@ export default function ConversationView({
   }
 
   // 刷新后未完成的一轮：只带 client_message_id 与 resume，原话由后端从 run 快照补回。
-  const interrupted = stopped ? [stopped] : (current?.pending || []).filter(
+  const interrupted = archived ? [] : stopped ? [stopped] : (current?.pending || []).filter(
     (item) => item.stale && item.client_message_id !== resumed)
   const stop = async () => {
     if (!pending?.clientMessageId || pending.stopping) return
@@ -280,7 +290,7 @@ export default function ConversationView({
   }
 
   const uploadFiles = async (picked) => {
-    if (busy || sending.current || uploadPending.current) return
+    if (archived || busy || sending.current || uploadPending.current) return
     uploadPending.current = true
     setUploading(true)
     try {
@@ -334,7 +344,7 @@ export default function ConversationView({
     input.current?.focus()
   }
 
-  const activeCommand = chatSkillInput(text, recognizedSkills.current).skill
+  const activeCommand = messageInput.skill
   const activeSkillItem = availableSkills.find((skill) => skill.id === activeCommand)
   const activeFundusSkill = Boolean(activeSkillItem?.fundus)
   const activeSkillHint = activeFundusSkill
@@ -410,7 +420,9 @@ export default function ConversationView({
             ) : null
           })() : null}
           <textarea ref={input} className={`chat-message-input${activeCommand ? ' has-skill-highlight' : ''}`}
-            aria-label={t('消息')} rows={1} maxLength={4000}
+            aria-label={t('消息')} rows={1}
+            aria-invalid={tooLong || undefined}
+            aria-describedby={tooLong ? 'chat-input-limit' : undefined}
             aria-expanded={slashOpen} aria-controls={slashOpen ? slashMenuId : undefined}
             value={text} disabled={busy}
             onScroll={(event) => {
@@ -483,8 +495,8 @@ export default function ConversationView({
             input.current?.focus()
           }} />
           <div className="chat-input-actions">
-            {text.length >= 3200 ? (
-              <span className="chat-char-count" aria-live="polite">{text.length} / 4000</span>
+            {inputLength >= inputMaxChars * 0.8 ? (
+              <span className="chat-char-count" aria-live="polite">{inputLength} / {inputMaxChars}</span>
             ) : null}
             {pending ? (
               <button type="button" className="chat-send chat-stop"
@@ -500,7 +512,7 @@ export default function ConversationView({
               </button>
             ) : (
               <button type="submit" className="chat-send" aria-label={t('发送')} title={t('发送')}
-                disabled={busy || uploading || (!text.trim() && !draft.length)}>
+                disabled={busy || uploading || tooLong || (!text.trim() && !draft.length)}>
                 <span aria-hidden="true">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                     strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
@@ -530,7 +542,8 @@ export default function ConversationView({
         <div className="chat-heading-title">
           <h1 title={current?.session?.title}>{current?.session?.title || t('AI 眼科健康助手')}</h1>
         </div>
-        {current?.session ? <button type="button" className="link-button"
+        {archived ? <span className="muted">{t('已归档，仅供查看')}</span> : null}
+        {current?.session && !archived ? <button type="button" className="link-button"
           aria-haspopup="dialog" onClick={() => setManagementOpen(true)}>{t('管理本次对话')}</button> : null}
       </header> : null}
 
@@ -561,6 +574,7 @@ export default function ConversationView({
                   <div className="chat-bubble">
                     {message.text ? <Markdown className="message-text" text={message.text} /> : null}
                     {message.status === 'failed' ? <p className="error">{t('本条消息处理失败。')}</p> : null}
+                    {assistant && message.meta?.degraded ? <p className="muted">{t('部分资料暂未获取。')}</p> : null}
                   </div>
                   {(advice || (assistant && message.text)) ? (
                     <div className="message-actions">
@@ -586,7 +600,7 @@ export default function ConversationView({
                           )}
                         </button>
                       ) : null}
-                      {advice ? <button type="button" className="link-button" disabled={busy}
+                      {advice && !archived ? <button type="button" className="link-button" disabled={busy}
                         onClick={() => saveSummary(message.id)}>{t('保存摘要')}</button> : null}
                     </div>
                   ) : null}
@@ -653,10 +667,13 @@ export default function ConversationView({
           <button type="button" className="link-button" disabled={busy || Boolean(pending)}
             onClick={() => resumeTurn(interrupted[0])}>{t('继续')}</button>
         </div> : null}
-        {showWelcome ? null : composer()}
+        {tooLong && !archived ? <p id="chat-input-limit" className="error" role="alert">
+          {t('消息超过 {v1} 字，请缩短后再发送。全文仍保留在输入框。', { v1: inputMaxChars })}
+        </p> : null}
+        {showWelcome || archived ? null : composer()}
         <p className="chat-disclosure">{t('回复由 AI 生成，仅供健康信息与就医准备。')}</p>
       </footer>
-      {!hidden && current?.session && managementOpen ? (
+      {!hidden && current?.session && !archived && managementOpen ? (
         <SessionPanel current={current} busy={busy} onClose={() => setManagementOpen(false)}
           onOpenReminder={() => setReminderOpen(true)} onDelete={onDelete} />
       ) : null}

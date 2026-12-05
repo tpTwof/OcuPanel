@@ -16,7 +16,7 @@ from typing import Any
 from starlette.concurrency import run_in_threadpool
 
 from common import cursor as cursor_codec
-from core import db
+from core import config, db
 from core.exceptions import ApplicationError
 from modules.chat import repository as chat_repository
 from modules.chat.utils import repository as record_repository
@@ -275,7 +275,7 @@ async def history(user: User,
                   archived: bool = False) -> dict[str, Any]:
     """问询历史。归档列表只含已归档会话；集合级无凭据才是 401。"""
     items = await run_in_threadpool(chat_repository.list_sessions, user["id"], -1, archived)
-    return {"items": items}
+    return {"items": items, "input_max_chars": config.CHAT_INPUT_MAX_CHARS}
 
 
 
@@ -325,7 +325,7 @@ def _export_all(user_id: str) -> dict[str, Any]:
         # 导出必须包含归档会话：归档只是从日常列表移走，不是删除。
         sessions = (chat_repository.list_sessions(user_id)
                     + chat_repository.list_sessions(user_id, archived=True))
-        exported = [chat_repository.export_session(session["session_id"]) for session in sessions]
+        exported = [_export_record(session["session_id"], user_id) for session in sessions]
     return {
         "exported_at": _chat()._now_iso(),
         "ai_generated": True,
@@ -345,9 +345,7 @@ async def export_one(session_id: str, user: User) -> dict[str, Any]:
 def _export_one(session_id: str, user: User) -> dict[str, Any]:
     with db.transaction(write=False):
         _chat()._authorize(session_id, user)
-        exported = chat_repository.export_session(session_id)
-    if exported is None:
-        raise ApplicationError(status_code=404, detail="记录不存在")
+        exported = _export_record(session_id, user["id"])
     return {
         "exported_at": _chat()._now_iso(),
         "ai_generated": True,
@@ -355,6 +353,13 @@ def _export_one(session_id: str, user: User) -> dict[str, Any]:
         "session": exported,
         "disclosure": _chat().AI_DISCLOSURE,
     }
+
+
+def _export_record(session_id: str, user_id: str) -> dict[str, Any]:
+    exported = chat_repository.export_session(session_id)
+    if exported is None:
+        raise ApplicationError(status_code=404, detail="记录不存在")
+    return {**exported, "attachments": list_session_attachments(session_id, owner_user_id=user_id)}
 
 
 

@@ -16,10 +16,11 @@ import sqlite3
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
-from pathlib import Path
 from typing import Iterator
 
-DB_PATH = Path(__file__).resolve().parents[1] / "ocupanel.db"
+from core.config import DATABASE_PATH
+
+DB_PATH = DATABASE_PATH
 _transaction_connection: ContextVar[sqlite3.Connection | None] = ContextVar(
     "transaction_connection", default=None,
 )

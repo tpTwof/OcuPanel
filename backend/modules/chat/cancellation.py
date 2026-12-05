@@ -51,3 +51,8 @@ def signal_cancel(session_id: str, client_message_id: str) -> bool:
         return False
     event.set()
     return True
+
+
+def turn_is_active(session_id: str, client_message_id: str) -> bool:
+    with _lock:
+        return (session_id, client_message_id) in _active

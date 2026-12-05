@@ -6,6 +6,7 @@ import { formatDate } from '../patient/formatTime.js'
 import { t } from '../i18n.js'
 import AccountSettings from './account/AccountSettings.jsx'
 import DisplaySettings from './DisplaySettings.jsx'
+import PrivacyPolicyLink from './PrivacyPolicyLink.jsx'
 import WorkspaceSection from './WorkspaceSection.jsx'
 
 const SECTIONS = {
@@ -19,7 +20,7 @@ const SECTIONS = {
 
 export default function SettingsView({
   user, sessionCount, archivedSessions = [], busyScopes, deleting, deleteError,
-  onLogin, onLogout, onProfileChange, onDeleteAll, onRestore, onDelete, onBack,
+  onLogin, onLogout, onProfileChange, onDeleteAll, onRestore, onOpen, onDelete, onBack,
 }) {
   const [section, setSection] = useState('account')
   const [exporting, setExporting] = useState(false)
@@ -114,7 +115,8 @@ export default function SettingsView({
               {archivedSessions.length ? (
                 <ul className="settings-archive-list">
                   {archivedSessions.map((item) => {
-                    const itemBusy = deleting || Boolean(busyScopes?.has(`change:${item.session_id}`))
+                    const itemBusy = deleting || busyScopes?.has(`change:${item.session_id}`)
+                      || busyScopes?.has(`open:${item.session_id}`)
                     return (
                       <li key={item.session_id} className="settings-archive-row">
                         <div>
@@ -122,6 +124,8 @@ export default function SettingsView({
                           <p className="small">{t('归档于') + ' '}{formatDate(item.archived_at)}{' ' + t('· 原更新时间') + ' '}{formatDate(item.updated_at)}</p>
                         </div>
                         <div className="button-row">
+                          <button type="button" className="button" disabled={itemBusy}
+                            onClick={() => onOpen(item)}>{t('查看')}</button>
                           <button type="button" className="button" disabled={itemBusy}
                             onClick={() => onRestore(item)}>{t('恢复')}</button>
                           <button type="button" className="button danger" aria-haspopup="dialog" disabled={itemBusy}
@@ -150,8 +154,8 @@ function PrivacyAndServiceDetails() {
         <ul className="plain-list">
           <li>{t('系统保存你描述的症状、追问答案、眼别与时间，用于判断紧急程度和给出行动指引。')}</li>
           <li>{t('上传的文件和图片随账号会话保存。对话助手读取附件时会核验账号和会话归属。')}</li>
-          <li>{t('对话助手会向平台配置的模型发送当前消息、同一会话的聊天摘录及相关工具结果。读取图片时，图片会交给在线模型处理。处置建议依据平台已发布的规则生成。')}</li>
-          <li>{t('平台仅收集问询所需的信息，禁止将资料用于模型训练或广告投放。')}</li>
+          <li>{t('对话助手将当前消息、同一会话的聊天摘录及相关工具结果发送给平台配置的在线模型。读取图像时，也会发送需要识别的图像。建议由模型根据对话和平台提示生成。')}</li>
+          <li>{t('在线模型供应商的数据保留和使用方式取决于此站点的服务配置。提交资料前，请移除与问询无关的身份信息，并查看运营方提供的隐私说明。')} <PrivacyPolicyLink /></li>
         </ul>
       </section>
       <section>
@@ -165,7 +169,7 @@ function PrivacyAndServiceDetails() {
       <section>
         <h2>{t('AI 服务范围')}</h2>
         <ul className="plain-list">
-          <li>{t('AI 医生提供 24 小时自动化眼科自助指引。内容由 AI 生成，供自助指引与研究开发参考。人工接诊、病例派单、人工审核和签发均在服务范围之外。')}</li>
+          <li>{t('AI 医生提供自动化眼科自助指引。内容由 AI 生成，供健康信息参考与就医准备。人工接诊、病例派单、人工审核和签发均在服务范围之外。')}</li>
           <li>{t('互联网诊疗由医疗机构提供。确诊、排查严重疾病、开处方、调整剂量或疗程、停换药和签发正式医学报告，请联系医疗机构。')}</li>
           <li>{t('需要现场检查时，指引会给出就医方向，由你自行联系医疗机构。')}</li>
           <li>{t('模型或网络故障时，本轮对话会结束并显示错误；已经保存的记录仍可查看。')}</li>

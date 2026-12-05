@@ -153,16 +153,22 @@ async def eye_archive_cache_control(request: Request, call_next):
 @app.middleware("http")
 async def extension_private_cache_control(request: Request, call_next):
     path = request.url.path
-    private = path.startswith("/api/files/") or (
+    private = path.startswith(("/api/files/", "/api/patient/", "/api/account/")) or (
         path.startswith("/api/clinic-guide/") and not path.startswith("/api/clinic-guide/public/")
     )
     if not private:
         return await call_next(request)
     response = await call_next(request)
-    response.headers["Cache-Control"] = "no-store"
+    if "Cache-Control" not in response.headers:
+        response.headers["Cache-Control"] = "no-store"
     if path.startswith("/api/files/attachments/") and path.endswith("/content"):
         response.headers["X-Content-Type-Options"] = "nosniff"
     return response
+
+
+@app.get("/healthz", include_in_schema=False)
+async def health() -> JSONResponse:
+    return JSONResponse({"status": "ok"}, headers={"Cache-Control": "no-store"})
 
 
 # 已下线的接口统一回 410：旧客户端能立刻看出"这个功能没了"，而不是收到一个
@@ -176,7 +182,7 @@ async def retired_api(rest: str) -> JSONResponse:
     raise HTTPException(
         status_code=410,
         detail=(
-            f"/api/{rest} 已下线。患者在 /api/patient/sessions/{id}/messages 继续对话，"
+            f"/api/{rest} 已下线。患者在 /api/patient/sessions/{{session_id}}/messages 继续对话，"
             "历史记录见 /api/patient/sessions。"
         ),
     )

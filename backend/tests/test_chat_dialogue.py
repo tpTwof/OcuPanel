@@ -124,14 +124,15 @@ class DialogueTests(ApiTestCase):
                 self.assertNotIn("private provider detail", json.dumps(events, ensure_ascii=False))
         self.assertEqual(repository.list_messages(self.session_id), [])
 
-    def test_failure_detail_goes_to_the_log_not_the_browser(self):
+    def test_failure_logs_type_without_provider_body(self):
         with patch.object(service, "platform_client", return_value=None,
                           side_effect=RuntimeError("private provider detail")):
             with self.assertLogs("modules.chat.service", level="WARNING") as logs:
                 events = self.turn("failed-detail", text="我的问题", expect=200)
         logged = "\n".join(logs.output)
         self.assertIn("patient_generation_failed", logged)
-        self.assertIn("private provider detail", logged)
+        self.assertIn("error_type=RuntimeError", logged)
+        self.assertNotIn("private provider detail", logged)
         self.assertEqual([event["type"] for event in events], ["start", "error"])
         self.assertNotIn("private provider detail", json.dumps(events, ensure_ascii=False))
 

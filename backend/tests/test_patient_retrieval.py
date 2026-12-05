@@ -39,9 +39,31 @@ class PatientRetrievalTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(service, "prepare_patient_vector_index", side_effect=OSError), self.assertLogs(
             service.logger, level="WARNING",
         ) as logs:
-            async with service.patient_education_lifespan():
+            async with service.patient_education_lifespan() as warmup:
+                await warmup
                 self.assertEqual(service.retrieve_patient_education(self.query), self.baseline)
         self.assertIn("reason=warmup_failed", logs.output[0])
+
+    async def test_serves_bm25_while_vector_warmup_is_blocked(self):
+        started, release = threading.Event(), threading.Event()
+        index = SimpleNamespace(chunks=service._patient_retriever().chunks)
+
+        def blocked_warmup():
+            started.set()
+            if not release.wait(timeout=5):
+                raise TimeoutError("测试未及时释放预热")
+            return index
+
+        with patch.object(service, "prepare_patient_vector_index", side_effect=blocked_warmup):
+            async with service.patient_education_lifespan() as warmup:
+                try:
+                    self.assertTrue(await asyncio.to_thread(started.wait, 2))
+                    self.assertFalse(warmup.done())
+                    self.assertEqual(service.retrieve_patient_education(self.query), self.baseline)
+                finally:
+                    release.set()
+                await asyncio.wait_for(warmup, timeout=2)
+                self.assertIsNotNone(service._patient_hybrid)
 
     async def test_warmed_hybrid_serves_and_query_error_falls_back(self):
         index = SimpleNamespace(chunks=service._patient_retriever().chunks, store_namespace="patient-education")
@@ -58,7 +80,8 @@ class PatientRetrievalTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(service, "prepare_patient_vector_index", side_effect=warm_index) as warm, patch.object(
             Retriever, "_search_vector", side_effect=search_vector,
         ) as vector:
-            async with service.patient_education_lifespan():
+            async with service.patient_education_lifespan() as warmup:
+                await warmup
                 hits = service.retrieve_patient_education(self.query)
                 self.assertIn("dense", [item["id"] for item in hits])
                 self.assertIs(workers[0], workers[1])
@@ -80,7 +103,8 @@ class PatientRetrievalTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(service, "prepare_patient_vector_index", return_value=index), patch.object(
             Retriever, "_search_vector", side_effect=blocked_search,
         ) as vector, patch.object(config, "RAG_PATIENT_QUERY_TIMEOUT", 0.01):
-            async with service.patient_education_lifespan():
+            async with service.patient_education_lifespan() as warmup:
+                await warmup
                 try:
                     with self.assertLogs(service.logger, level="INFO") as logs:
                         self.assertEqual(await asyncio.to_thread(service.retrieve_patient_education, self.query),

@@ -15,6 +15,8 @@ npm.cmd --prefix frontend run dev
 
 在仓库根目录运行 `npm.cmd --prefix frontend run build` 生成 `frontend/dist/`。构建完成后启动 FastAPI，即可由后端同源托管页面与 API。需要把浏览器请求发往独立后端时，可按 [`.env.example`](.env.example) 配置 `VITE_API_BASE_URL`，并在后端配置允许的前端来源。
 
+公开部署在构建前配置 `VITE_PRIVACY_POLICY_URL`，登录注册页与设置会提供指向本站 HTTPS 隐私政策的入口。浏览器冒烟包括长文本超限、首轮停止和续跑重试。
+
 ## 代码分层
 
 | 位置 | 职责 |

@@ -29,9 +29,10 @@ Linux 和 macOS 可用 `python3.13 -m venv .venv` 创建环境，再以 `./.venv
 
 - 平台对话由 `PLATFORM_LLM_API_KEY`、`PLATFORM_LLM_BASE_URL` 和 `PLATFORM_LLM_MODEL` 配置，使用支持流式工具调用的 OpenAI 兼容模型。平台模型不可用时，聊天显示生成错误。
 - 聊天图片的类型识别、画质评估和 OCR 使用同一平台模型的视觉输入。扫描版 PDF 由 PDFium 渲染为单页图片，再交给模型识别。
-- 患者科普默认使用 BM25 和向量混合检索。启动时预热向量索引，首次构建可能下载模型权重。预热失败或运行时向量检索失败、超时时回退到 BM25。[知识检索](modules/knowledge/README.md)
+- 患者科普默认先用 BM25 服务，同时在后台预热固定版本的向量索引。首次构建可能下载权重，预热未完成或向量检索失败、超时时继续使用 BM25。[知识检索](modules/knowledge/README.md)
 - 语料检索、资料收集和数据保留的设置按用途列在配置模板中。真实资料收集的开关默认关闭，具体影响见各业务 README。
 - 上面的 Uvicorn 命令通过 `--host` 和 `--port` 指定监听地址。前端联调时，Vite 的代理地址应指向同一后端。
+- `OCUPANEL_DB_PATH` 和 `FRONTEND_DIST` 支持绝对路径及相对于仓库根目录的路径。生产环境的持久化数据库、HTTPS 网关、备份和验收见[部署与上线验收](../docs/DEPLOYMENT.md)。
 
 ## 代码分层
 

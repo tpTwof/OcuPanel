@@ -2,6 +2,7 @@
 __pycache__/
 *.py[cod]
 *.so
+.pytest_cache/
 .venv/
 venv/
 env/
@@ -42,6 +43,10 @@ backend/ocupanel.db-shm
 *.db
 *.db-wal
 *.db-shm
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
 
 # ---- 日志与临时文件 ----
 *.log
@@ -50,6 +55,9 @@ logs/
 *.bak
 tmp/
 tmp*
+pip-build-tracker-*/
+pip-ephem-wheel-cache-*/
+pip-install-*/
 
 # ---- 本地工具工作区 ----
 .workbuddy/
@@ -81,3 +89,6 @@ docs/screenshots/
 !/docs/业务拓展/眼健康档案实现与验收.md
 /docs/光泽蓝色环形数据图标.png
 /代码位置与命名审计.md
+
+# 已下线报告流程的本地历史示例
+/examples/report_pipeline_walkthrough.py

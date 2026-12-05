@@ -85,6 +85,7 @@ def _build_summary(session_id: str, advice_message_id: str | None) -> dict[str, 
         "ai_generated": True,
         "advice_message_id": advice_message_id,
         "advice_text": message["text"] if message else "",
+        "degraded": bool(message and message["meta"].get("degraded")),
         "disclosure": AI_DISCLOSURE,
         "limits": list(PLATFORM_LIMITS),
     }

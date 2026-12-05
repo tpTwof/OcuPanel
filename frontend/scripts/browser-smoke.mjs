@@ -25,6 +25,7 @@ const DEFAULT_DIST = path.resolve(__dirname, '..', 'dist')
 const DEFAULT_TIMEOUT_MS = 30_000
 const DEFAULT_SHUTDOWN_MS = 5_000
 const CHAT_SESSION = { session_id: 'smoke-chat', title: '浏览器冒烟问询' }
+const ARCHIVED_SESSION = { session_id: 'smoke-archived', title: '冒烟归档记录', archived_at: '2026-01-02T00:00:00Z' }
 const CHAT_PROGRESS = '正在检索眼健康科普资料。\n'
 const CHAT_DELTAS = ['这是分段回复。', '正文可以继续更新。']
 
@@ -137,7 +138,16 @@ export function createSmokeServer(distDir, { failFirstChunkPattern = /^\/assets\
         }
         if (pathname === '/api/patient/sessions' && req.method === 'GET') {
           res.writeHead(200)
-          res.end(JSON.stringify({ items: [] }))
+          const items = url.searchParams.get('archived') === 'true' ? [ARCHIVED_SESSION] : []
+          res.end(JSON.stringify({ items, input_max_chars: 5000 }))
+          return
+        }
+        if (pathname === '/api/patient/sessions/' + ARCHIVED_SESSION.session_id && req.method === 'GET') {
+          res.writeHead(200)
+          res.end(JSON.stringify({
+            session: ARCHIVED_SESSION,
+            messages: [{ id: 'archived-reply', role: 'assistant', text: '归档后的合成回复。' }],
+          }))
           return
         }
         if (pathname === '/api/patient/sessions' && req.method === 'POST') {
@@ -431,6 +441,12 @@ export async function runSmoke({
       const loc = await evalJs('({ path: location.pathname, search: location.search, hasForm: !!document.querySelector("form") })')
       return loc?.path === '/login' && loc?.search === '?next=/eye-health-archive' && loc?.hasForm
     }, { timeoutMs, label: '未登录深链重定向到 /login?next=/eye-health-archive' })
+    if (process.env.VITE_PRIVACY_POLICY_URL) {
+      const expected = JSON.stringify(process.env.VITE_PRIVACY_POLICY_URL)
+      await waitUntil(async () => evalJs(`Array.from(document.querySelectorAll('a')).some(
+        (link) => link.getAttribute('href') === ${expected} && link.rel.includes('noopener')
+      )`), { timeoutMs, label: '登录前可看到站点隐私政策入口' })
+    }
     console.log('  OK   1) 受保护深链重定向带 next 参数')
 
     // 2) 实际操作合成登录表单并提交 → 回跳 /eye-health-archive
@@ -714,6 +730,92 @@ export async function runSmoke({
     })
     console.log('  OK   8) 粘贴 TIFF、上传状态、防重复、草稿隔离和图片预览')
 
+    await clickVisibleButton(`document.querySelector('button[aria-label="新建对话"]')`, '新建空对话')
+    await evalJs(`document.querySelector('textarea.chat-message-input').focus()`)
+    await cdp.call('Input.insertText', { text: '测'.repeat(4500) }, sessionId, timeoutMs)
+    await waitUntil(async () => evalJs(`document.querySelector('textarea.chat-message-input')?.value.length === 4500
+      && !document.querySelector('button.chat-send')?.disabled`), { timeoutMs, label: '超过旧上限 4000 字仍可发送' })
+    await cdp.call('Input.insertText', { text: '尾'.repeat(501) }, sessionId, timeoutMs)
+    await waitUntil(async () => evalJs(`document.querySelector('textarea.chat-message-input')?.value.length === 5001
+      && document.querySelector('#chat-input-limit')?.textContent.includes('5000')
+      && document.querySelector('button.chat-send')?.disabled`), { timeoutMs, label: '按服务端字数上限拒绝发送并保留全文' })
+    console.log('  OK   9) 长文本保留全文并按服务端上限校验')
+
+    await evalJs(`(() => {
+      const input = document.querySelector('textarea.chat-message-input')
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, '合成停止测试')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      const session = ${JSON.stringify(CHAT_SESSION)}
+      const endpoint = '/api/patient/sessions/' + session.session_id
+      const originalFetch = window.fetch
+      const partial = '保留的回复断点。'
+      const encoder = new TextEncoder()
+      let clientMessageId, finish, resumeAttempts = 0
+      window.fetch = async (url, options) => {
+        if (url === endpoint) {
+          return Response.json({ session, messages: [], pending: [
+            { client_message_id: clientMessageId, flow: 'chat', status: 'cancelled', stale: true },
+          ] })
+        }
+        if (url === endpoint + '/messages/' + clientMessageId + '/cancel') {
+          finish()
+          return Response.json({ status: 'cancelling', cancelled: true })
+        }
+        if (url !== endpoint + '/messages') return originalFetch(url, options)
+        const payload = JSON.parse(options.body)
+        clientMessageId ??= payload.client_message_id
+        const body = new ReadableStream({ start(controller) {
+          const emit = (event) => controller.enqueue(encoder.encode(JSON.stringify(event) + '\\n'))
+          emit({ type: 'start', session_id: session.session_id, client_message_id: clientMessageId })
+          emit({ type: 'delta', text: partial })
+          if (!payload.resume) {
+            finish = () => {
+              emit({ type: 'cancelled', text: partial })
+              controller.close()
+            }
+            return
+          }
+          const user = { id: 'smoke-user-message', role: 'user', text: '合成停止测试', client_message_id: clientMessageId }
+          const assistant = { id: 'smoke-resumed', role: 'assistant', text: partial + '续跑完成。' }
+          resumeAttempts += 1
+          if (payload.client_message_id !== clientMessageId || resumeAttempts === 1) {
+            emit({ type: 'error', status: 503, detail: '模拟续跑超时' })
+          } else {
+            emit({ type: 'delta', text: '续跑完成。' })
+            emit({ type: 'done', data: { session, user_message: user, assistant_message: assistant, messages: [user, assistant] } })
+          }
+          controller.close()
+        } })
+        return new Response(body, { headers: { 'Content-Type': 'application/x-ndjson' } })
+      }
+    })()`)
+    await clickVisibleButton(`document.querySelector('button.chat-send')`, '发送新会话第一轮')
+    await clickVisibleButton(`document.querySelector('button[aria-label="停止生成"]')`, '停止新会话第一轮')
+    const stopped = `!document.querySelector('.chat-start') && !document.querySelector('.chat-stop')
+      && document.querySelector('.message-assistant .message-text')?.textContent === '保留的回复断点。'`
+    const continueButton = `Array.from(document.querySelectorAll('.chat-save-feedback button')).find((button) => button.textContent === '继续')`
+    await waitUntil(async () => evalJs(stopped), { timeoutMs, label: '停止后留在当前会话并显示原断点' })
+    await clickVisibleButton(continueButton, '第一次继续')
+    await waitUntil(async () => evalJs(`(${stopped}) && document.querySelector('.chat-error')?.textContent.includes('模拟续跑超时')`),
+      { timeoutMs, label: '续跑超时仍保留原断点及继续入口' })
+    await clickVisibleButton(continueButton, '按原消息 ID 再次继续')
+    await waitUntil(async () => evalJs(`!document.querySelector('.chat-save-feedback')
+      && document.querySelector('.message-assistant .message-text')?.textContent === '保留的回复断点。续跑完成。'`),
+    { timeoutMs, label: '续跑成功后清除中断入口并显示完整回复' })
+    console.log('  OK   10) 新会话停止、续跑失败保留断点、再次续跑')
+
+    await clickVisibleButton(`document.querySelector('button[aria-label="更多工作区操作"]')`, '打开工作区菜单')
+    await clickVisibleButton(`Array.from(document.querySelectorAll('button')).find(
+      (button) => button.textContent.trim() === '设置与隐私')`, '打开设置与隐私')
+    await clickVisibleButton(`Array.from(document.querySelectorAll('.section-rail-list button')).find(
+      (button) => button.textContent === '已归档对话')`, '打开归档列表')
+    await clickVisibleButton(`document.querySelector('.settings-archive-row button')`, '查看已归档问询')
+    await waitUntil(async () => evalJs(`document.querySelector('.message-assistant .message-text')?.textContent
+      === '归档后的合成回复。' && document.querySelector('.chat-heading')?.textContent.includes('已归档，仅供查看')
+      && !document.querySelector('textarea.chat-message-input')`),
+    { timeoutMs, label: '归档问询可以阅读且没有编辑入口' })
+    console.log('  OK   11) 归档问询只读查看')
+
     try { await cdp.call('Browser.close', {}, undefined, 2000) } catch {}
     return { baseUrl, state, profileDir }
   } finally {
@@ -756,7 +858,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   Promise.resolve()
     .then(() => runSmoke(parseArgs(process.argv.slice(2))))
     .then(() => {
-      console.log('\n浏览器冒烟全部通过（8/8）')
+      console.log('\n浏览器冒烟全部通过（11/11）')
       process.exit(0)
     })
     .catch((err) => {

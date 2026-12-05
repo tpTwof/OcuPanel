@@ -18,6 +18,7 @@ export function formatSummary(payload) {
     '',
     t('【说明】'),
     t(payload.disclosure || '由 AI 生成，仅供健康信息与就医准备。'),
+    ...(payload.degraded ? [t('部分资料暂未获取。')] : []),
     ...(payload.limits || []).map((item) => `· ${t(item)}`)
   )
   return lines.join('\n')

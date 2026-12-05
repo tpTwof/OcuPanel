@@ -60,7 +60,10 @@ function mergeResult(previous, data) {
     session: data.session,
     attachments: data.attachments || state?.attachments || [],
     reminders: data.reminders || state?.reminders || [],
-    messages: data.messages || state?.messages || []
+    messages: data.messages || state?.messages || [],
+    pending: data.pending || (state?.pending || []).filter(
+      (item) => item.client_message_id !== data.user_message?.client_message_id
+    )
   }
 }
 
@@ -92,6 +95,7 @@ function DoctorWorkspace({ page, authenticatedUser, onLogin, onNavigate, onLeave
   const [selectedView, setView] = useState('home')
   const [{ current, chatKey }, setConversation] = useState({ current: null, chatKey: 0 })
   const [sessions, setSessions] = useState([])
+  const [inputMaxChars, setInputMaxChars] = useState(16000)
   const [archivedSessions, setArchivedSessions] = useState([])
   const [personalSection, setPersonalSection] = useState('reminders')
   const [busyScopes, setBusyScopes] = useState(() => new Set())
@@ -148,6 +152,9 @@ function DoctorWorkspace({ page, authenticatedUser, onLogin, onNavigate, onLeave
         return
       }
       setSessions(data.items || [])
+      if (Number.isInteger(data.input_max_chars) && data.input_max_chars > 0) {
+        setInputMaxChars(data.input_max_chars)
+      }
     } catch (err) {
       if (isCurrent() && !getToken() && err instanceof AuthError) {
         setUser(null)
@@ -226,7 +233,7 @@ function DoctorWorkspace({ page, authenticatedUser, onLogin, onNavigate, onLeave
       let pending = intakeRetry.current
       if (!pending) {
         const title = payload.text || '新的眼部问询'
-        const created = await createSession(title.slice(0, 60))
+        const created = await createSession(Array.from(title).slice(0, 60).join(''))
         pending = { signature, sessionId: created.session.session_id, id: newMessageId() }
       } else if (!payload.resume && pending.signature !== signature) {
         pending = { ...pending, signature, id: newMessageId() }
@@ -235,6 +242,17 @@ function DoctorWorkspace({ page, authenticatedUser, onLogin, onNavigate, onLeave
       if (getToken() !== token) return null
       try {
         return await sendMessage(pending.sessionId, { ...payload, client_message_id: pending.id }, onProgress)
+      } catch (err) {
+        if (err?.cancelled && getToken() === token && selectionEpoch.current === epoch) {
+          const detail = await fetchSession(pending.sessionId).catch(() => null)
+          if (getToken() === token && selectionEpoch.current === epoch && detail) {
+            intakeRetry.current = null
+            applyResult(fromDetail(detail))
+          } else if (getToken() === token) {
+            refreshSessions()
+          }
+        }
+        throw err
       } finally {
         if (getToken() === token && selectionEpoch.current !== epoch) refreshSessions()
       }
@@ -573,6 +591,7 @@ function DoctorWorkspace({ page, authenticatedUser, onLogin, onNavigate, onLeave
             current={current}
             hidden={!isChat || !visible}
             busy={busy}
+            inputMaxChars={inputMaxChars}
             error={error}
             onMessage={current ? handleMessage : handleIntake}
             onUpload={handleUpload}
@@ -607,6 +626,7 @@ function DoctorWorkspace({ page, authenticatedUser, onLogin, onNavigate, onLeave
           onLogout={requestLogout}
           onProfileChange={setUser}
           onRestore={handleRestore}
+          onOpen={(item) => handleOpenSession(item.session_id)}
           onDelete={(session) => requestSessionAction('delete', session)}
           onDeleteAll={requestDeleteAll}
           onBack={returnToChat}

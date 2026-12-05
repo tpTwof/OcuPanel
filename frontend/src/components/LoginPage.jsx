@@ -2,6 +2,7 @@ import { t } from '../i18n.js'
 import { useState } from 'react'
 
 import { getToken, login, register, setToken } from '../api.js'
+import PrivacyPolicyLink from './PrivacyPolicyLink.jsx'
 
 // 平台登录和注册表单。
 
@@ -49,7 +50,7 @@ export default function LoginPage({
     <div className="login">
       <div className="login-card">
         <h1 className="section-title">{mode === 'login' ? t('登录') : t('注册')}</h1>
-        <p className="muted">{t(description)}</p>
+        <p className="muted">{t(description)} <PrivacyPolicyLink /></p>
 
         <form onSubmit={submit}>
           <label className="field">
