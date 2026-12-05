@@ -204,6 +204,8 @@ function DoctorWorkspace({ page, authenticatedUser, onLogin, onNavigate, onLeave
       return selectionEpoch.current === epoch ? result : null
     } catch (err) {
       if (selectionEpoch.current !== epoch) return null
+      // 用户主动停止不是错误：界面自己显示“已停止，可继续”。
+      if (err?.cancelled) return null
       if (err instanceof AuthError) {
         setUser(null)
         resetSession()
@@ -226,7 +228,7 @@ function DoctorWorkspace({ page, authenticatedUser, onLogin, onNavigate, onLeave
         const title = payload.text || '新的眼部问询'
         const created = await createSession(title.slice(0, 60))
         pending = { signature, sessionId: created.session.session_id, id: newMessageId() }
-      } else if (pending.signature !== signature) {
+      } else if (!payload.resume && pending.signature !== signature) {
         pending = { ...pending, signature, id: newMessageId() }
       }
       if (selectionEpoch.current === epoch) intakeRetry.current = pending
@@ -249,7 +251,9 @@ function DoctorWorkspace({ page, authenticatedUser, onLogin, onNavigate, onLeave
     const token = getToken()
     const signature = JSON.stringify({ ...payload, client_message_id: undefined })
     const retryKey = `${sessionId}:${signature}`
-    const requestId = messageRetry.current.get(retryKey) || payload.client_message_id
+    const requestId = payload.resume
+      ? payload.client_message_id
+      : (messageRetry.current.get(retryKey) || payload.client_message_id)
     messageRetry.current.set(retryKey, requestId)
     const data = await withBusy(async () => {
       const result = await sendMessage(sessionId, { ...payload, client_message_id: requestId }, onProgress)

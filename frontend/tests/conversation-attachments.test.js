@@ -105,6 +105,16 @@ test('没有附件的消息照旧只显示正文', async () => {
   assert.equal(html.includes('chat-analysis-toggle'), false)
 })
 
+test('带资料处理进展的普通消息在历史中显示折叠面板', async () => {
+  const view = await loadView()
+  const html = render(view.default, [{
+    id: 'assistant-1', role: 'assistant', kind: 'conversation', text: '这是回复。',
+    meta: { analysis_progress: '正在检索眼健康科普资料。\n' },
+  }], [])
+  assert.match(html, /aria-expanded="false"[^>]*><span>处理进展<\/span>/)
+  assert.match(html, /hidden=""[^>]*class="chat-analysis-text">正在检索眼健康科普资料。/)
+})
+
 test('眼底阈值待定回复同时显示原始评分和 AI 生成标识', async () => {
   const view = await loadView()
   const text = '黄斑分析\n\n**AI 试用结果 · 年龄相关黄斑变性影像信号**\n\n- 原始影像评分：`-0.363629`\n- 复核状态：复核阈值待定，本次仅提供评分。'

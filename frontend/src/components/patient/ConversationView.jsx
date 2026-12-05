@@ -1,12 +1,13 @@
 import { t } from '../../i18n.js'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
-import { fetchFundusSkills, newMessageId } from '../../api.js'
+import { cancelMessage, fetchFundusSkills, newMessageId } from '../../api.js'
 import { attachmentKind, attachmentsOfMessage } from '../../patient/attachments.js'
 import {
   chatSkillInput,
   clearChatSkill,
   filterChatSkills,
+  isFundusSkill,
   mergeFundusSkills,
   parseSlashSkillQuery,
   selectChatSkill
@@ -33,6 +34,8 @@ export default function ConversationView({
   const [text, setText] = useState('')
   const [skillError, setSkillError] = useState('')
   const [pending, setPending] = useState(null)
+  // 用户停止后的轮：保留已写正文，等“继续”带 resume 接着写。
+  const [stopped, setStopped] = useState(null)
   const [expandedAnalysis, setExpandedAnalysis] = useState({})
   // 已点过"继续"的未完成轮：不重复提示，等下一轮结果覆盖。
   const [resumed, setResumed] = useState(null)
@@ -71,6 +74,10 @@ export default function ConversationView({
   const { area: scroll, content: scrollContent, thumb: scrollThumb } = useScrollIndicator()
   const messages = current?.messages || []
   const files = current?.attachments || []
+  const hasPendingText = Boolean(pending?.text.trim())
+  const pendingProgress = pending?.analysis || (
+    pending && !pending.fundus && !hasPendingText ? '正在提交消息，等待服务响应。' : ''
+  )
   // 欢迎页只看有没有消息：附件在输入框里，预览阶段不切换版面。
   const showWelcome = !messages.length && !started
   const notice = saveNotice({ pending: summaryPending, section: savedSection })
@@ -176,11 +183,13 @@ export default function ConversationView({
     }
   }, [slashOpen, slashMenuId])
 
-  const send = async (payload, label, attachments = []) => {
+  const send = async (payload, label, attachments = [], flow = payload.skill) => {
     if (busy || sending.current) return false
     sending.current = true
     setStarted(true)
-    setPending({ label, text: '', analysis: '', expanded: true })
+    setStopped(null)
+    const turn = { sessionId: '', clientMessageId: '' }
+    setPending({ label, text: '', analysis: '', expanded: true, fundus: isFundusSkill(flow) })
     analysisExpanded.current = null
     // 附件先离开输入框，进入待发气泡；失败再放回去，别让用户以为已经发出去了。
     if (attachments.length) {
@@ -189,6 +198,14 @@ export default function ConversationView({
     }
     try {
       const ok = await onMessage({ ...payload, client_message_id: payload.client_message_id || newMessageId() }, (event) => {
+        if (event.type === 'start') {
+          turn.sessionId = event.session_id
+          turn.clientMessageId = event.client_message_id
+          setPending((reply) => ({ ...reply, ...turn }))
+        }
+        if (event.type === 'cancelled') {
+          setStopped({ client_message_id: turn.clientMessageId, flow, text: event.text })
+        }
         if (event.type === 'delta') setPending((reply) => ({ ...reply, text: reply.text + event.text }))
         if (event.type === 'progress_delta') {
           setPending((reply) => ({ ...reply, analysis: reply.analysis + event.text }))
@@ -240,13 +257,22 @@ export default function ConversationView({
   }
 
   // 刷新后未完成的一轮：只带 client_message_id 与 resume，原话由后端从 run 快照补回。
-  const interrupted = (current?.pending || []).filter(
+  const interrupted = stopped ? [stopped] : (current?.pending || []).filter(
     (item) => item.stale && item.client_message_id !== resumed)
+  const stop = async () => {
+    if (!pending?.clientMessageId || pending.stopping) return
+    setPending((reply) => ({ ...reply, stopping: true }))
+    try {
+      await cancelMessage(pending.sessionId, pending.clientMessageId)
+    } catch {
+      setPending((reply) => (reply ? { ...reply, stopping: false } : reply))
+    }
+  }
   const resumeTurn = async (item) => {
     if (busy || sending.current) return
     setResumed(item.client_message_id)
     const ok = await send({ text: '', resume: true, client_message_id: item.client_message_id },
-      t('继续上次生成'))
+      t('继续上次生成'), [], item.flow)
     if (!ok) setResumed(null)
   }
 
@@ -491,7 +517,8 @@ export default function ConversationView({
                 return <li className={`message message-${message.role}`} key={message.id}>
                   <span className="visually-hidden">{assistant ? t('AI 眼科助手') : t('患者')}</span>
                   <AttachmentItems items={attached} className="message-attachments" />
-                  {analysis ? <AnalysisProgress text={analysis} complete expanded={Boolean(expandedAnalysis[message.id])}
+                  {analysis ? <AnalysisProgress text={analysis} fundus={isFundusSkill(message.meta?.attachment_skill)}
+                    complete expanded={Boolean(expandedAnalysis[message.id])}
                     onToggle={(expanded) => {
                       setExpandedAnalysis((current) => ({ ...current, [message.id]: expanded }))
                     }} /> : null}
@@ -521,19 +548,28 @@ export default function ConversationView({
                   </div>
                 </li>
                 <li className="message message-assistant" aria-live="off">
-                  {pending.analysis.trim() ? <AnalysisProgress text={pending.analysis} complete={Boolean(pending.text)}
-                    expanded={Boolean(pending.expanded && (!pending.text || analysisExpanded.current))}
+                  {pendingProgress ? <AnalysisProgress text={pendingProgress} fundus={pending.fundus}
+                    complete={hasPendingText}
+                    expanded={Boolean(pending.expanded && (!hasPendingText || analysisExpanded.current))}
                     onToggle={(expanded) => {
                       analysisExpanded.current = expanded
                       setPending((reply) => ({ ...reply, expanded }))
                     }} /> : null}
-                  {pending.text || !pending.analysis.trim() ? <div className="chat-bubble">
-                    {pending.text ? <Markdown className="message-text chat-streaming" text={pending.text} />
+                  {hasPendingText || !pendingProgress ? <div className="chat-bubble">
+                    {hasPendingText ? <Markdown className="message-text chat-streaming" text={pending.text} />
                       : <span className="chat-pending" role="status">
                         <span className="spinner" aria-hidden="true" />{t('正在生成回复…')}</span>}
                   </div> : null}
+                  {pending.clientMessageId ? <button type="button" className="link-button"
+                    disabled={pending.stopping} onClick={stop}>
+                    {t(pending.stopping ? '正在停止…' : '停止生成')}</button> : null}
                 </li>
               </> : null}
+              {!pending && stopped?.text ? (
+                <li className="message message-assistant">
+                  <div className="chat-bubble"><Markdown className="message-text" text={stopped.text} /></div>
+                </li>
+              ) : null}
             </ol>
             {showWelcome ? <div className="chat-start-composer">{composer()}</div> : null}
           </div>
@@ -566,7 +602,7 @@ export default function ConversationView({
           }}>{t('查看')}</button> : null}
         </div> : null}
         {interrupted.length ? <div className="chat-save-feedback" role="status">
-          <span>{t('上次生成中断了，可以继续。')}</span>
+          <span>{t(stopped ? '已停止生成，可以继续。' : '上次生成中断了，可以继续。')}</span>
           <button type="button" className="link-button" disabled={busy || Boolean(pending)}
             onClick={() => resumeTurn(interrupted[0])}>{t('继续')}</button>
         </div> : null}

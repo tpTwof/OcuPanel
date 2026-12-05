@@ -17,11 +17,15 @@
 
 建议流程会建一条 `care_runs`：工具调用按 `tool:<name>:<参数摘要>` 记进 `care_run_steps`，完成出建议落 `done`，只问到关键问题落 `waiting_user` 并在状态里留 `pending_question`。会话详情里的 `pending` 列出仍在生成的 run（带 `stale` 标记）；带 `resume=true` 重发同一消息 ID 时，恢复请求会从 run 快照补回原话与附件，并把已完成步骤、待回答问题和"不要重复"的步骤注入本轮上下文。OCR/眼底也建 run：按附件（OCR 按页）缓存视觉结果，重试与恢复不重复付费；OCR 抄录文本作为步骤缓存保存在 run 里，与消息同属患者数据，随会话级联删除与导出。run 的状态块只存结构化事实与请求快照，不复制附件正文。
 
+停止与续跑：每一轮都建 run。`cancellation.py` 里的 `TurnSignal` 是运行线程的进程内停止信号，`POST …/cancel` 置位后，线程在检查点（`_ChatProgress.text` 每段正文前、`ToolGuardMiddleware` 每次工具调用前、技能步骤与眼底等待之间）抛 `TurnCancelled`，`llm.py` 在 `finally` 里关闭模型流。被停止的轮落 `cancelled`，已写正文存入 run 的 `partial_text`（不写入消息）。续跑带 `resume=true`：复用已完成步骤，先原样重发 `partial_text`，再用 `agent.CONTINUE` 要求模型接着写。本进程没有运行线程时（崩溃遗留），取消接口直接把轮收尾为 `cancelled`。
+
 普通上传与发送只保存和展示附件。发送 `/ocr` 时，服务用 `ocr(attachment_id, page=1)` 抄录 JPEG、PNG 或 PDF 指定页，由 Agent 整理文字识别结果。眼底技能从同一任务目录解析所需视野，通用入口与眼底血管专项均检查糖网任务所需的黄斑和视盘。聊天默认只向有兼容 worker 心跳的队列登记第二层任务。
 
 眼底分析入口包括兼容技能 `/fundus` 与各专项技能，前端通过 `GET /api/patient/fundus-skills` 读取当前开放入口与处理告知。第一层确认照片类型与画质，并绑定 `vision_model`；拦截时由 Agent 说明原因。配置 `FUNDUS_RESEARCH_ASSETS` 后，服务在校验 worker 心跳兼容（启用 `FUNDUS_WORKER_STALE_SECONDS` 时）后只登记所选技能内满足视野要求的任务，等待 worker，再在一条回复中展示结果。每个成功评分的项目显示原始分数、复核状态及评分说明。Agent 逐字输出核准的 Markdown 文案。处理期间，服务按已确认的检查阶段发送 `progress_delta`。检查单或报告截图会收到明确的换图说明。兼容入口的后台评分未完成时，Agent 按核准文案告知可以重试。聊天历史在保存最终回复时，将本轮已确认的检查进展同步写入助手消息的 `meta.analysis_progress`。历史与导出都读取这份记录。[聊天技能菜单](../../../docs/聊天输入框与技能菜单.md) · [专项技能和第二层结果接口](../../../docs/眼底分析/第二层模型检查.md#接口与结果)
 
-模型调用在写事务外完成，保存前复核生成状态。同一会话与 `client_message_id` 的成功重试复用已保存结果，并回放一次正文。NDJSON 使用 `start`、`delta`、`done`，失败时以 `error` 结束且不发 `done`；未预期异常返回通用 500 `error` 事件，日志仅记录脱敏错误类型，不吞取消信号。
+模型调用在写事务外完成，保存前复核生成状态。同一会话与 `client_message_id` 的成功重试复用已保存结果，并回放一次正文。NDJSON 使用 `start`、可选的 `progress_delta`、`delta`、`done`，失败时以 `error` 结束且不发 `done`；未预期异常返回通用 500 `error` 事件，日志仅记录脱敏错误类型，不吞取消信号。
+
+普通问答、建议和 OCR 会在正文前发送固定的公开处理进展，例如开始生成、检索科普、识别资料或资料不可用。每轮去重、最多发送八条，在首个可见正文分片到达后停止。成功时仅实际资料处理阶段随 `meta.analysis_progress` 保存，生成和续接提示只在当轮显示。模型正文增量逐段转发，进展不包含模型内部推理、工具参数或患者原文。
 
 `delta` 按顺序拼接就是保存的正文，`done` 不再覆盖文字。建议与追问的区分只看五段段名是否按顺序出现（`agent.is_advice`），不比对内容。
 

@@ -49,6 +49,12 @@ _TRANSIENT_NAMES = frozenset({
 _TRANSIENT_HINT = "该资料源暂时不可用"
 _BREAKER_TEXT = "{name} 本轮已多次失败，已停用。不要再调用它；用已有信息回答，并说明这项资料暂未获取到。"
 _DEGRADED_TEXT = "{name} 本轮暂不可用（{reason}）。不要重复调用它；用已有信息回答，并说明这项资料暂未获取到。"
+_TOOL_PROGRESS = {
+    "search_education": "正在检索眼健康科普资料。",
+    "read": "正在读取上传资料。",
+    "compare_readings": "正在比较本轮提供的检查数值。",
+}
+_DEGRADED_PROGRESS = "部分资料暂不可用，将基于已有信息回答。"
 
 
 class ToolAbort(RuntimeError):
@@ -75,6 +81,9 @@ class TurnPolicy:
     failures: dict[str, int] = field(default_factory=dict)
     # 步骤存档回调 (工具名, 参数, 结果)；失败只记日志，不影响回答。
     on_step: Callable[[str, dict[str, Any], Any], None] | None = None
+    on_progress: Callable[[str], None] | None = None
+    # 停止检查点：每次工具调用前调用，收到停止信号会抛 TurnCancelled。
+    check_cancel: Callable[[], None] | None = None
 
 
 def is_transient(exc: BaseException) -> bool:
@@ -108,6 +117,8 @@ class ToolGuardMiddleware(AgentMiddleware):
         return self.run(name, call.get("args"), call_id, execute)
 
     def run(self, name: str, raw_args: Any, call_id: str, execute) -> Any:
+        if self.policy.check_cancel:
+            self.policy.check_cancel()
         tool = self._tools.get(name)
         if tool is None:
             return self._message(name, call_id, f"{name} 不是可用工具，本轮不要调用它。")
@@ -115,6 +126,7 @@ class ToolGuardMiddleware(AgentMiddleware):
         if self.policy.failures.get(name, 0) >= MAX_TOOL_FAILURES:
             self.policy.degraded = True
             self._log(name, "degraded", 0, started, 0)
+            self._report_progress(_DEGRADED_PROGRESS)
             return self._message(name, call_id, _BREAKER_TEXT.format(name=name))
 
         try:
@@ -130,6 +142,8 @@ class ToolGuardMiddleware(AgentMiddleware):
             # 与工具自己的返回保持同一种形状，模型不需要区分两种"读不到"。
             return self._message(name, call_id, json.dumps({"error": "附件不存在"}, ensure_ascii=False))
 
+        if stage := _TOOL_PROGRESS.get(name):
+            self._report_progress(stage)
         attempts = 0
         while True:
             attempts += 1
@@ -140,6 +154,7 @@ class ToolGuardMiddleware(AgentMiddleware):
             except Exception as exc:  # noqa: BLE001 - 统一按分级策略处置
                 if name in READ_ONLY and is_transient(exc) and attempts == 1:
                     self._log(name, "retrying", attempts, started, len(repairs))
+                    self._report_progress("正在重试获取资料。")
                     time.sleep(config.CHAT_RETRY_BACKOFF_SECONDS)
                     continue
                 if name in READ_ONLY:
@@ -147,6 +162,7 @@ class ToolGuardMiddleware(AgentMiddleware):
                     self.policy.degraded = True
                     outcome = "retried" if attempts > 1 else "degraded"
                     self._log(name, outcome, attempts, started, len(repairs), type(exc).__name__)
+                    self._report_progress(_DEGRADED_PROGRESS)
                     return self._message(name, call_id, _DEGRADED_TEXT.format(
                         name=name, reason=_TRANSIENT_HINT))
                 self.policy.aborted = name
@@ -159,6 +175,13 @@ class ToolGuardMiddleware(AgentMiddleware):
                 except Exception:  # noqa: BLE001 - 记账失败不能让整轮回答失败
                     logger.warning("tool_step_record_failed tool=%s", name)
             return result
+
+    def _report_progress(self, stage: str) -> None:
+        if self.policy.on_progress:
+            try:
+                self.policy.on_progress(stage)
+            except Exception as error:
+                logger.warning("tool_progress_failed error_type=%s", type(error).__name__)
 
     def _fail(self, name: str) -> None:
         self.policy.failures[name] = self.policy.failures.get(name, 0) + 1

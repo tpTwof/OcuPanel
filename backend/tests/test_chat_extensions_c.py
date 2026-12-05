@@ -12,6 +12,7 @@ from PIL import Image
 from test_chat_routes import ApiTestCase
 
 from core import config, db
+from modules.chat import cancellation
 from modules.chat import repository as repo
 from modules.chat import service as chat
 
@@ -59,6 +60,8 @@ class ChatExtensionsCTests(ApiTestCase):
             return response
         events = [json.loads(line) for line in response.text.splitlines()]
         last = events[-1]
+        if last["type"] == "cancelled":
+            return _JsonResult({"detail": "回复已停止", "text": last["text"]}, status=409)
         if last["type"] != "done":
             return _JsonResult({"detail": last.get("detail")}, status=last.get("status", 500))
         return _JsonResult(last["data"])
@@ -174,14 +177,14 @@ class ChatExtensionsCTests(ApiTestCase):
         self.assertEqual(noop.json()["status"], "completed")
         self.assertFalse(noop.json()["cancelled"])
 
-        # 在途模型调用（generating）：只落标志，诚实返回 503。
+        # 本进程没有运行线程的遗留 generating（如崩溃后）：直接收尾为 cancelled。
         repo.start_turn(sid, "inflight-1")
         inflight = self.client.post(
             f"/api/patient/sessions/{sid}/messages/inflight-1/cancel", headers=headers,
         )
-        self.assertEqual((inflight.status_code, inflight.json()),
-                         (503, {"detail": "无法确认模型调用已退出"}))
-        self.assertEqual(repo.get_turn(sid, "inflight-1")["status"], "cancelling")
+        self.assertEqual(inflight.status_code, 200, inflight.text)
+        self.assertEqual(inflight.json()["status"], "cancelled")
+        self.assertEqual(repo.get_turn(sid, "inflight-1")["status"], "cancelled")
 
         # 越权一律 404。
         foreign_headers, _ = self._account_session("cancel-foreign")
@@ -204,6 +207,47 @@ class ChatExtensionsCTests(ApiTestCase):
         )
         self.assertEqual((archived.status_code, archived.json()), (409, {"detail": "请先恢复归档对话"}))
 
+    def test_stop_mid_stream_then_resume_continues_from_partial(self) -> None:
+        headers, sid = self._owned_session()
+        cid = "turn-stop-1"
+        seen: dict = {}
+
+        class StoppedModel:
+            def stream_reply(self, messages, *, system, tools=(), on_text=None, middleware=()):
+                on_text("前半句，")
+                cancellation.signal_cancel(sid, cid)  # 用户此刻点了停止
+                on_text("不应出现的内容")
+                return "不应返回"
+
+        class ResumedModel:
+            def stream_reply(self, messages, *, system, tools=(), on_text=None, middleware=()):
+                seen["system"], seen["messages"] = system, messages
+                on_text("后半句。")
+                return "后半句。"
+
+        with patch.object(chat, "platform_client", return_value=StoppedModel()):
+            stopped = self._send(sid, headers, cid, text="右眼干涩")
+        self.assertEqual((stopped.status_code, stopped.json()["text"]), (409, "前半句，"))
+        self.assertEqual(repo.list_messages(sid), [])
+        self.assertEqual(repo.get_turn(sid, cid)["status"], "cancelled")
+        self.assertEqual(repo.get_run(sid, cid)["state"]["partial_text"], "前半句，")
+
+        with patch.object(chat, "platform_client", return_value=ResumedModel()):
+            resumed = self._send(sid, headers, cid, resume=True)
+        self.assertEqual(resumed.status_code, 200, resumed.text)
+        self.assertEqual(resumed.json()["assistant_message"]["text"], "前半句，后半句。")
+        self.assertIn("continue_from", json.dumps(seen["messages"], ensure_ascii=False))
+        self.assertIn("continue_from", seen["system"])
+        self.assertEqual(repo.get_turn(sid, cid)["status"], "completed")
+
+    def test_stop_before_tool_call_raises_at_checkpoint(self) -> None:
+        from modules.chat.tool_guard import ToolGuardMiddleware, TurnPolicy
+
+        policy = TurnPolicy(check_cancel=lambda: (_ for _ in ()).throw(cancellation.TurnCancelled()))
+        guard = ToolGuardMiddleware(policy, ())
+        with self.assertRaises(cancellation.TurnCancelled):
+            guard.run("read", {}, "call-1", lambda args: None)
+
     def test_late_model_result_is_discarded(self) -> None:
         headers, sid = self._owned_session()
         cid = "turn-late-1"
@@ -217,6 +261,7 @@ class ChatExtensionsCTests(ApiTestCase):
         with patch.object(chat, "platform_client", return_value=LateModel()):
             response = self._send(sid, headers, cid, text="右眼干涩")
         self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()["text"], "迟到的模型回复")  # 已写出的内容留作续写断点
         self.assertEqual(repo.list_messages(sid), [])
         self.assertEqual(repo.get_turn(sid, cid)["status"], "cancelled")
 

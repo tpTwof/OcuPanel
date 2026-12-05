@@ -27,6 +27,7 @@ from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, Sys
 from langgraph.constants import TAG_NOSTREAM
 
 from core import config
+from modules.chat.cancellation import TurnCancelled
 
 logger = logging.getLogger(__name__)
 
@@ -149,8 +150,12 @@ def _chunk_text(message: Any) -> str:
         return content
     if isinstance(content, list):
         return "".join(
-            part.get("text", "") if isinstance(part, dict) else str(part)
+            part["text"] if isinstance(part, dict) else part
             for part in content
+            if isinstance(part, str) or (
+                isinstance(part, dict) and part.get("type", "text") in ("text", "output_text")
+                and isinstance(part.get("text"), str)
+            )
         )
     return ""
 
@@ -246,9 +251,12 @@ class LLMClient:
             agent = create_agent(model, tools=list(tools), system_prompt=system,
                                  middleware=list(middleware))
             reply, usage, invalid = self._stream_agent(agent, messages, on_text)
-            if not reply and invalid:
+            if not reply.strip() and invalid:
                 correction = [*messages, {"role": "user", "content": JSON_CORRECTION}]
-                reply, usage, invalid = self._stream_agent(agent, correction, on_text)
+                corrected_reply, usage, _ = self._stream_agent(agent, correction, on_text)
+                reply += corrected_reply
+        except TurnCancelled:
+            raise
         except Exception as exc:
             raise LLMUnavailable(describe_llm_error(exc, self.base_url)) from exc
         if usage:
@@ -256,7 +264,7 @@ class LLMClient:
                 "chat_usage model=%s prompt_tokens=%s completion_tokens=%s cached_tokens=%s",
                 self.model, usage["prompt"], usage["completion"], usage["cached"],
             )
-        if not reply:
+        if not reply.strip():
             raise LLMUnavailable("模型未返回可用文本。")
         return reply
 
@@ -266,8 +274,21 @@ class LLMClient:
         pieces: list[str] = []
         usage: dict[str, int] = {}
         invalid: list[dict] = []
-        for event in agent.stream({"messages": messages}, config={"recursion_limit": 12},
-                                  stream_mode=["messages"], version="v2"):
+        stream = agent.stream({"messages": messages}, config={"recursion_limit": 12},
+                              stream_mode=["messages"], version="v2")
+        try:
+            self._consume(stream, pieces, usage, invalid, on_text)
+        finally:
+            # 被停止或出错时主动关闭生成器，让底层 HTTP 流立刻断开。
+            close = getattr(stream, "close", None)
+            if close:
+                close()
+        return "".join(pieces), usage, invalid
+
+    @staticmethod
+    def _consume(stream: Any, pieces: list[str], usage: dict[str, int], invalid: list[dict],
+                 on_text: Callable[[str], None] | None) -> None:
+        for event in stream:
             message = event["data"][0]
             # 只取模型自己写的文字：工具返回的内容也会出现在这条流里。
             if not isinstance(message, (AIMessage, AIMessageChunk)):
@@ -277,17 +298,16 @@ class LLMClient:
             if meta:
                 # 分片里的用量通常是累计值，直接覆盖；真实计费以网关为准。
                 details = meta.get("input_token_details") or {}
-                usage = {
-                    "prompt": int(meta.get("input_tokens") or 0),
-                    "completion": int(meta.get("output_tokens") or 0),
-                    "cached": int(details.get("cache_read") or 0),
-                }
+                usage.update(
+                    prompt=int(meta.get("input_tokens") or 0),
+                    completion=int(meta.get("output_tokens") or 0),
+                    cached=int(details.get("cache_read") or 0),
+                )
             text = _chunk_text(message)
             if text:
                 pieces.append(text)
                 if on_text:
                     on_text(text)
-        return "".join(pieces).strip(), usage, invalid
 
     def vision(self, instructions: str, data_url: str) -> str:
         """把图片和指令交给视觉模型，返回文字。

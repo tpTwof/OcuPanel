@@ -97,7 +97,7 @@
 
 回复一律逐段流式返回（`Accept: application/x-ndjson`），不存在一次性 JSON 响应。
 
-事件依次为 `start`、若干 `delta`、一次 `done`。眼底分析可在正文之前收到 `progress_delta`，字段 `text` 是后端依据当前检查状态发出的进展增量。成功完成时，将进展按顺序拼接为 `assistant_message.meta.analysis_progress` 并随回复保存。历史详情、消息列表和会话导出均包含此字段。重放已完成消息时，进展随 `done` 返回。旧消息若缺少该字段，则没有可恢复的进展。失败时以 `error` 结束且不发 `done`（HTTP 仍是 200）；未预期异常同样以通用 500 `error` 结束，日志按模块约定脱敏且不暴露原文或内部细节。`delta` 按顺序拼接就是保存的正文，客户端不需要再用 `done` 覆盖文字。
+事件依次为 `start`、可选的 `progress_delta`、若干 `delta`、一次 `done`。`progress_delta.text` 是后端确认的公开处理进展。普通问答、建议和 OCR 的进展使用固定文案，每轮去重且至多八条，在首个可见正文分片到达后停止，生成和续接提示仅实时推送。成功完成时，实际资料处理和眼底检查阶段按顺序拼接为 `assistant_message.meta.analysis_progress` 并随回复保存。历史详情、消息列表和会话导出可读取此字段。重放已完成消息时，已保存的进展随 `done` 返回。旧消息若缺少该字段，则没有可恢复的进展。失败时以 `error` 结束且不发 `done`（HTTP 仍是 200）；未预期异常同样以通用 500 `error` 结束，日志按模块约定脱敏且不暴露原文或内部细节。`delta` 按顺序拼接就是保存的正文，客户端不需要再用 `done` 覆盖文字。
 
 `done.data` 含 `session`、`user_message`、`assistant_message`、`messages`、`attachments`、`reminders`、`disclosure`。
 
@@ -603,7 +603,7 @@ curl -X PUT "$S/messages/m2/feedback" -H "$AUTH" -H 'Content-Type: application/j
 
 模型生成或复核时点「停止回复」。确认停止后可继续发送消息。
 
-停止指定会话中的一轮模型回复。当前消息流会在回复生成和校验完成后分段展示。新增的停止操作由服务端管理本轮模型请求，在开放停止前保存患者输入和本地规则评估，并把取消传给正在执行的 LLM 生成或复核调用。只在模型适配器支持终止在途调用时开放该操作。服务端模型任务退出后，返回该轮的最终状态。
+停止指定会话中的一轮回复。服务端通知运行线程，线程在检查点（每段正文、每次工具调用、每个技能步骤之前）看到信号就退出，并关闭底层模型流。该轮落为 `cancelled`，已完成的步骤保留，已写出的正文存入 run 的 `partial_text`，用同一 `client_message_id` 加 `resume=true` 可从断点续跑。
 
 | 请求方式 | 请求路径 | 鉴权 | 成功状态 |
 | --- | --- | --- | --- |
@@ -631,7 +631,8 @@ curl -X POST http://127.0.0.1:8000/api/patient/sessions/s1/messages/turn1/cancel
 | --- | --- | --- |
 | `session_id` | string | 当前问询 ID |
 | `client_message_id` | string | 本轮标识 |
-| `status` | string | `cancelled` 已停止，`completed` 回复已在停止前保存，`failed` 本轮先前已失败 |
+| `status` | string | `cancelling` 已通知运行线程，随后原消息流以 `cancelled` 事件结束；`cancelled` 已停止（含本进程已无运行线程的遗留轮次）；`completed` 回复已在停止前保存；`failed` 本轮先前已失败 |
+| `cancelled` | boolean | `status` 为 `cancelling` 或 `cancelled` 时为 `true` |
 
 **响应示例**
 
@@ -644,8 +645,7 @@ curl -X POST http://127.0.0.1:8000/api/patient/sessions/s1/messages/turn1/cancel
 | HTTP 状态码 | 触发条件 |
 | --- | --- |
 | 404 | 会话或该轮标识不存在，或当前账号没有访问权限 |
-| 409 | 该轮仍在执行本地规则，尚未进入可停止的模型阶段 |
-| 503 | 服务暂时无法确认模型调用已退出。客户端重新读取本轮状态 |
+| 409 | 会话已归档 |
 
 ```json
 {"detail":"记录不存在"}
@@ -653,14 +653,15 @@ curl -X POST http://127.0.0.1:8000/api/patient/sessions/s1/messages/turn1/cancel
 
 **流式事件与状态恢复**
 
-- 扩展消息流。进入可停止的模型阶段时发送 `model_start`，事件带 `client_message_id`，前端显示「停止回复」。提交停止后，按钮显示「正在停止」并等待服务端结果。停止成功时，原消息流以 `cancelled` 事件结束，`data` 与停止接口响应一致。回复已先保存时沿用 `done`，展示完整回复。
-- 停止与完成以服务端原子提交的终态为准。重复停止返回已确定的终态。已停止的轮次保留患者输入、规则评估和「回复已停止」状态。服务端丢弃该轮未提交的模型内容及迟到的模型结果，读取历史时只展示已校验并提交的完整模型回复。
-- [恢复窗口消息](#33-恢复窗口消息)为相关的患者消息返回 `client_message_id` 和 `reply_status`。进行中的状态为 `generating` 或 `cancelling`，终态为 `cancelled`、`completed` 或 `failed`。停止后，同 ID 同内容的再次提交返回 HTTP 409「本轮回复已停止」。用户可继续发送带新 ID 的消息。失败重试仍按原接口处理。
+- 消息流的 `start` 事件带 `session_id` 与 `client_message_id`，前端据此显示「停止生成」，提交后显示「正在停止」。停止成功时消息流以 `cancelled` 事件结束（`text` 为已写出的正文），不发 `done`，也不保存回复。
+- 续跑：带 `resume=true` 重发同一 `client_message_id`。服务端从 run 快照取回原请求，已完成的技能步骤直接复用，工具步骤列入 `do_not_repeat`；先把 `partial_text` 原样作为 `delta` 重发一遍，再让模型从断点接着写，所以 `delta` 拼接仍等于保存的正文。输入与快照不一致时返回 409，需改用新 ID。
+- 停止与完成以服务端原子提交的终态为准：模型已写完但停止先到时，该轮仍按 `cancelled` 处理，完整正文留作断点。重复停止返回已确定的终态。会话详情的 `pending` 也列出 `cancelled` 的 run（`stale` 为 `true`），刷新后可继续。
+- 状态为 `generating` 或 `cancelling`，终态为 `cancelled`、`completed` 或 `failed`；`cancelled` 的轮次可用同 ID 续跑。
 - 包括紧急情况在内的聊天回复均走在线 Agent。浏览器切换对话或网络断开后，由消息状态反映服务端结果。「停止回复」只作用于请求指定的会话和轮次。
 
 #### 7.6.2 导出单次问询
 
-`GET /api/patient/sessions/{session_id}/export` 返回 200 和 `application/json`，支持普通及归档问询。无请求字段。服务端读取同一时点的已保存数据，使用 `Cache-Control: no-store`。对象不可见返回 404。已保存的眼底分析进展位于 `session.messages[*].meta.analysis_progress`。
+`GET /api/patient/sessions/{session_id}/export` 返回 200 和 `application/json`，支持普通及归档问询。无请求字段。服务端读取同一时点的已保存数据，使用 `Cache-Control: no-store`。对象不可见返回 404。已保存的资料处理和眼底分析进展位于 `session.messages[*].meta.analysis_progress`。
 
 | 响应字段 | 类型 | 说明 |
 | --- | --- | --- |

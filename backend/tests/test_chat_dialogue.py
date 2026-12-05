@@ -98,13 +98,19 @@ class DialogueTests(ApiTestCase):
     # ------------------------------------------------------------------
     def test_chat_streams_text_and_saves_the_same_body(self):
         self.model(lambda messages: AIMessage(content="先休息十分钟，再看是否缓解。"))
-        text, data = self.reply("chat-1", text="眼睛有点干")
+        events = self.turn("chat-1", text="眼睛有点干")
+        self.assertEqual([event["type"] for event in events],
+                         ["start", "progress_delta", "delta", "done"])
+        text, data = events[2]["text"], events[-1]["data"]
         self.assertEqual(text, "先休息十分钟，再看是否缓解。")
         self.assertEqual(data["assistant_message"]["text"], text)
         self.assertEqual(data["assistant_message"]["kind"], "conversation")
         self.assertNotIn("advice_pending", data["assistant_message"]["meta"])
+        self.assertNotIn("analysis_progress", data["assistant_message"]["meta"])
         self.assertIsNone(data["assistant_message"]["card_id"])
         self.assertEqual(len(data["messages"]), 2)
+        replay = self.turn("chat-1", text="眼睛有点干")
+        self.assertEqual(replay, [events[0], events[2], events[-1]])
 
     def test_model_failure_ends_stream_without_assistant(self):
         for number, failure in enumerate((None, TimeoutError(), RuntimeError("private provider detail"))):
@@ -554,9 +560,21 @@ class DialogueTests(ApiTestCase):
         self.model(script)
         with patch.object(patient_evidence, "retrieve_patient_education", side_effect=TimeoutError("boom")), \
                 patch.multiple(config, RAG_ENABLED=True, CHAT_RETRY_BACKOFF_SECONDS=0):
-            text, data = self.reply("degraded-1", text="眼压高怎么办")
-        self.assertEqual(text, "这项资料暂未获取到，先用你已提供的信息回答。")
+            events = self.turn("degraded-1", text="眼压高怎么办")
+        progress = [event["text"] for event in events if event["type"] == "progress_delta"]
+        self.assertEqual(progress, [
+            "正在生成回复…\n",
+            "正在检索眼健康科普资料。\n",
+            "正在重试获取资料。\n",
+            "部分资料暂不可用，将基于已有信息回答。\n",
+        ])
+        self.assertEqual([event["type"] for event in events[-2:]], ["delta", "done"])
+        data = events[-1]["data"]
+        self.assertEqual(events[-2]["text"], "这项资料暂未获取到，先用你已提供的信息回答。")
         self.assertTrue(data["assistant_message"]["meta"].get("degraded"))
+        self.assertEqual(data["assistant_message"]["meta"]["analysis_progress"], "".join(progress[1:]))
+        history = self.client.get(f"/api/patient/sessions/{self.session_id}", headers=self.headers).json()
+        self.assertEqual(history["messages"][-1]["meta"]["analysis_progress"], "".join(progress[1:]))
 
     def test_argument_problem_is_answered_to_the_model_not_the_patient(self):
         seen: list[str] = []

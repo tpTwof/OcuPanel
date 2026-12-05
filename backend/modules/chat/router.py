@@ -36,7 +36,9 @@ async def message(session_id: str, body: MessageRequest, user: CurrentUser):
         return await service.submit_message(session_id, body, user, on_text=text, on_progress=progress)
 
     return StreamingResponse(
-        streaming.message_events(turn),
+        streaming.message_events(
+            turn, session_id=session_id, client_message_id=body.client_message_id,
+        ),
         media_type=streaming.MEDIA_TYPE, headers=streaming.HEADERS,
     )
 

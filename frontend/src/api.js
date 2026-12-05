@@ -137,7 +137,14 @@ async function readStream(response, onProgress) {
           error.status = event.status
           throw error
         }
-        if (event.type === 'start' || !onProgress) continue
+        if (event.type === 'cancelled') {
+          onProgress?.(event)
+          const stopped = new Error(t('回复已停止'))
+          stopped.cancelled = true
+          throw stopped
+        }
+        if (event.type === 'start' && !event.client_message_id) continue
+        if (!onProgress) continue
         onProgress(event)
       }
     }
@@ -250,6 +257,11 @@ export const sendMessage = (id, payload, onProgress) => callApi({
     body: JSON.stringify(payload),
   },
   read: (response) => readStream(response, onProgress),
+})
+
+export const cancelMessage = (id, clientMessageId) => callApi({
+  url: sessionUrl(id, `/messages/${encodeURIComponent(clientMessageId)}/cancel`),
+  init: { method: 'POST' },
 })
 
 export const saveReminder = (id, payload) =>

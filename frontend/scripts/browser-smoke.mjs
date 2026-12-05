@@ -10,6 +10,7 @@
  * - 仅绑定 127.0.0.1 随机端口，禁用代理，保持正常浏览器沙箱，使用独立临时 profile。
  * - 覆盖受保护深链、合成登录表单回跳、旧 /ai-doctor 归一、390x844 首屏输入与焦点、
  *   工具页前进后退与草稿保留、以及真实异步 chunk 首次 503 → 重试 → 200 与业务页渲染。
+ * - 逐次向浏览器流释放聊天进展和正文，在每个阶段检查页面后再继续。
  */
 
 import { spawn, spawnSync } from 'node:child_process'
@@ -23,6 +24,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DEFAULT_DIST = path.resolve(__dirname, '..', 'dist')
 const DEFAULT_TIMEOUT_MS = 30_000
 const DEFAULT_SHUTDOWN_MS = 5_000
+const CHAT_SESSION = { session_id: 'smoke-chat', title: '浏览器冒烟问询' }
+const CHAT_PROGRESS = '正在检索眼健康科普资料。\n'
+const CHAT_DELTAS = ['这是分段回复。', '正文可以继续更新。']
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -134,6 +138,16 @@ export function createSmokeServer(distDir, { failFirstChunkPattern = /^\/assets\
         if (pathname === '/api/patient/sessions' && req.method === 'GET') {
           res.writeHead(200)
           res.end(JSON.stringify({ items: [] }))
+          return
+        }
+        if (pathname === '/api/patient/sessions' && req.method === 'POST') {
+          if (req.headers.authorization !== 'Bearer smoke-token-1') {
+            res.writeHead(401)
+            res.end(JSON.stringify({ detail: '未登录' }))
+            return
+          }
+          res.writeHead(201)
+          res.end(JSON.stringify({ session: CHAT_SESSION }))
           return
         }
         if (pathname === '/api/patient/fundus-skills' && req.method === 'GET') {
@@ -592,6 +606,56 @@ export async function runSmoke({
     }, { timeoutMs, label: '再次后退回 / 且草稿仍保留' })
     console.log('  OK   6) 工具页前进后退并返回聊天后草稿保留')
 
+    await evalJs(`(() => {
+      const originalFetch = window.fetch
+      window.fetch = async (url, options) => {
+        if (url !== '/api/patient/sessions/${CHAT_SESSION.session_id}/messages' || options?.method !== 'POST') {
+          return originalFetch(url, options)
+        }
+        const encoder = new TextEncoder()
+        const body = new ReadableStream({ start(controller) {
+          window.sendSmokeChatEvent = (event) => {
+            controller.enqueue(encoder.encode(JSON.stringify(event) + '\\n'))
+            if (event.type === 'done') controller.close()
+          }
+          window.sendSmokeChatEvent({ type: 'start' })
+        } })
+        return new Response(body, { headers: { 'Content-Type': 'application/x-ndjson' } })
+      }
+    })()`)
+    await clickVisibleButton(`document.querySelector('button.chat-send')`, '发送普通聊天草稿')
+    await waitUntil(async () => evalJs(`typeof window.sendSmokeChatEvent === 'function'
+      && document.querySelector('.chat-analysis-text:not([hidden])')?.textContent === '正在提交消息，等待服务响应。'
+      && !document.querySelector('.chat-streaming')`), { timeoutMs, label: '收到服务端进展前先显示提交状态' })
+    await evalJs(`window.sendSmokeChatEvent(${JSON.stringify({ type: 'progress_delta', text: CHAT_PROGRESS })})`)
+    await waitUntil(async () => evalJs(`(() => {
+      const toggle = document.querySelector('.chat-analysis-toggle')
+      return toggle?.textContent.includes('处理中…') && toggle.getAttribute('aria-expanded') === 'true'
+        && document.querySelector('.chat-analysis-text')?.textContent === ${JSON.stringify(CHAT_PROGRESS.trimEnd())}
+        && !document.querySelector('.chat-pending, .chat-streaming')
+    })()`), { timeoutMs, label: '正文到达前显示实时进展' })
+    for (const [index, text] of CHAT_DELTAS.entries()) {
+      await evalJs(`window.sendSmokeChatEvent(${JSON.stringify({ type: 'delta', text })})`)
+      const shown = CHAT_DELTAS.slice(0, index + 1).join('')
+      await waitUntil(async () => evalJs(`document.querySelector('.chat-streaming')?.textContent
+        === ${JSON.stringify(shown)} && document.querySelector('.chat-analysis-toggle')?.getAttribute('aria-expanded')
+        === 'false'`), { timeoutMs, label: `完成前渲染正文分片 ${index + 1}` })
+    }
+    const assistant = {
+      id: 'smoke-assistant', role: 'assistant', kind: 'conversation', text: CHAT_DELTAS.join(''),
+      meta: { analysis_progress: CHAT_PROGRESS },
+    }
+    const done = { type: 'done', data: { session: CHAT_SESSION, assistant_message: assistant, messages: [assistant] } }
+    await evalJs(`window.sendSmokeChatEvent(${JSON.stringify(done)})`)
+    await waitUntil(async () => evalJs(`!document.querySelector('.chat-streaming')
+      && document.querySelector('.message-assistant .message-text')?.textContent === ${JSON.stringify(assistant.text)}
+      && document.querySelector('.chat-analysis-toggle')?.getAttribute('aria-expanded') === 'false'`),
+    { timeoutMs, label: '完成后正文一致，已保存进展默认收起' })
+    await clickVisibleButton(`document.querySelector('.chat-analysis-toggle')`, '展开已保存的处理进展')
+    await waitUntil(async () => evalJs(`document.querySelector('.chat-analysis-text:not([hidden])')?.textContent
+      === ${JSON.stringify(CHAT_PROGRESS.trimEnd())}`), { timeoutMs, label: '展开后可阅读已保存进展' })
+    console.log('  OK   7) 普通聊天先显示进展，随后分段显示正文，完成后保留资料处理进展')
+
     try { await cdp.call('Browser.close', {}, undefined, 2000) } catch {}
     return { baseUrl, state, profileDir }
   } finally {
@@ -634,7 +698,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   Promise.resolve()
     .then(() => runSmoke(parseArgs(process.argv.slice(2))))
     .then(() => {
-      console.log('\n浏览器冒烟全部通过（6/6）')
+      console.log('\n浏览器冒烟全部通过（7/7）')
       process.exit(0)
     })
     .catch((err) => {

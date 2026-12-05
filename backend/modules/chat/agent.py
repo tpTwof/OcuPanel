@@ -71,7 +71,20 @@ ADVICE = (
 )
 
 
-def system_prompt(advice: bool, skill: AttachmentSkill | None = None) -> str:
+# 上次被用户停止时已写出一部分正文：从断点处接着写，不重复、不重新开头。
+CONTINUE = (
+    "上下文 run.continue_from 是你上一次被打断前已经写出的正文，患者已经看到。"
+    "请从它结束的地方直接接着写，不要重复、复述或重新开头，也不要加“继续”之类的过渡语；"
+    "run.do_not_repeat 里列出的步骤已经完成，不要重复调用。"
+)
+
+
+def system_prompt(advice: bool, skill: AttachmentSkill | None = None, *, continuing: bool = False) -> str:
+    prompt = _base_prompt(advice, skill)
+    return f"{prompt}\n\n{CONTINUE}" if continuing else prompt
+
+
+def _base_prompt(advice: bool, skill: AttachmentSkill | None) -> str:
     if skill in FUNDUS_SKILLS:
         return SKILL_PROMPTS["fundus"]
     if skill:

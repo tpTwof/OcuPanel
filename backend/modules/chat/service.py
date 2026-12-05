@@ -10,6 +10,7 @@ import re
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import PureWindowsPath
+from threading import Lock
 from time import monotonic
 from typing import Any
 from zipfile import BadZipFile, ZipFile
@@ -21,6 +22,7 @@ from starlette.concurrency import run_in_threadpool
 from core import config, db
 from core.exceptions import ApplicationError
 from modules.chat import agent, repository, transcript
+from modules.chat.cancellation import TurnCancelled, TurnSignal, signal_cancel
 from modules.chat.llm import LLMUnavailable, platform_client, redact
 from modules.chat.models import AI_DISCLOSURE as AI_DISCLOSURE, PLATFORM_LIMITS as PLATFORM_LIMITS
 from modules.chat.schemas import MessageRequest, SessionRequest
@@ -37,9 +39,50 @@ from modules.fundus_research.service import TASK as RETINOPATHY_TASK
 from modules.user.models import User
 
 EXPORT_SCHEMA_VERSION = 1
+_MAX_CHAT_PROGRESS_EVENTS = 8
 # 点了「给我建议」却没写正文时，这一轮按这句话发出并保存。
 ADVICE_REQUEST_TEXT = "给我一份建议"
 logger = logging.getLogger(__name__)
+
+
+class _ChatProgress:
+    """Bound the public stages for one turn, including parallel tool calls."""
+
+    def __init__(self, on_progress: Callable[[str], None] | None,
+                 on_text: Callable[[str], None] | None) -> None:
+        self._on_progress = on_progress
+        self._on_text = on_text
+        self._lock = Lock()
+        self._started_text = False
+        self._seen: set[str] = set()
+        self.saved: list[str] = []
+        # 模型已写出的正文片段；停止时作为续写的断点。
+        self.written: list[str] = []
+        self.check_cancel: Callable[[], None] | None = None
+    def report(self, stage: str, *, save: bool = True) -> None:
+        with self._lock:
+            if self._started_text or stage in self._seen or len(self._seen) >= _MAX_CHAT_PROGRESS_EVENTS:
+                return
+            self._seen.add(stage)
+            line = stage + "\n"
+            if save:
+                self.saved.append(line)
+            if self._on_progress:
+                try:
+                    self._on_progress(line)
+                except Exception as error:
+                    logger.warning("chat_progress_failed error_type=%s", type(error).__name__)
+
+    def text(self, text: str) -> None:
+        # 先检查停止再转发：停止后不会再有新的正文发给客户端或写入断点。
+        if self.check_cancel:
+            self.check_cancel()
+        with self._lock:
+            if not self._started_text and text.strip():
+                self._started_text = True
+            self.written.append(text)
+            if self._on_text:
+                self._on_text(text)
 
 
 def _now_iso() -> str:
@@ -188,7 +231,9 @@ def _record_skill_step(run_id: str | None, step_key: str, output: dict) -> None:
 
 def _skill_results(payload: MessageRequest, attachments: list[dict], tools: TurnTools,
                    run_id: str | None = None,
-                   progress: Callable[[str], None] | None = None) -> list[dict] | None:
+                   progress: Callable[[str], None] | None = None,
+                   check_cancel: Callable[[], None] | None = None) -> list[dict] | None:
+    check = check_cancel or (lambda: None)
     if payload.skill in FUNDUS_SKILLS:
         attachment_id, = payload.attachment_ids
         step_key = f"{payload.skill}:{attachment_id}"
@@ -196,6 +241,7 @@ def _skill_results(payload: MessageRequest, attachments: list[dict], tools: Turn
         if cached is not None:
             return [cached]
         logger.info("chat_attachment_skill skill=fundus")
+        check()
         options = {"progress": progress} if progress else {}
         if payload.skill != "fundus":
             options["skill"] = payload.skill
@@ -220,6 +266,9 @@ def _skill_results(payload: MessageRequest, attachments: list[dict], tools: Turn
             if cached is not None:
                 results.append(cached)
                 continue
+            if progress:
+                progress("正在识别上传资料。")
+            check()
             result = tools.ocr(item["attachment_id"], page_number)
             _record_skill_step(run_id, step_key, result)
             results.append(result)
@@ -261,14 +310,15 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
     advice = _advice_turn(payload, messages)
     run_id = None
     run_context = None
-    flow = "advice" if advice else payload.skill
-    if flow:
-        snapshot = {"request": payload.model_dump(exclude={"resume", "client_message_id"}, exclude_defaults=True)}
-        run = repository.create_run(session_id, client_id, flow, state=snapshot)
-        run_id = run["run_id"]
-        steps = repository.list_steps(run_id)
-        if steps or payload.resume:
-            run_context = _run_context(run, steps)
+    flow = "advice" if advice else payload.skill or "chat"
+    snapshot = {"request": payload.model_dump(exclude={"resume", "client_message_id"}, exclude_defaults=True)}
+    run = repository.create_run(session_id, client_id, flow, state=snapshot)
+    run_id = run["run_id"]
+    steps = repository.list_steps(run_id)
+    # 续跑：只有显式 resume 才接上上次停止时写到一半的正文。
+    partial = (run["state"].get("partial_text") or "") if payload.resume else ""
+    if steps or payload.resume:
+        run_context = _run_context(run, steps, partial)
     policy = TurnPolicy()
     history_messages = None
     if not payload.skill:
@@ -279,7 +329,13 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
             history_stats["turns_excerpted"], history_stats["turns_dropped"],
             history_stats["tokens"], history_stats["budget_tokens"],
         )
+    chat_progress: _ChatProgress | None = None
+    signal = TurnSignal(session_id, client_id)
+    signal.__enter__()
     try:
+        turn = repository.get_turn(session_id, client_id)
+        if turn and turn["cancel_requested"]:
+            raise TurnCancelled()
         client = platform_client()
         if client is None:
             raise LLMUnavailable("平台模型不可用")
@@ -290,6 +346,7 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
             (".pdf", ".docx", ".txt", ".md", ".csv"),
         )]
         policy.document_ids = frozenset(item["attachment_id"] for item in documents)
+        policy.check_cancel = signal.check
         if run_id:
             policy.on_step = _step_recorder(run_id)
         is_fundus = payload.skill in FUNDUS_SKILLS
@@ -305,14 +362,21 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
             if on_progress:
                 on_progress(text)
 
-        progress = report_progress if is_fundus else None
+        chat_progress = _ChatProgress(on_progress, on_text)
+        chat_progress.check_cancel = signal.check
+        progress = report_progress if is_fundus else chat_progress.report
+        if not is_fundus:
+            policy.on_progress = chat_progress.report
+            if payload.resume and run_context:
+                chat_progress.report("正在续接上次未完成的请求。", save=False)
         patient_result = None
         additional_results = []
         approved_reply = None
         vision_model = getattr(client, "model", None) or config.PLATFORM_LLM_MODEL or config.DEFAULT_MODEL
         if not isinstance(vision_model, str):
             vision_model = config.PLATFORM_LLM_MODEL or config.DEFAULT_MODEL
-        skill_results = _skill_results(payload, selected, tools, run_id, progress) if payload.skill else None
+        skill_results = (_skill_results(payload, selected, tools, run_id, progress, signal.check)
+                         if payload.skill else None)
         if is_fundus:
             findings, = skill_results
             checks = _fundus_checks(findings)
@@ -322,7 +386,7 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
                 for task, check in checks.items():
                     result = _finish_fundus(
                         check, payload, tools, run_id, progress,
-                        deadline=deadline, vision_model=vision_model,
+                        deadline=deadline, vision_model=vision_model, check_cancel=signal.check,
                     )
                     record = _fundus_release_record(result)
                     if task == RETINOPATHY_TASK:
@@ -349,17 +413,30 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
                 skill_results = [{"research_status": "unavailable"}]
             else:
                 skill_results = [{key: value for key, value in findings.items() if key != "name"}]
+        model_messages = agent.build_messages(
+            messages, payload, documents, reference, skill_results=skill_results,
+            run_context=run_context, history_messages=history_messages,
+        )
+        signal.check()
+        if not is_fundus:
+            chat_progress.report("正在生成回复…", save=False)
+            if partial:
+                # 先把断点前的正文原样交出去，客户端的“delta 拼接 == 正文”仍成立。
+                chat_progress.text(partial)
         text = client.stream_reply(
-            agent.build_messages(messages, payload, documents, reference,
-                                 skill_results=skill_results,
-                                 run_context=run_context, history_messages=history_messages),
-            system=agent.system_prompt(advice, payload.skill),
+            model_messages,
+            system=agent.system_prompt(advice, payload.skill, continuing=bool(partial)),
             tools=bound,
-            on_text=None if approved_reply else on_text,
+            on_text=None if approved_reply else (on_text if is_fundus else chat_progress.text),
             middleware=[ToolGuardMiddleware(policy, bound)],
         )
-        if approved_reply and text != approved_reply:
-            raise LLMUnavailable("眼底患者结果与核准文案不一致")
+        if partial:
+            text = partial + text
+        if approved_reply:
+            if text.strip() != approved_reply:
+                raise LLMUnavailable("眼底患者结果与核准文案不一致")
+            text = approved_reply
+        saved_progress = "".join(progress_chunks if is_fundus else chat_progress.saved)
         with db.transaction():
             session = _ensure_writable(_authorize(session_id, user))
             cancelled = repository.complete_turn(session_id, client_id)
@@ -373,14 +450,20 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
                 saved = _save_reply(session, payload, digest, text, attachments, advice,
                                     degraded=policy.degraded, run_id=run_id, patient_result=patient_result,
                                     additional_results=additional_results,
-                                    analysis_progress="".join(progress_chunks))
+                                    analysis_progress=saved_progress)
         if not cancelled:
             if approved_reply and on_text:
                 on_text(text)
             return saved
         if run_id:
             repository.finish_run(session_id, client_id, "cancelled")
-        raise ApplicationError(409, "回复已取消")
+        raise TurnCancelled(text)
+    except TurnCancelled as stop:
+        # 停止不是失败：轮次和 run 落为 cancelled，已写的正文留作续写断点。
+        written = stop.partial or ("".join(chat_progress.written) if chat_progress and chat_progress.written else partial)
+        repository.force_cancel_turn(session_id, client_id)
+        repository.finish_run(session_id, client_id, "cancelled", {"partial_text": written})
+        raise TurnCancelled(written) from None
     except ApplicationError:
         repository.fail_turn(session_id, client_id)
         _fail_run(session_id, client_id, run_id)
@@ -394,6 +477,8 @@ def submit(session_id: str, payload: MessageRequest, user: User, *,
             type(error).__name__, redact(str(error)),
         )
         raise ApplicationError(503, "在线助手暂时无法生成回复，请重试") from None
+    finally:
+        signal.__exit__()
 
 
 def _fundus_release_record(result: dict) -> dict | None:
@@ -443,7 +528,8 @@ def _fundus_checks(findings: dict) -> dict:
 
 def _finish_fundus(check: dict, payload: MessageRequest, tools: TurnTools, run_id: str | None,
                    progress: Callable[[str], None] | None, *, deadline: float,
-                   vision_model: str | None = None) -> dict:
+                   vision_model: str | None = None,
+                   check_cancel: Callable[[], None] | None = None) -> dict:
     job_id = check.get("job_id")
     view_status = check.get("view_status")
     release_fingerprint = check.get("release_fingerprint")
@@ -456,11 +542,10 @@ def _finish_fundus(check: dict, payload: MessageRequest, tools: TurnTools, run_i
         return {"research_status": "unavailable"}
 
     def keep_waiting() -> None:
-        if repository.renew_turn(tools.session_id, payload.client_message_id):
-            return
-        if repository.complete_turn(tools.session_id, payload.client_message_id) and run_id:
-            repository.finish_run(tools.session_id, payload.client_message_id, "cancelled")
-        raise ApplicationError(409, "回复已取消")
+        if check_cancel:
+            check_cancel()
+        if not repository.renew_turn(tools.session_id, payload.client_message_id):
+            raise TurnCancelled()
 
     return wait_for_research(tools.user_id, tools.session_id, payload.attachment_ids[0], job_id,
                              progress=progress, keep_waiting=keep_waiting, release_fingerprint=release_fingerprint,
@@ -493,7 +578,7 @@ def _step_summary(name: str, output: Any) -> dict[str, Any]:
     return {"chars": len(str(data))}
 
 
-def _run_context(run: dict, steps: list[dict]) -> dict[str, Any]:
+def _run_context(run: dict, steps: list[dict], partial: str = "") -> dict[str, Any]:
     """恢复时交给模型的结构化任务状态，不含患者原文。"""
     state = run.get("state") or {}
     context: dict[str, Any] = {
@@ -506,6 +591,8 @@ def _run_context(run: dict, steps: list[dict]) -> dict[str, Any]:
         context["pending_question"] = question[:500]
     if steps:
         context["do_not_repeat"] = [step["step_key"] for step in steps]
+    if partial:
+        context["continue_from"] = partial
     return context
 
 
@@ -589,8 +676,9 @@ def _cancel_turn(session_id: str, client_message_id: str, user: User) -> dict[st
         status = repository.request_cancel(session_id, client_message_id)
         if status is None:
             raise ApplicationError(404, "记录不存在")
-    if status == "cancelling":
-        raise ApplicationError(503, "无法确认模型调用已退出")
+    if status == "cancelling" and not signal_cancel(session_id, client_message_id):
+        # 本进程没有这一轮的运行线程（崩溃或重启遗留）：直接收尾，不让客户端一直等。
+        status = repository.force_cancel_turn(session_id, client_message_id)
     return {"session_id": session_id, "client_message_id": client_message_id,
             "status": status, "cancelled": status in {"cancelling", "cancelled"}}
 

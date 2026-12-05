@@ -551,13 +551,16 @@ def get_turn(session_id: str, client_message_id: str) -> dict[str, Any] | None:
 
 
 def _state_json(state: dict[str, Any] | None) -> str:
-    """限制结构化状态大小；请求快照由消息字段上限约束，必须完整保留。"""
+    """限制结构化状态大小；请求快照与停止时的半截正文由各自上限约束，必须完整保留。"""
     context = dict(state or {})
     request = context.pop("request", None)
+    partial = context.pop("partial_text", None)
     if len(json.dumps(context, ensure_ascii=False).encode("utf-8")) > 8192:
         context = {}
     if request is not None:
         context["request"] = request
+    if partial:
+        context["partial_text"] = partial
     return json.dumps(context, ensure_ascii=False)
 
 
@@ -610,15 +613,15 @@ def get_run(session_id: str, client_message_id: str) -> dict[str, Any] | None:
 
 def finish_run(session_id: str, client_message_id: str, status: str,
                state: dict[str, Any] | None = None) -> bool:
-    """替换阶段状态；取消以外的状态保留同 ID 恢复或幂等回放所需的请求。"""
+    """替换阶段状态；请求快照始终保留，同 ID 续跑与幂等回放都靠它。"""
     next_state = _state_json(state)
     with db.connect() as conn:
         cursor = conn.execute(
             "UPDATE care_runs SET status = ?, state_json = CASE"
-            " WHEN ? <> 'cancelled' AND json_type(state_json, '$.request') = 'object'"
+            " WHEN json_type(state_json, '$.request') = 'object'"
             " THEN json_set(?, '$.request', json_extract(state_json, '$.request')) ELSE ? END, updated_at = ?"
             " WHERE session_id = ? AND client_message_id = ?",
-            (status, status, next_state, next_state, db.now(), session_id, client_message_id),
+            (status, next_state, next_state, db.now(), session_id, client_message_id),
         )
         return (cursor.rowcount or 0) == 1
 
@@ -640,11 +643,26 @@ def record_step(run_id: str, step_key: str, kind: str, input_digest: str,
         conn.execute("UPDATE care_runs SET updated_at = ?, version = version + 1 WHERE id = ?", (ts, run_id))
 
 
+def force_cancel_turn(session_id: str, client_message_id: str) -> str:
+    """本进程已没有运行线程（崩溃/重启遗留）时，直接把 cancelling 落为 cancelled。"""
+    with db.connect() as conn:
+        conn.execute(
+            "UPDATE care_turns SET status = 'cancelled', updated_at = ?"
+            " WHERE session_id = ? AND client_message_id = ? AND status IN ('generating', 'cancelling')",
+            (db.now(), session_id, client_message_id),
+        )
+        row = conn.execute(
+            "SELECT status FROM care_turns WHERE session_id = ? AND client_message_id = ?",
+            (session_id, client_message_id),
+        ).fetchone()
+    return row["status"]
+
+
 def list_steps(run_id: str) -> list[dict[str, Any]]:
     with db.connect() as conn:
         rows = conn.execute(
             "SELECT step_key, kind, status, input_digest, output_json, updated_at"
-            " FROM care_run_steps WHERE run_id = ? ORDER BY updated_at", (run_id,),
+            " FROM care_run_steps WHERE run_id = ? ORDER BY updated_at, rowid", (run_id,),
         ).fetchall()
     return [
         {
@@ -657,11 +675,14 @@ def list_steps(run_id: str) -> list[dict[str, Any]]:
 
 
 def pending_runs(session_id: str) -> list[dict[str, Any]]:
-    """该会话里仍在生成的 run；`stale` 表示已超过心跳阈值、可被接管。"""
+    """该会话里可续跑的 run：仍在生成的，以及被用户停止的。
+
+    `stale` 表示已超过心跳阈值（可被接管）或已被停止，前端据此显示“继续”。
+    """
     cutoff = db.now() - config.CHAT_TURN_STALE_SECONDS
     with db.connect() as conn:
         rows = conn.execute(
-            "SELECT * FROM care_runs WHERE session_id = ? AND status = 'running'"
+            "SELECT * FROM care_runs WHERE session_id = ? AND status IN ('running', 'cancelled')"
             " ORDER BY updated_at DESC", (session_id,),
         ).fetchall()
     items = []
@@ -672,7 +693,7 @@ def pending_runs(session_id: str) -> list[dict[str, Any]]:
             "flow": row["flow"],
             "status": row["status"],
             "updated_at": iso(row["updated_at"]),
-            "stale": row["updated_at"] < cutoff,
+            "stale": row["status"] == "cancelled" or row["updated_at"] < cutoff,
             "steps_done": [step["step_key"] for step in steps],
         })
     return items
@@ -738,8 +759,8 @@ CREATE TABLE IF NOT EXISTS care_messages (
     UNIQUE(session_id, client_message_id)
 );
 
--- 停止回复：只做逻辑取消。generating -> cancelling -> cancelled/completed/failed。
--- 模型在途调用无法真正终止；cancel_requested 让提交链在模型返回后丢弃迟到结果。
+-- 停止回复：generating -> cancelling -> cancelled/completed/failed。
+-- 运行线程在检查点收到停止信号后退出；cancelled 的轮可用同一消息 ID 续跑。
 CREATE TABLE IF NOT EXISTS care_turns (
     session_id       TEXT NOT NULL REFERENCES care_sessions(id) ON DELETE CASCADE,
     client_message_id TEXT NOT NULL,

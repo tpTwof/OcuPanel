@@ -157,8 +157,8 @@ class PlatformLLMTests(unittest.TestCase):
             self.assertTrue(payload["stream"])
             return httpx.Response(200, headers={"Content-Type": "text/event-stream"},
                                   text=stream_body([
-                                      {"role": "assistant", "content": "先休息"},
-                                      {"role": "assistant", "content": "十分钟。"},
+                                      {"role": "assistant", "content": " 先休息"},
+                                      {"role": "assistant", "content": "十分钟。\n"},
                                   ]))
 
         deltas = []
@@ -172,9 +172,17 @@ class PlatformLLMTests(unittest.TestCase):
             text = client.stream_reply(
                 [{"role": "user", "content": "test"}], system="test", on_text=deltas.append,
             )
-        self.assertEqual("".join(deltas), "先休息十分钟。")
-        self.assertEqual(text, "先休息十分钟。")
+        self.assertEqual("".join(deltas), " 先休息十分钟。\n")
+        self.assertEqual(text, "".join(deltas))
         self.assertGreaterEqual(len(deltas), 2)
+
+    def test_only_text_blocks_are_extracted_from_model_chunks(self):
+        chunk = llm.AIMessageChunk(content=[
+            {"type": "reasoning", "text": "internal reasoning"},
+            {"type": "text", "text": "用户可见的正文"},
+            {"type": "function_call", "text": "internal tool data"},
+        ])
+        self.assertEqual(llm._chunk_text(chunk), "用户可见的正文")
 
 
 class MessageStreamingTests(unittest.IsolatedAsyncioTestCase):

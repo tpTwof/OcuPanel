@@ -62,6 +62,39 @@ test('fundus stream treats EOF after progress as an interrupted reply', async (c
   assert.deepEqual(events, [queue])
 })
 
+test('ordinary chat delivers progress and each body delta before completion', { timeout: 3000 }, async (context) => {
+  const stages = [
+    { type: 'progress_delta', text: '正在生成回复…\n' },
+    { type: 'delta', text: '这段先显示。' },
+    { type: 'delta', text: '下一段随后显示。' },
+  ]
+  const done = { type: 'done', data: { assistant_message: { text: '这段先显示。下一段随后显示。' } } }
+  const encoder = new TextEncoder()
+  let stream
+  const body = new ReadableStream({ start(controller) { stream = controller } })
+  context.mock.method(globalThis, 'fetch', async () => new Response(body, {
+    headers: { 'Content-Type': 'application/x-ndjson' },
+  }))
+  setToken('synthetic-token')
+  context.after(() => setToken(''))
+  const observed = stages.map(() => Promise.withResolvers())
+  const events = []
+  const result = sendMessage('test-session', { text: '你好', client_message_id: 'ordinary' }, (event) => {
+    events.push(event)
+    observed[events.length - 1]?.resolve()
+  })
+
+  for (const [index, stage] of stages.entries()) {
+    stream.enqueue(encoder.encode(`${JSON.stringify(stage)}\n`))
+    await observed[index].promise
+    assert.deepEqual(events, stages.slice(0, index + 1))
+  }
+  stream.enqueue(encoder.encode(`${JSON.stringify(done)}\n`))
+  stream.close()
+  assert.deepEqual(await result, done.data)
+  assert.deepEqual(events, [...stages, done])
+})
+
 test('fetchFundusSkills queries no-store authenticated skill catalog and disclosure', async (context) => {
   const responseBody = {
     skills: [{ id: 'fundus', name: '眼底分析', description: '检查一张单眼彩色眼底原图的类型、画质与适用影像信号', fundus: true }],
