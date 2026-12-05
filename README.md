@@ -15,7 +15,7 @@ OcuPanel 是面向公众的在线 AI 眼科自助指引。登录后可整理眼�
 | [后端](backend/README.md) | 本地启动、服务分层与业务模块索引 |
 | [前端](frontend/README.md) | 本地启动、页面分层与业务视图索引 |
 | [项目文档](docs/README.md) | 架构、接口、数据对象与验收资料 |
-| [示例数据](samples/README.md) · [开发工具](tools/README.md) | 演示资料和维护脚本 |
+| [开发工具](tools/README.md) | 验收和维护脚本 |
 
 首次运行可先启动后端，再按前端说明启动开发页面。各项功能的实现请从前后端索引进入对应的模块 README。
 

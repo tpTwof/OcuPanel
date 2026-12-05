@@ -92,3 +92,8 @@ docs/screenshots/
 
 # 已下线报告流程的本地历史示例
 /examples/report_pipeline_walkthrough.py
+
+# 本地汇报和演示资料
+/ppt/
+/sample/
+/samples/
