@@ -525,19 +525,35 @@ export default function ConversationView({
                   <div className="chat-bubble">
                     {message.text ? <Markdown className="message-text" text={message.text} /> : null}
                     {message.status === 'failed' ? <p className="error">{t('本条消息处理失败。')}</p> : null}
-                    {(advice || (assistant && message.text)) ? (
-                      <div className="message-actions">
-                        {advice ? <button type="button" className="link-button" disabled={busy}
-                          onClick={() => saveSummary(message.id)}>{t('保存摘要')}</button> : null}
-                        {assistant && message.text ? (
-                          <button type="button" className="link-button message-copy-button"
-                            onClick={() => copyMessage(message)}>
-                            {copiedMessageId === message.id ? t('已复制') : t('复制')}
-                          </button>
-                        ) : null}
-                      </div>
-                    ) : null}
                   </div>
+                  {(advice || (assistant && message.text)) ? (
+                    <div className="message-actions">
+                      {assistant && message.text ? (
+                        <button
+                          type="button"
+                          className={`message-copy-button${copiedMessageId === message.id ? ' is-copied' : ''}`}
+                          aria-label={copiedMessageId === message.id ? t('已复制') : t('复制')}
+                          title={copiedMessageId === message.id ? t('已复制') : t('复制')}
+                          onClick={() => copyMessage(message)}
+                        >
+                          {copiedMessageId === message.id ? (
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                              strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <path d="M5 13l4 4L19 7" />
+                            </svg>
+                          ) : (
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                              strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <rect x="9" y="9" width="11" height="11" rx="2" />
+                              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                            </svg>
+                          )}
+                        </button>
+                      ) : null}
+                      {advice ? <button type="button" className="link-button" disabled={busy}
+                        onClick={() => saveSummary(message.id)}>{t('保存摘要')}</button> : null}
+                    </div>
+                  ) : null}
                 </li>
               })}
               {pending ? <>
